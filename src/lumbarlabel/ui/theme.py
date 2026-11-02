@@ -265,6 +265,25 @@ QListWidget#Filmstrip::item:selected {
     border: 1px solid #2b4f86;
     color: @text;
 }
+#BranchBar { background: transparent; }
+QToolButton#BranchButton, QToolButton#BranchApply {
+    background: @bg_card;
+    color: @muted;
+    border: 1px solid @border;
+    border-radius: 4px;
+    padding: 2px 8px;
+    font-size: 10px;
+}
+QToolButton#BranchButton:hover, QToolButton#BranchApply:hover {
+    color: @text;
+    border-color: #2d4157;
+}
+QToolButton#BranchButton:checked {
+    background: @accent_soft;
+    color: @text;
+    border-color: @accent;
+}
+QToolButton#BranchApply { background: @accent_soft; color: @text; }
 
 QScrollArea { background: transparent; border: 0; }
 QScrollBar:vertical {

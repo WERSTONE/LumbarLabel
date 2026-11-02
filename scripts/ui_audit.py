@@ -170,6 +170,12 @@ def main():
     print("lambda after bracket on focus:", controller.transform.lam)
     scene_click(200, 150)
     check(controller.mode is Mode.TRANSFORM, "canvas click places template")
+    check(bool(controller.state.guides), "geometric guides visible")
+    check(
+        abs(controller.transform.cx - 200) < 1e-6
+        and abs(controller.transform.cy - 150) < 1e-6,
+        "center snapping works",
+    )
 
     # 4b. actual rotate/scale handle drags
     preview = controller._build_preview()

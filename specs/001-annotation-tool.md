@@ -152,6 +152,19 @@
 - 确认一条椎体后，若有“有模板且当前帧未记录”的下一个椎体，自动选中它，按 `T` 继续。
 - 验收：沿用后草稿为 draft；Ctrl+Enter 后全部 confirmed；λ 输入与微调生效；自动选中不影响已选测量。
 
+### FR-21 动作分支与 u
+- 胶片条“分支”进入选择模式：点第一张、Shift+点最后一张，打开分支对话框。
+- 分支记录 action（前屈/后伸/中立/其他）、phase（去程/回程/整体）、start/end；中间帧自动属于分支；边界帧允许重叠。
+- 保存到 `.anno/series.json`；`α=θ_L1−θ_S1`，`u=(α−α_start)/(α_end−α_start)`。
+- 导出 `branches.csv` 与 `branch_u.csv`；边界帧在两个分支各有一行；L1/S1 方向缺失时 u 为空并标 unavailable。
+- 验收：选择两端建分支，胶片下方出现彩色条；导出 u=0/0.5/1 正确；双击分支可编辑/删除。
+
+### FR-22 方向与几何辅助
+- 默认前方=图像左侧，新模板自动 sign；`F` 可反转；视图菜单可切换前方左右。
+- 放置/调整时显示过质心水平/垂直线、最近椎体连线/距离；靠近图像中心 6 px 吸附。
+- 图像边缘梯度拟合 ghost/edge_score 为下一阶段。
+- 验收：左侧前方时新模板箭头默认朝左；辅助线在放置/调整时可见；中心吸附生效。
+
 ## 4. 数据格式
 ### templates.json
 ```json
@@ -237,6 +250,25 @@
 ### repeats/<series>__<stem>__<id>.json
 与 frame JSON 同 schema，用于盲标副本；主帧与副本互不覆盖。
 
+### series.json
+```json
+{
+  "schema": "lumbarlabel/series/1",
+  "series": {
+    "低剂量X线序列": {
+      "position": "standing",
+      "visible_range": "L1-S1",
+      "preprocessing": "",
+      "order": 1,
+      "branches": [
+        {"action": "flexion", "phase": "outbound", "start": "f0001", "end": "f0150"},
+        {"action": "flexion", "phase": "return", "start": "f0150", "end": "f0300"}
+      ]
+    }
+  }
+}
+```
+
 ## 5. 架构
 
 ```
@@ -296,6 +328,8 @@ specs/001-annotation-tool.md
 | FR-18 保存指标 | 完成 | frame/2 + measure-v3；质心/方向/λ/缩放/面积比/模板参考；CSV 同步 |
 | FR-19 单层标题栏 | 完成 | 无边框深色标题栏；菜单/拖动/四边缩放/最大化/关闭 |
 | FR-20 连续帧提速 | 完成 | 整帧沿用→draft/确认整帧；Ctrl+L；方向键微调；自动下一个椎体 |
+| FR-21 动作分支/u | 完成 | 胶片双端选择/彩色条；series.json；branches.csv + branch_u.csv |
+| FR-22 方向/辅助线 | 完成 | 默认左前方 sign；质心线/最近椎体距离；中心 6 px 吸附 |
 
 已知限制（下一阶段）：自动配准/分割建议器、仅方向缺失的部分可见性、盲标与重复性、LabelMe/CSV 导出、DICOM、多椎体批量应用。
 

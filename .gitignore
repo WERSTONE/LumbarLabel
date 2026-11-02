@@ -8,3 +8,5 @@ __pycache__/
 # local
 *.log
 docs/debug_*
+
+proposal_*.txt

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import geometry
 from .models import FrameAnnotation, Measurement, MissingRecord, frame_status
+from .series import Branch, SeriesMeta, alpha_for_frame, branch_u
 from .store import SubjectStore, scan_subject
 
 CSV_FIELDS = [
@@ -293,12 +294,110 @@ def export_labelme(root: Path, out_dir: Path) -> tuple[Path, int]:
     return labelme_dir, count
 
 
+BRANCH_FIELDS = [
+    "series",
+    "action",
+    "phase",
+    "start",
+    "end",
+    "frames",
+    "alpha_start",
+    "alpha_end",
+    "status",
+]
+BRANCH_U_FIELDS = [
+    "series",
+    "frame",
+    "branch_action",
+    "branch_phase",
+    "branch_start",
+    "branch_end",
+    "alpha",
+    "u",
+    "status",
+]
+
+
+def export_branch_csv(root: Path, out_dir: Path) -> tuple[Path, Path, int]:
+    """Write branch definitions and per-frame u values (no recomputation downstream)."""
+    root = Path(root)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    store = SubjectStore(root)
+    metas = store.load_series_meta()
+    branch_rows = []
+    u_rows = []
+    for series in scan_subject(root):
+        meta = metas.get(series.name)
+        if meta is None or not meta.branches:
+            continue
+        frames = {image.stem: store.load_frame(image, 0, 0) for image in series.images}
+        order = {image.stem: index for index, image in enumerate(series.images)}
+        for branch in meta.branches:
+            start_index = order.get(branch.start)
+            end_index = order.get(branch.end)
+            if start_index is None or end_index is None:
+                continue
+            if end_index < start_index:
+                start_index, end_index = end_index, start_index
+            start_frame = frames.get(branch.start)
+            end_frame = frames.get(branch.end)
+            alpha_start = alpha_for_frame(start_frame) if start_frame is not None else None
+            alpha_end = alpha_for_frame(end_frame) if end_frame is not None else None
+            valid = alpha_start is not None and alpha_end is not None
+            branch_rows.append(
+                {
+                    "series": series.name,
+                    "action": branch.action,
+                    "phase": branch.phase,
+                    "start": branch.start,
+                    "end": branch.end,
+                    "frames": end_index - start_index + 1,
+                    "alpha_start": "" if alpha_start is None else f"{alpha_start:.6f}",
+                    "alpha_end": "" if alpha_end is None else f"{alpha_end:.6f}",
+                    "status": "ok" if valid else "missing_L1_S1_direction",
+                }
+            )
+            for image in series.images[start_index:end_index + 1]:
+                frame = frames[image.stem]
+                alpha = alpha_for_frame(frame)
+                u = branch_u(alpha, alpha_start, alpha_end)
+                u_rows.append(
+                    {
+                        "series": series.name,
+                        "frame": image.stem,
+                        "branch_action": branch.action,
+                        "branch_phase": branch.phase,
+                        "branch_start": branch.start,
+                        "branch_end": branch.end,
+                        "alpha": "" if alpha is None else f"{alpha:.6f}",
+                        "u": "" if u is None else f"{u:.6f}",
+                        "status": "ok" if u is not None else "unavailable",
+                    }
+                )
+    branch_path = out_dir / "branches.csv"
+    u_path = out_dir / "branch_u.csv"
+    with open(branch_path, "w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=BRANCH_FIELDS)
+        writer.writeheader()
+        writer.writerows(branch_rows)
+    with open(u_path, "w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=BRANCH_U_FIELDS)
+        writer.writeheader()
+        writer.writerows(u_rows)
+    return branch_path, u_path, len(branch_rows)
+
+
 def export_all(root: Path, out_dir: Path) -> dict:
     csv_path, rows = export_csv(root, out_dir)
     labelme_dir, images = export_labelme(root, out_dir)
+    branch_path, u_path, branch_rows = export_branch_csv(root, out_dir)
     return {
         "csv": str(csv_path),
         "csv_rows": rows,
         "labelme_dir": str(labelme_dir),
         "labelme_images": images,
+        "branches": str(branch_path),
+        "branch_u": str(u_path),
+        "branch_rows": branch_rows,
     }

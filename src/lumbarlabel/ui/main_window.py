@@ -52,7 +52,7 @@ from ..core.session import Session
 from ..core.store import scan_subject
 from .canvas import CanvasView
 from .controller import Controller, VERTEBRAE
-from .dialogs import REASONS, BatchApplyDialog, MissingDialog, RepeatCompareDialog
+from .dialogs import REASONS, BatchApplyDialog, BranchDialog, MissingDialog, RepeatCompareDialog
 from .icons import dot_icon, logo_pixmap, svg_icon
 from .theme import COLORS
 from .widgets import Card, Filmstrip, TemplatePreview, Toast, VertebraSelector, WindowTitleBar
@@ -71,6 +71,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1120, 720)
         self.settings = settings or QSettings("lumbarlabel", "lumbarlabel")
         self._last_export_dir = str(self.settings.value("export_dir", "") or "")
+        self.anterior_side = str(self.settings.value("anterior_side", "left"))
 
         self.session: Session | None = None
         self.controller: Controller | None = None
@@ -293,6 +294,11 @@ class MainWindow(QMainWindow):
         view_menu.addAction("反色", self.toggle_invert)
         view_menu.addAction("十字参考线", self.toggle_crosshair)
         view_menu.addAction("胶片条", lambda: self.tb_film.toggle())
+        view_menu.addSeparator()
+        self.anterior_action = view_menu.addAction("前方在图像左侧")
+        self.anterior_action.setCheckable(True)
+        self.anterior_action.setChecked(self.anterior_side == "left")
+        self.anterior_action.toggled.connect(self._set_anterior_side)
 
         help_menu = bar.addMenu("帮助")
         help_menu.addAction("快捷键", self._show_help)
@@ -559,7 +565,7 @@ class MainWindow(QMainWindow):
         self.measurement_tree.setRootIsDecorated(False)
         self.measurement_tree.setAlternatingRowColors(True)
         self.measurement_tree.setUniformRowHeights(True)
-        self.measurement_tree.setMinimumHeight(90)
+        self.measurement_tree.setMinimumHeight(40)
         self.measurement_tree.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.measurement_tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         mheader = self.measurement_tree.header()
@@ -587,6 +593,10 @@ class MainWindow(QMainWindow):
         row.addWidget(self.btn_missing)
         row.addWidget(self.btn_delete)
         measurement_card.body.addLayout(row)
+        measurement_card.body.removeItem(row)
+        measurement_card.body.insertLayout(0, row)
+        measurement_card.body.removeWidget(self.frame_summary)
+        measurement_card.body.insertWidget(1, self.frame_summary)
         layout.addWidget(measurement_card, 1)
 
         # readout card ------------------------------------------------------
@@ -658,6 +668,8 @@ class MainWindow(QMainWindow):
         self.view.zoomChanged.connect(self._on_zoom)
         self.view.cursorMoved.connect(self._on_cursor)
         self.filmstrip.imageActivated.connect(lambda path: self.open_image(Path(path)))
+        self.filmstrip.branchRequested.connect(self.create_branch_from_selection)
+        self.filmstrip.branchActivated.connect(self.edit_branch)
 
         self.tree.itemClicked.connect(self._on_tree_clicked)
         self.search.textChanged.connect(self._apply_filter)
@@ -789,6 +801,23 @@ class MainWindow(QMainWindow):
 
     def toggle_crosshair(self) -> None:
         self.tb_crosshair.setChecked(not self.tb_crosshair.isChecked())
+
+    def _set_anterior_side(self, left: bool) -> None:
+        self.anterior_side = "left" if left else "right"
+        self.settings.setValue("anterior_side", self.anterior_side)
+        self.show_message(
+            f"前方已设为图像{'左侧' if left else '右侧'}；新模板生效，已有模板可用 F 调整"
+        )
+
+    def sign_for_angle(self, angle_deg: float) -> int:
+        import math
+
+        cosine = math.cos(math.radians(float(angle_deg)))
+        if abs(cosine) < 0.08:
+            return 1
+        if self.anterior_side == "left":
+            return 1 if cosine < 0 else -1
+        return 1 if cosine > 0 else -1
 
     def _focus_search(self) -> None:
         self.search.setFocus(Qt.ShortcutFocusReason)
@@ -937,6 +966,87 @@ class MainWindow(QMainWindow):
         data = item.data(0, Qt.UserRole)
         if data:
             self.open_image(Path(str(data)))
+
+    def create_branch_from_selection(self) -> None:
+        if self.session is None or self.current_path is None:
+            self.show_message("请先打开一个序列")
+            return
+        entry = self._entry_for(self.current_path)
+        if entry is None:
+            return
+        selected = self.filmstrip.selected_images()
+        if len(selected) < 2:
+            self.show_message("请先点第一张，再 Shift+点最后一张，然后点“建分支”")
+            return
+        images = entry["images"]
+        indices = [images.index(path) for path in selected if path in images]
+        if not indices:
+            return
+        start = images[min(indices)]
+        end = images[max(indices)]
+        dialog = BranchDialog(
+            entry["series"].name,
+            images,
+            start=start.stem,
+            end=end.stem,
+            parent=self,
+        )
+        if dialog.exec() != QDialog.Accepted:
+            return
+        branch = dialog.value()
+        branch = self._normalize_branch(branch, images)
+        meta = self.session.series_meta_for(entry["series"].name)
+        meta.branches.append(branch)
+        self._persist_branch_meta(meta)
+        self.filmstrip.leave_branch_mode()
+        self.show_message(
+            f"已建分支：{branch.label} {branch.start}–{branch.end}"
+        )
+
+    def edit_branch(self, branch) -> None:
+        if self.session is None or self.current_path is None:
+            return
+        entry = self._entry_for(self.current_path)
+        if entry is None:
+            return
+        meta = self.session.series_meta_for(entry["series"].name)
+        if branch not in meta.branches:
+            return
+        index = meta.branches.index(branch)
+        dialog = BranchDialog(
+            entry["series"].name,
+            entry["images"],
+            branch=branch,
+            parent=self,
+        )
+        if dialog.exec() != QDialog.Accepted:
+            return
+        if dialog.delete_requested:
+            meta.branches.pop(index)
+            self.show_message(f"已删除分支：{branch.label}")
+        else:
+            meta.branches[index] = self._normalize_branch(dialog.value(), entry["images"])
+            self.show_message(
+                f"已更新分支：{meta.branches[index].label} "
+                f"{meta.branches[index].start}–{meta.branches[index].end}"
+            )
+        self._persist_branch_meta(meta)
+
+    def _normalize_branch(self, branch, images):
+        order = {path.stem: index for index, path in enumerate(images)}
+        start = order.get(branch.start)
+        end = order.get(branch.end)
+        if start is not None and end is not None and end < start:
+            branch.start, branch.end = branch.end, branch.start
+        return branch
+
+    def _persist_branch_meta(self, meta) -> None:
+        try:
+            self.session.save_series_meta(meta)
+        except OSError as exc:
+            self.show_message(f"分支保存失败：{exc}")
+            return
+        self._update_filmstrip()
 
     def open_image(self, path: Path) -> None:
         if self.session is None:
@@ -1205,6 +1315,7 @@ class MainWindow(QMainWindow):
             return
         images = entry["images"]
         confirmed, drafts, partial = self._status_maps(images)
+        meta = self.session.series_meta_for(entry["series"].name)
         self.filmstrip.set_series(
             entry["series"].name,
             images,
@@ -1212,6 +1323,7 @@ class MainWindow(QMainWindow):
             confirmed,
             drafts,
             partial,
+            meta.branches,
         )
 
     def _entry_for(self, path: Path):
@@ -1586,6 +1698,7 @@ class MainWindow(QMainWindow):
         else:
             self.show_message(
                 f"已导出 CSV {result['csv_rows']} 行 + LabelMe {result['labelme_images']} 张"
+                f" + 分支 {result.get('branch_rows', 0)} 条"
             )
 
     def _open_export_dir(self) -> None:

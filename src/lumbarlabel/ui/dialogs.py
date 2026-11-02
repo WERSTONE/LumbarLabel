@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.models import Measurement, MissingRecord
+from ..core.series import ACTIONS, PHASES, Branch
 
 REASONS = [
     ("出视野", "out_of_view"),
@@ -176,6 +177,93 @@ class BatchApplyDialog(QDialog):
 
     def value(self) -> int:
         return int(self.count.value())
+
+
+class BranchDialog(QDialog):
+    def __init__(
+        self,
+        series: str,
+        images,
+        branch: Branch | None = None,
+        start: str | None = None,
+        end: str | None = None,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"{series} · 动作分支")
+        self.setModal(True)
+        self.setMinimumWidth(420)
+        self.delete_requested = False
+        self._branch = branch
+        self._images = list(images)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 12)
+        layout.setSpacing(10)
+        title = QLabel("标记一段动作分支")
+        title.setStyleSheet("font-size:14px; font-weight:600;")
+        layout.addWidget(title)
+        info = QLabel(
+            "两端帧作为分支边界，中间帧自动属于该分支；去程终点与回程起点可以是同一帧。"
+        )
+        info.setWordWrap(True)
+        info.setStyleSheet("color:#93a4bf; font-size:11px;")
+        layout.addWidget(info)
+        form = QFormLayout()
+        form.setSpacing(8)
+        self.action = QComboBox()
+        for label, value in ACTIONS:
+            self.action.addItem(label, value)
+        self.phase = QComboBox()
+        for label, value in PHASES:
+            self.phase.addItem(label, value)
+        self.start = QComboBox()
+        self.end = QComboBox()
+        for image in self._images:
+            self.start.addItem(image.name, image.stem)
+            self.end.addItem(image.name, image.stem)
+        form.addRow("动作", self.action)
+        form.addRow("阶段", self.phase)
+        form.addRow("起点帧", self.start)
+        form.addRow("终点帧", self.end)
+        layout.addLayout(form)
+        if branch is not None:
+            self.action.setCurrentIndex(max(0, self.action.findData(branch.action)))
+            self.phase.setCurrentIndex(max(0, self.phase.findData(branch.phase)))
+            self._select(self.start, branch.start)
+            self._select(self.end, branch.end)
+        else:
+            self._select(self.start, start or (self._images[0].stem if self._images else ""))
+            self._select(self.end, end or (self._images[-1].stem if self._images else ""))
+        buttons = QDialogButtonBox()
+        ok = buttons.addButton("保存分支", QDialogButtonBox.AcceptRole)
+        ok.setObjectName("Primary")
+        buttons.addButton("取消", QDialogButtonBox.RejectRole)
+        if branch is not None:
+            delete = QPushButton("删除此分支")
+            delete.setObjectName("Danger")
+            buttons.addButton(delete, QDialogButtonBox.ActionRole)
+            delete.clicked.connect(self._delete)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _select(self, combo: QComboBox, stem: str) -> None:
+        index = combo.findData(stem)
+        if index >= 0:
+            combo.setCurrentIndex(index)
+
+    def _delete(self) -> None:
+        self.delete_requested = True
+        self.accept()
+
+    def value(self) -> Branch:
+        return Branch(
+            action=str(self.action.currentData()),
+            phase=str(self.phase.currentData()),
+            start=str(self.start.currentData()),
+            end=str(self.end.currentData()),
+        )
+
 
 
 class RepeatCompareDialog(QDialog):

@@ -169,6 +169,15 @@
 - 测试：pytest 35；ui_audit 增加沿用/确认整帧/λ/方向键；gui_smoke 适配新目录与 `f0001` 命名（300 帧）。
 - 未做（需协议/后续）：序列级元数据、前方 sign 自动判定、轮廓口径、锚点插值批量、洋葱皮、可疑帧/贴边分/盲标汇总。
 
+### 2026-11-03 第 16 轮（动作分支 + 左侧 sign + 几何辅助）
+
+- 动作分支：新增 `core/series.py`、`.anno/series.json`；胶片条“分支”模式，双端选择 + BranchDialog；胶片下方彩色 BranchBar；边界帧允许重叠。
+- u：`α=θ_L1−θ_S1`；`branches.csv`、`branch_u.csv`；L1/S1 方向缺失标 unavailable；CLI `--format branches`。
+- sign：默认前方=图像左侧，新模板自动 sign；视图菜单可切换左右；`F` 仍可手动反转；已有模板不强制改。
+- 几何辅助：放置/调整显示质心水平/垂直线、最近椎体连线/距离；图像中心 6 px 吸附。
+- 测试：`test_series`、`test_export_branch_u`；pytest 39；ui_audit 增加 guides/snap；gui_smoke 300 帧 + 分支条。
+- 未做：图像梯度 ghost/edge_score、锚点插值、Q1 可疑帧、洋葱皮、盲标汇总。
+
 ## 4. 缺失/可见性设计（P1-1）
 
 `FrameAnnotation` 增加：

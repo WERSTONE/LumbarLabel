@@ -18,6 +18,7 @@ import tempfile
 from typing import Any
 
 from .models import FrameAnnotation, Template, frame_status as annotation_status
+from .series import SeriesMeta
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 
@@ -191,6 +192,34 @@ class SubjectStore:
             },
         }
         self._write_json(self.templates_path, payload)
+
+    # -- series metadata / action branches ---------------------------------
+    @property
+    def series_meta_path(self) -> Path:
+        return self.anno_dir / "series.json"
+
+    def load_series_meta(self) -> dict[str, SeriesMeta]:
+        path = self.series_meta_path
+        if not path.exists():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+        result: dict[str, SeriesMeta] = {}
+        for series, payload in data.get("series", {}).items():
+            try:
+                result[str(series)] = SeriesMeta.from_dict(str(series), payload)
+            except (KeyError, TypeError, ValueError):
+                continue
+        return result
+
+    def save_series_meta(self, metas: dict[str, SeriesMeta]) -> None:
+        payload = {
+            "schema": "lumbarlabel/series/1",
+            "series": {name: meta.to_dict() for name, meta in sorted(metas.items())},
+        }
+        self._write_json(self.series_meta_path, payload)
 
     # -- frames -------------------------------------------------------------
     def load_frame(self, image: Path, width: int = 0, height: int = 0) -> FrameAnnotation:

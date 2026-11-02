@@ -24,6 +24,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from lumbarlabel.core.models import MissingRecord
+from lumbarlabel.core.series import Branch
 from lumbarlabel.core.session import Session
 from lumbarlabel.core.store import scan_subject
 from lumbarlabel.ui.app import apply_theme
@@ -156,11 +157,12 @@ def main() -> int:
     window.grab().save(str(OUT / "screenshot_template.png"))
 
     # 3) flip and flip back
+    initial_sign = controller.draft.endplate.sign
     controller.flip()
     app.processEvents()
-    check(controller.draft.endplate.sign == -1, "arrow flipped")
+    check(controller.draft.endplate.sign == -initial_sign, "arrow flipped")
     controller.flip()
-    check(controller.draft.endplate.sign == 1, "arrow restored")
+    check(controller.draft.endplate.sign == initial_sign, "arrow restored")
 
     # 4) save template
     controller._save_draft_template()
@@ -181,6 +183,38 @@ def main() -> int:
     check(bool(low_images), "low dose frames found")
     window.open_image(low_images[0])
     app.processEvents()
+    branch_meta = window.session.series_meta_for(window.current_series_name)
+    from lumbarlabel.ui.dialogs import BranchDialog
+
+    branch_dialog = BranchDialog(
+        window.current_series_name,
+        low_images[:10],
+        start=low_images[0].stem,
+        end=low_images[5].stem,
+    )
+    check(
+        branch_dialog.value().start == low_images[0].stem
+        and branch_dialog.value().end == low_images[5].stem,
+        "branch dialog values",
+    )
+    branch_dialog.close()
+    branch_meta.branches.append(
+        Branch(
+            "flexion",
+            "outbound",
+            low_images[0].stem,
+            low_images[min(149, len(low_images) - 1)].stem,
+        )
+    )
+    window.session.save_series_meta(branch_meta)
+    window._update_filmstrip()
+    check(bool(window.filmstrip._branches), "branch bar populated")
+    window.filmstrip.branch_button.setChecked(True)
+    for index in range(min(2, window.filmstrip.list.count())):
+        window.filmstrip.list.item(index).setSelected(True)
+    app.processEvents()
+    check(window.filmstrip.branch_apply.isVisible(), "branch selection enables apply")
+    window.filmstrip.leave_branch_mode()
     width, height = window.view.image_size
     controller.set_vertebra("L3")
     controller.apply_template()

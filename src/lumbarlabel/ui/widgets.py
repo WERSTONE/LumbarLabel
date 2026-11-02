@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 
 from ..core import geometry
 from ..core.models import Template
+from ..core.series import PHASE_LABELS, Branch
 from .icons import dot_icon
 from .theme import COLORS
 
@@ -210,14 +211,118 @@ class TemplatePreview(QWidget):
         painter.drawText(rect.adjusted(9, 0, -9, -6), Qt.AlignLeft | Qt.AlignBottom, label)
 
 
-class Filmstrip(QWidget):
-    """Horizontal thumbnail strip with annotation progress."""
+class BranchBar(QWidget):
+    """Thin colored timeline of action branches below the filmstrip."""
 
-    imageActivated = Signal(str)
+    branchActivated = Signal(int)
+
+    COLORS = {
+        ("flexion", "outbound"): "#3b82f6",
+        ("flexion", "return"): "#22d3ee",
+        ("extension", "outbound"): "#f59e0b",
+        ("extension", "return"): "#fb923c",
+        ("neutral", "whole"): "#94a3b8",
+        ("other", "whole"): "#a78bfa",
+    }
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setFixedHeight(150)
+        self.setObjectName("BranchBar")
+        self.setFixedHeight(24)
+        self.setMouseTracking(True)
+        self._images: list[Path] = []
+        self._branches: list[Branch] = []
+        self._current = -1
+        self._spans: list[tuple[float, float, int]] = []
+
+    def set_data(self, images, branches, current: Path | None) -> None:
+        self._images = list(images)
+        self._branches = list(branches)
+        self._current = self._images.index(current) if current in self._images else -1
+        self._rebuild()
+        self.update()
+
+    def _rebuild(self) -> None:
+        self._spans = []
+        if not self._images:
+            return
+        index = {path.stem: i for i, path in enumerate(self._images)}
+        total = max(len(self._images) - 1, 1)
+        for branch_index, branch in enumerate(self._branches):
+            start = index.get(branch.start)
+            end = index.get(branch.end)
+            if start is None or end is None:
+                continue
+            if end < start:
+                start, end = end, start
+            self._spans.append((start / total, end / total, branch_index))
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        rect = self.rect().adjusted(6, 4, -6, -4)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#0b1016"))
+        painter.drawRoundedRect(rect, 4, 4)
+        for left, right, branch_index in self._spans:
+            branch = self._branches[branch_index]
+            x1 = rect.left() + int(rect.width() * left)
+            x2 = rect.left() + int(rect.width() * right)
+            color = QColor(
+                self.COLORS.get(
+                    (branch.action, branch.phase),
+                    "#64748b",
+                )
+            )
+            fill = QColor(color)
+            fill.setAlpha(105)
+            painter.setBrush(fill)
+            painter.setPen(QPen(color, 1))
+            painter.drawRoundedRect(QRectF(x1, rect.top(), max(2, x2 - x1), rect.height()), 3, 3)
+            if x2 - x1 > 58:
+                painter.setPen(QColor("#e5edf7"))
+                font = painter.font()
+                font.setPointSize(8)
+                painter.setFont(font)
+                painter.drawText(
+                    QRectF(x1 + 4, rect.top(), x2 - x1 - 8, rect.height()),
+                    Qt.AlignVCenter | Qt.AlignLeft,
+                    f"{branch.label} {branch.start}-{branch.end}",
+                )
+        if 0 <= self._current < len(self._images):
+            total = max(len(self._images) - 1, 1)
+            x = rect.left() + int(rect.width() * self._current / total)
+            painter.setPen(QPen(QColor(COLORS["yellow"]), 1))
+            painter.drawLine(x, rect.top() - 1, x, rect.bottom() + 1)
+        painter.end()
+
+    def _branch_at(self, x: float) -> int | None:
+        rect = self.rect().adjusted(6, 4, -6, -4)
+        if not self._images:
+            return None
+        position = (x - rect.left()) / max(rect.width(), 1)
+        for left, right, index in self._spans:
+            if left - 0.002 <= position <= right + 0.002:
+                return index
+        return None
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        index = self._branch_at(event.position().x())
+        if index is not None:
+            self.branchActivated.emit(index)
+            event.accept()
+
+
+class Filmstrip(QWidget):
+    """Horizontal thumbnail strip with annotation progress and branch bar."""
+
+    imageActivated = Signal(str)
+    branchRequested = Signal()
+    branchActivated = Signal(object)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setFixedHeight(178)
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 6, 14, 8)
         root.setSpacing(4)
@@ -227,6 +332,17 @@ class Filmstrip(QWidget):
         self.series_label = QLabel("帧序列")
         self.series_label.setObjectName("SectionTitle")
         header.addWidget(self.series_label)
+        self.branch_button = QToolButton()
+        self.branch_button.setObjectName("BranchButton")
+        self.branch_button.setText("分支")
+        self.branch_button.setCheckable(True)
+        self.branch_button.setToolTip("进入分支选择：点第一张，Shift+点最后一张")
+        header.addWidget(self.branch_button)
+        self.branch_apply = QToolButton()
+        self.branch_apply.setObjectName("BranchApply")
+        self.branch_apply.setText("建分支")
+        self.branch_apply.setVisible(False)
+        header.addWidget(self.branch_apply)
         header.addStretch(1)
         self.count_label = QLabel("0 / 0")
         self.count_label.setObjectName("Faint")
@@ -251,17 +367,48 @@ class Filmstrip(QWidget):
         self.list.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         root.addWidget(self.list, 1)
+        self.branch_bar = BranchBar()
+        root.addWidget(self.branch_bar)
 
         self._paths: list[Path] = []
         self._annotated: set[str] = set()
         self._drafts: set[str] = set()
         self._partial: set[str] = set()
+        self._branches: list = []
         self._series_key: tuple | None = None
         self._syncing = False
+        self._branch_mode = False
         self._thumb_cache: dict[tuple, QPixmap] = {}
 
         self.list.itemClicked.connect(self._on_item_clicked)
+        self.list.itemSelectionChanged.connect(self._update_branch_apply)
+        self.branch_button.toggled.connect(self._set_branch_mode)
+        self.branch_apply.clicked.connect(self.branchRequested.emit)
+        self.branch_bar.branchActivated.connect(self._on_branch_double_clicked)
         self.set_series("", [], None, set(), set(), set())
+
+    def _set_branch_mode(self, enabled: bool) -> None:
+        self._branch_mode = enabled
+        self.list.setSelectionMode(
+            QAbstractItemView.ExtendedSelection if enabled else QAbstractItemView.SingleSelection
+        )
+        if not enabled:
+            self.list.clearSelection()
+        self._update_branch_apply()
+
+    def _update_branch_apply(self) -> None:
+        self.branch_apply.setVisible(self._branch_mode and len(self.list.selectedItems()) >= 2)
+
+    def _on_branch_double_clicked(self, index: int) -> None:
+        if 0 <= index < len(self._branches):
+            self.branchActivated.emit(self._branches[index])
+
+    def selected_images(self) -> list[Path]:
+        items = sorted(self.list.selectedItems(), key=self.list.row)
+        return [Path(str(item.data(Qt.UserRole))) for item in items]
+
+    def leave_branch_mode(self) -> None:
+        self.branch_button.setChecked(False)
 
     # -- data ---------------------------------------------------------------
     def set_series(
@@ -272,10 +419,12 @@ class Filmstrip(QWidget):
         annotated: set[str],
         drafts: set[str] | None = None,
         partial: set[str] | None = None,
+        branches=None,
     ) -> None:
         paths = [Path(p) for p in images]
         drafts = set(drafts or ())
         partial = set(partial or ())
+        self._branches = list(branches or ())
         key = (name, tuple(str(p) for p in paths))
         if key != self._series_key:
             self._series_key = key
@@ -317,6 +466,7 @@ class Filmstrip(QWidget):
         if drafts:
             label += f" · {len(drafts)} 草稿"
         self.count_label.setText(label)
+        self.branch_bar.set_data(self._paths, self._branches, current)
         self.set_current(current)
 
     def set_current(self, path: Path | None) -> None:
@@ -330,6 +480,8 @@ class Filmstrip(QWidget):
                 self.list.setCurrentItem(item)
                 self.list.scrollToItem(item, QAbstractItemView.PositionAtCenter)
                 self._syncing = False
+                self.branch_bar.set_data(self._paths, self._branches, path)
+                return
                 return
 
     def refresh_annotations(
@@ -412,7 +564,7 @@ class Filmstrip(QWidget):
         return canvas
 
     def _on_item_clicked(self, item: QListWidgetItem) -> None:
-        if self._syncing:
+        if self._syncing or self._branch_mode:
             return
         self.imageActivated.emit(str(item.data(Qt.UserRole)))
 

@@ -71,6 +71,7 @@ class CanvasState:
     show_vertices: bool = False
     close_hint: bool = False
     show_measurements: bool = True
+    guides: list[tuple[float, float, float, float, str]] = field(default_factory=list)
 
 
 def handle_positions(preview: Preview):
@@ -408,6 +409,21 @@ class OverlayItem(QGraphicsItem):
                 if y < 12 / self.view_scale:
                     y = float(np.max(preview.contour[:, 1])) + 36 / self.view_scale
                 self._draw_text(painter, QPointF(x, y), st.hud, C_PREVIEW, 14)
+
+        for x1, y1, x2, y2, label in st.guides:
+            pen = QPen(QColor(56, 189, 248, 95), 1.0, Qt.DashLine)
+            pen.setCosmetic(True)
+            painter.setPen(pen)
+            painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+            if label:
+                self._draw_text(
+                    painter,
+                    QPointF((x1 + x2) / 2.0, (y1 + y2) / 2.0 - 4.0 / self.view_scale),
+                    label,
+                    "#38bdf8",
+                    10,
+                    chip=False,
+                )
 
 
 # --------------------------------------------------------------------------

@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .models import FrameAnnotation, Measurement, MissingRecord, Template
+from .series import SeriesMeta
 from .store import SubjectStore
 
 
@@ -13,6 +14,7 @@ class Session:
         self.store = SubjectStore(self.root)
         self.templates: dict[str, Template] = self.store.load_templates()
         self.template_variants: dict[str, list[Template]] = self.store.load_template_variants()
+        self.series_meta: dict[str, SeriesMeta] = self.store.load_series_meta()
         for vertebra, template in self.templates.items():
             variants = self.template_variants.setdefault(vertebra, [])
             if not any(item.source_image == template.source_image for item in variants):
@@ -29,6 +31,15 @@ class Session:
     @property
     def storage_dir(self) -> Path:
         return self.store.anno_dir
+
+    def series_meta_for(self, series: str) -> SeriesMeta:
+        if series not in self.series_meta:
+            self.series_meta[series] = SeriesMeta(series=series)
+        return self.series_meta[series]
+
+    def save_series_meta(self, meta: SeriesMeta) -> None:
+        self.series_meta[meta.series] = meta
+        self.store.save_series_meta(self.series_meta)
 
     # -- frame --------------------------------------------------------------
     def open_image(self, path: Path, width: int, height: int) -> FrameAnnotation:

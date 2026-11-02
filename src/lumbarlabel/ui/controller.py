@@ -165,6 +165,53 @@ class Controller:
             return None
         return geometry.arc_points(self.contour, indices)
 
+    def _build_guides(self, preview: Preview) -> list[tuple[float, float, float, float, str]]:
+        if preview is None:
+            return []
+        width, height = self.view.image_size
+        cx, cy = float(preview.centroid[0]), float(preview.centroid[1])
+        radius = max(geometry.radius_from_centroid(preview.contour, preview.centroid), 1.0)
+        length = max(radius * 1.6, 48.0)
+        guides: list[tuple[float, float, float, float, str]] = [
+            (cx, max(0.0, cy - length), cx, min(float(height), cy + length), ""),
+            (max(0.0, cx - length), cy, min(float(width), cx + length), cy, ""),
+        ]
+        if abs(cx - width / 2.0) <= 8:
+            guides.append((width / 2.0, 0.0, width / 2.0, float(height), "图像中心"))
+        if abs(cy - height / 2.0) <= 8:
+            guides.append((0.0, height / 2.0, float(width), height / 2.0, "图像中心"))
+        nearest = None
+        nearest_distance = float("inf")
+        for level, measurement in self.session.frame.vertebrae.items():
+            if level == self.vertebra:
+                continue
+            distance = math.hypot(
+                measurement.centroid[0] - cx, measurement.centroid[1] - cy
+            )
+            if distance < nearest_distance:
+                nearest = measurement
+                nearest_distance = distance
+        if nearest is not None and nearest_distance < radius * 8:
+            guides.append(
+                (
+                    cx,
+                    cy,
+                    float(nearest.centroid[0]),
+                    float(nearest.centroid[1]),
+                    f"{nearest_distance:.0f} px",
+                )
+            )
+        return guides
+
+    def _snap_center(self) -> None:
+        if self.transform is None:
+            return
+        width, height = self.view.image_size
+        if abs(self.transform.cx - width / 2.0) <= 6:
+            self.transform.cx = width / 2.0
+        if abs(self.transform.cy - height / 2.0) <= 6:
+            self.transform.cy = height / 2.0
+
     def _build_preview(self) -> Preview | None:
         if self.template is None or self.transform is None:
             return None
@@ -225,6 +272,7 @@ class Controller:
                 float(self.draft.area_px2),
             )
         st.preview = self._build_preview() if self.mode in (Mode.PLACE, Mode.TRANSFORM) else None
+        st.guides = self._build_guides(st.preview) if st.preview is not None else []
         st.cursor = self.cursor_pos if self.mode is Mode.CONTOUR else None
         st.close_hint = False
         if self.mode is Mode.CONTOUR and len(self.points) >= 3 and self.cursor_pos is not None:
@@ -331,6 +379,8 @@ class Controller:
                 self.session.store.rel(self.session.image_path),
                 sign=existing_template.endplate.sign if existing_template else 1,
             )
+            if existing_template is None:
+                draft.endplate.sign = self.window.sign_for_angle(draft.endplate.angle_deg)
         except ValueError as exc:
             self.window.show_message(f"拟合失败：{exc}")
             return
@@ -958,6 +1008,7 @@ class Controller:
             return
         self.transform.cx = float(pos.x())
         self.transform.cy = float(pos.y())
+        self._snap_center()
         self.mode = Mode.TRANSFORM
         self.window.show_hint(
             "拖动轮廓平移；拖 R 手柄旋转；拖 S 手柄缩放；[ ] 缩放，, . 旋转；回车确认，Esc 取消"
@@ -995,6 +1046,7 @@ class Controller:
         if self.drag_kind == "body":
             self.transform.cx = float(p[0] - self.drag_offset[0])
             self.transform.cy = float(p[1] - self.drag_offset[1])
+            self._snap_center()
         elif self.drag_kind == "rotate":
             vec = p - c
             if np.linalg.norm(vec) > 1e-6:
