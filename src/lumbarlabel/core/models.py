@@ -166,6 +166,15 @@ class Transform:
             phi_deg=float(data.get("phi_deg", 0.0)),
         )
 
+    def interpolate(self, other: "Transform", t: float) -> "Transform":
+        delta_phi = (float(other.phi_deg) - float(self.phi_deg) + 180.0) % 360.0 - 180.0
+        return Transform(
+            cx=float(self.cx) + (float(other.cx) - float(self.cx)) * float(t),
+            cy=float(self.cy) + (float(other.cy) - float(self.cy)) * float(t),
+            lam=float(self.lam) + (float(other.lam) - float(self.lam)) * float(t),
+            phi_deg=float(self.phi_deg) + delta_phi * float(t),
+        )
+
 
 @dataclass
 class Measurement:

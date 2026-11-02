@@ -260,6 +260,16 @@ def test_measurement_saves_derived_metrics():
     assert again.area_ratio == pytest.approx(4.0)
 
 
+def test_transform_interpolation():
+    start = Transform(0, 0, 1.0, 170)
+    end = Transform(10, 20, 2.0, -170)
+    middle = start.interpolate(end, 0.5)
+    assert middle.cx == pytest.approx(5)
+    assert middle.cy == pytest.approx(10)
+    assert middle.lam == pytest.approx(1.5)
+    assert abs(middle.phi_deg) <= 180
+
+
 def test_measurement_geometry_matches_similarity():
     contour = [[-10, -5], [10, -5], [10, 5], [-10, 5]]
     template = Template.build("L2", contour, [0, 1], "x.jpg")

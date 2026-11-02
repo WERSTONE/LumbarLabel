@@ -877,6 +877,26 @@ class Controller:
             self.window.show_message("当前序列后面没有可用帧")
             return
         width, height = self.view.image_size
+        target_frames = []
+        for image in targets:
+            frame = self.session.store.load_frame(image, width, height)
+            if frame.width <= 0:
+                frame.width = width
+            if frame.height <= 0:
+                frame.height = height
+            target_frames.append((image, frame))
+        anchor_index = None
+        anchor = None
+        for index, (image, frame) in enumerate(target_frames):
+            existing = frame.vertebrae.get(vertebra)
+            if (
+                existing is not None
+                and existing.review_state == "confirmed"
+                and existing.transform is not None
+            ):
+                anchor_index = index
+                anchor = Transform.from_dict(existing.transform.to_dict())
+                break
         seed = None
         current = self.session.measurement(vertebra)
         if current is not None and current.transform is not None:
@@ -888,19 +908,22 @@ class Controller:
         if seed is None:
             seed = Transform(cx=width * 0.5, cy=height * 0.5, lam=1.0, phi_deg=0.0)
         created = skipped = failed = 0
-        for image in targets:
-            frame = self.session.store.load_frame(image, width, height)
-            if frame.width <= 0:
-                frame.width = width
-            if frame.height <= 0:
-                frame.height = height
+        limit = anchor_index if anchor_index is not None else len(target_frames)
+        for index, (image, frame) in enumerate(target_frames):
+            if index >= limit:
+                break
             existing = frame.vertebrae.get(vertebra)
             if existing is not None or vertebra in frame.missing:
                 skipped += 1
                 if existing is not None and existing.transform is not None:
                     seed = Transform.from_dict(existing.transform.to_dict())
                 continue
-            measurement = Measurement.from_template(tpl, seed)
+            if anchor is not None and anchor_index is not None:
+                step = float(index + 1) / float(anchor_index + 1)
+                placement = seed.interpolate(anchor, step)
+            else:
+                placement = Transform.from_dict(seed.to_dict())
+            measurement = Measurement.from_template(tpl, placement)
             measurement.review_state = "draft"
             frame.vertebrae[vertebra] = measurement
             try:
@@ -910,12 +933,17 @@ class Controller:
                 self.window.show_message(f"批量写盘失败：{exc}")
                 break
             created += 1
-            if measurement.transform is not None:
+            if anchor is None and measurement.transform is not None:
                 seed = Transform.from_dict(measurement.transform.to_dict())
         self.window.refresh_tree_marks()
         self.window.refresh_panels()
+        where = (
+            f"，插值到锚点 {targets[anchor_index].name}"
+            if anchor_index is not None and anchor is not None
+            else ""
+        )
         self.window.show_message(
-            f"{vertebra} 批量草稿：生成 {created}，跳过 {skipped}，失败 {failed}"
+            f"{vertebra} 批量草稿：生成 {created}，跳过 {skipped}，失败 {failed}{where}"
         )
 
     def carry_previous_frame(self) -> None:

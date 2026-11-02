@@ -187,6 +187,13 @@
 - 测试：`test_guidance`（合成边缘、空图安全）；pytest 41；ui_audit/gui_smoke 通过。
 - 未做：旋转/尺度搜索、锚点插值、Q1 可疑帧、洋葱皮、盲标汇总。
 
+### 2026-11-03 第 18 轮（批量锚点插值）
+
+- `batch_apply` 预加载目标帧；若后续有同椎体 confirmed 帧，作为锚点。
+- 当前 transform → 锚点 transform 对 `(cx,cy,λ,φ)` 线性插值（φ 走最短角），中间帧生成 draft；锚点本身不覆盖；无锚点保持原行为。
+- `Transform.interpolate` 核心函数 + 单元测试。
+- 未做：旋转/尺度搜索、Q1 可疑帧、洋葱皮、盲标汇总。
+
 ## 4. 缺失/可见性设计（P1-1）
 
 `FrameAnnotation` 增加：
