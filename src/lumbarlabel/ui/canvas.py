@@ -72,6 +72,8 @@ class CanvasState:
     close_hint: bool = False
     show_measurements: bool = True
     guides: list[tuple[float, float, float, float, str]] = field(default_factory=list)
+    ghost: np.ndarray | None = None
+    ghost_label: str = ""
 
 
 def handle_positions(preview: Preview):
@@ -409,6 +411,22 @@ class OverlayItem(QGraphicsItem):
                 if y < 12 / self.view_scale:
                     y = float(np.max(preview.contour[:, 1])) + 36 / self.view_scale
                 self._draw_text(painter, QPointF(x, y), st.hud, C_PREVIEW, 14)
+
+        if st.ghost is not None:
+            painter.setPen(self._pen("#34d399", 1.6, dashed=True))
+            painter.drawPolygon(self._polygon(st.ghost))
+            if st.ghost_label:
+                points = np.asarray(st.ghost, dtype=float)
+                self._draw_text(
+                    painter,
+                    QPointF(
+                        float(points[:, 0].max()) + 8 / self.view_scale,
+                        float(points[:, 1].min()),
+                    ),
+                    st.ghost_label,
+                    "#34d399",
+                    11,
+                )
 
         for x1, y1, x2, y2, label in st.guides:
             pen = QPen(QColor(56, 189, 248, 95), 1.0, Qt.DashLine)

@@ -82,7 +82,8 @@
 
 - 默认“前方=图像左侧”：新模板自动选 sign；`F` 仍可手动反转；`视图 → 前方在图像左侧` 可切换。
 - 放置/调整时显示过质心的水平/垂直线、最近椎体连线与像素距离；靠近图像中心 6 px 自动吸附。
-- 目前是几何辅助线/中心吸附；基于图像梯度的“建议轮廓 ghost”和 `edge_score` 仍在下一阶段。
+- 鼠标释放后沿模板轮廓搜索 ±8 px 的图像边缘，显示绿色虚线建议与贴合分；按 `A` 接受，不会自动提交。
+- 每个测量保存 `edge_score`（0–1，轮廓与图像梯度法向的贴合程度），可用于质控排序。
 
 ### 批量应用与草稿
 
@@ -256,6 +257,7 @@ conda env create -f environment.yml
 | `template_area_px2` / `template_linear_size_px` | 模板参考尺寸 |
 | `position_status` / `direction_status` | 可见性 |
 | `review_state` | confirmed/draft |
+| `edge_score` | 0–1，轮廓与图像边缘法向的贴合分 |
 | `frame_status` / `summary` | 帧级完成度、已记录/未记录椎体 |
 
 模板 `templates.json` 同样保存轮廓、质心、面积、线性尺寸、角度/符号、方向向量、RMS/跨度、弧段点。
@@ -270,7 +272,7 @@ set PYTHONPATH=D:\lumberlabel\src
 D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.cli export "D:\lumber\data\raw\0001" --out "D:\lumberlabel_export\0001" --format all
 ```
 
-- `annotations.csv`（UTF-8 BOM）每行一个“椎体 × 帧”记录：质心、角度/符号、带符号方向角、方向向量、面积/线性尺寸、λ/缩放百分比、面积比、模板面积/线性尺寸、可见性、`review_state`、`frame_status`、缺失原因、模板版本；纯缺失记录也会有一行。
+- `annotations.csv`（UTF-8 BOM）每行一个“椎体 × 帧”记录：质心、角度/符号、带符号方向角、方向向量、面积/线性尺寸、λ/缩放百分比、面积比、模板面积/线性尺寸、可见性、`review_state`、`frame_status`、`edge_score`、缺失原因、模板版本；纯缺失记录也会有一行。
 - `labelme/` 输出多边形 + 方向轴 + `missing_*` flags，便于可视化/QC；LabelMe 的四边（SUP/INF/ANT/POST）schema 未伪造，训练请用 CSV。
 - `branches.csv`：每个动作分支的动作/阶段/起止帧/α_start/α_end/状态；`branch_u.csv`：每帧每分支的 α 与 u。
 - 标注原始文件始终在对象目录的 `.anno/`；导出目录在 UI 里自选（默认 `<对象父目录>/<对象名>_export`，会记住上次选择），CLI 用 `--out` 指定。
@@ -297,6 +299,7 @@ D:\Anaconda3\envs\lumbarlabel\python.exe -m pytest
 - `tests/test_store.py`：对象扫描、模板与帧 JSON 往返、版本号、缺失/可见性、帧完成度、损坏文件容错；
 - `tests/test_export.py`：CSV 字段、缺失行、LabelMe 多边形/flags、全量导出、分支 u；
 - `tests/test_series.py`：分支包含关系/重叠、series.json 往返；
+- `tests/test_guidance.py`：合成边缘的贴合建议、空图安全；
 - `tests/test_repeat.py`：盲标副本往返、原始/副本隔离、重复性差异；
 - `scripts/ui_audit.py`：**真实鼠标/键盘事件**审计（按钮、画布加点、顶点拖动/Alt 增删、端点、模板、放置、R/S 手柄、撤销/重做）；
 - `scripts/smoke_core.py`：不依赖 pytest 的核心冒烟测试；
@@ -306,7 +309,7 @@ D:\Anaconda3\envs\lumbarlabel\python.exe -m pytest
 
 已实现：对象/序列/帧导航、**任意多边形**与顶点编辑（拖动/Alt 插入/Alt 删除/点击起点闭合）、**已保存模板的轮廓再编辑**、**一椎体多来源模板**、**动作分支时间轴 + u 导出**、**缺失/可见性记录（含仅方向缺失）**、**帧完成度（6/6 椎体，部分/草稿状态）**、**批量草稿与逐帧确认**、**整帧沿用**、**盲标副本与重复性对比**、质心、上终板弧段选择与拟合、方向箭头与反转、**默认左前方 sign**、模板保存/加载/版本、模板应用（**沿用上一帧初值**）与实时 λ、**λ 输入/方向键微调**、测量编辑/删除、**撤销/重做**、**下一未完成帧**、**几何参考线/中心吸附**、**十字参考线**、**训练 CSV / LabelMe / 分支导出**、右键菜单、胶片条、搜索/过滤、拖入打开、最近列表、原子保存与备份、反色/缩放/平移、布局记忆。
 
-尚未实现（下一阶段）：图像梯度 ghost/edge_score、分支内锚点插值批量、可疑帧清单、洋葱皮、盲标多人/多时段统计、DICOM、自动配准。
+尚未实现（下一阶段）：旋转/尺度边缘搜索、分支内锚点插值批量、可疑帧清单、洋葱皮、盲标多人/多时段统计、DICOM、自动配准。
 
 ## 目录
 

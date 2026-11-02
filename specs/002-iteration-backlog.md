@@ -178,6 +178,15 @@
 - 测试：`test_series`、`test_export_branch_u`；pytest 39；ui_audit 增加 guides/snap；gui_smoke 300 帧 + 分支条。
 - 未做：图像梯度 ghost/edge_score、锚点插值、Q1 可疑帧、洋葱皮、盲标汇总。
 
+### 2026-11-03 第 17 轮（边缘贴合 ghost）
+
+- 新增 `core/guidance.py`：Sobel 梯度、轮廓法向 edge_score、±8 px 平移搜索；无梯度返回 None。
+- 放置后/拖动释放后显示绿色虚线 ghost + “建议 dx,dy / 贴合分 / A 接受”；`A` 应用平移，不自动提交。
+- `Measurement.edge_score` 保存并在 CSV/LabelMe 导出，作为 Q2 质控基础。
+- 几何辅助线/中心吸附保留；方向键/λ/拖拽会清除过期 ghost。
+- 测试：`test_guidance`（合成边缘、空图安全）；pytest 41；ui_audit/gui_smoke 通过。
+- 未做：旋转/尺度搜索、锚点插值、Q1 可疑帧、洋葱皮、盲标汇总。
+
 ## 4. 缺失/可见性设计（P1-1）
 
 `FrameAnnotation` 增加：

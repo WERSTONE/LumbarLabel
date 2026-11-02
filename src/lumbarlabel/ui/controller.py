@@ -13,6 +13,7 @@ import numpy as np
 from PySide6.QtCore import QPointF, Qt
 
 from ..core import geometry
+from ..core.guidance import edge_score, suggest_translation
 from ..core.models import FrameAnnotation, Measurement, MissingRecord, Template, Transform
 from ..core.repeatability import compare_frames
 from .canvas import CanvasState, Preview, handle_positions
@@ -72,6 +73,9 @@ class Controller:
         self.edit_vertebra: str | None = None
         self.selected: str | None = None
         self.cursor_pos: tuple[float, float] | None = None
+        self.guide_delta: tuple[int, int] | None = None
+        self.guide_score = 0.0
+        self.guide_ghost: np.ndarray | None = None
 
         self._left_down = False
         self.vertex_drag_index: int | None = None
@@ -112,6 +116,9 @@ class Controller:
         self.edit_vertebra = None
         self.selected = None
         self.cursor_pos = None
+        self.guide_delta = None
+        self.guide_score = 0.0
+        self.guide_ghost = None
         self._left_down = False
         self.vertex_drag_index = None
         self.vertex_drag_start = None
@@ -212,6 +219,50 @@ class Controller:
         if abs(self.transform.cy - height / 2.0) <= 6:
             self.transform.cy = height / 2.0
 
+    def _clear_guidance(self) -> None:
+        self.guide_delta = None
+        self.guide_score = 0.0
+        self.guide_ghost = None
+
+    def _refresh_guidance(self) -> None:
+        if (
+            self.mode not in (Mode.PLACE, Mode.TRANSFORM)
+            or self.transform is None
+            or self.template is None
+        ):
+            self._clear_guidance()
+            return
+        preview = self._build_preview()
+        gray = self.window.image_gray()
+        if preview is None or gray is None:
+            self._clear_guidance()
+            return
+        result = suggest_translation(gray, preview.contour, search=8)
+        if result is None:
+            self._clear_guidance()
+        else:
+            dx, dy, score, gain = result
+            if gain < 0.015 or (abs(dx) < 1 and abs(dy) < 1):
+                self._clear_guidance()
+            else:
+                self.guide_delta = (int(dx), int(dy))
+                self.guide_score = float(score)
+                self.guide_ghost = np.asarray(preview.contour, dtype=float) + np.array(
+                    [dx, dy], dtype=float
+                )
+        self._push()
+
+    def apply_guidance(self) -> None:
+        if self.guide_delta is None or self.transform is None:
+            self.window.show_message("当前没有边缘贴合建议")
+            return
+        dx, dy = self.guide_delta
+        self.transform.cx += dx
+        self.transform.cy += dy
+        self._clear_guidance()
+        self._push()
+        self.window.show_hint(f"已接受贴合建议：{dx:+d}, {dy:+d} px")
+
     def _build_preview(self) -> Preview | None:
         if self.template is None or self.transform is None:
             return None
@@ -273,6 +324,14 @@ class Controller:
             )
         st.preview = self._build_preview() if self.mode in (Mode.PLACE, Mode.TRANSFORM) else None
         st.guides = self._build_guides(st.preview) if st.preview is not None else []
+        st.ghost = self.guide_ghost if st.preview is not None else None
+        if st.ghost is not None and self.guide_delta is not None:
+            st.ghost_label = (
+                f"建议 {self.guide_delta[0]:+d},{self.guide_delta[1]:+d} px"
+                f" · 贴合 {self.guide_score:.2f} · A 接受"
+            )
+        else:
+            st.ghost_label = ""
         st.cursor = self.cursor_pos if self.mode is Mode.CONTOUR else None
         st.close_hint = False
         if self.mode is Mode.CONTOUR and len(self.points) >= 3 and self.cursor_pos is not None:
@@ -1014,6 +1073,7 @@ class Controller:
             "拖动轮廓平移；拖 R 手柄旋转；拖 S 手柄缩放；[ ] 缩放，, . 旋转；回车确认，Esc 取消"
         )
         self._push()
+        self._refresh_guidance()
 
     def _apply_zoom(self) -> float:
         return max(self.view.overlay.view_scale, 1e-6)
@@ -1041,6 +1101,7 @@ class Controller:
     def _drag_transform(self, pos: QPointF) -> None:
         if self.transform is None or self.drag_kind is None:
             return
+        self._clear_guidance()
         p = np.array([pos.x(), pos.y()])
         c = np.array([self.transform.cx, self.transform.cy])
         if self.drag_kind == "body":
@@ -1082,6 +1143,9 @@ class Controller:
         measurement = Measurement.from_template(self.template, self.transform)
         measurement.review_state = "confirmed"
         measurement.sign = int(self.preview_sign)
+        gray = self.window.image_gray()
+        if gray is not None:
+            measurement.edge_score = edge_score(gray, measurement.contour)
         if self.edit_vertebra is not None:
             measurement.vertebra = self.edit_vertebra
         if not self._persist(lambda: self.session.add_measurement(measurement), "保存标注"):
@@ -1509,6 +1573,8 @@ class Controller:
         if self.drag_kind is not None:
             self.drag_kind = None
             self._push()
+            if self.mode is Mode.TRANSFORM:
+                self._refresh_guidance()
 
     def on_double_click(self, pos: QPointF) -> bool:
         if self.mode is Mode.CONTOUR:
@@ -1595,8 +1661,12 @@ class Controller:
             if key == Qt.Key_F:
                 self.flip()
                 return True
+            if key == Qt.Key_A:
+                self.apply_guidance()
+                return True
             if key in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down):
                 if self.transform is not None:
+                    self._clear_guidance()
                     step = 10.0 if event.modifiers() & Qt.ShiftModifier else 1.0
                     if key == Qt.Key_Left:
                         self.transform.cx -= step
@@ -1668,6 +1738,7 @@ class Controller:
     def _scale_step(self, factor: float) -> None:
         if self.transform is None:
             return
+        self._clear_guidance()
         self.transform.lam = max(0.15, min(8.0, self.transform.lam * factor))
         self._push()
 
@@ -1675,12 +1746,14 @@ class Controller:
         if self.transform is None or self.mode not in (Mode.PLACE, Mode.TRANSFORM):
             self.window.show_message("先应用模板或进入调整模式，再设置 λ")
             return
+        self._clear_guidance()
         self.transform.lam = max(0.15, min(8.0, float(value)))
         self._push()
 
     def _rotate_step(self, delta: float) -> None:
         if self.transform is None:
             return
+        self._clear_guidance()
         self.transform.phi_deg = _normalize_deg(self.transform.phi_deg + delta)
         self._push()
 

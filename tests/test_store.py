@@ -244,8 +244,10 @@ def test_measurement_saves_derived_metrics():
         transform=Transform(cx=10, cy=10, lam=1.2, phi_deg=0),
         template_area_px2=100.0,
         template_linear_size_px=10.0,
+        edge_score=0.42,
     )
     payload = measurement.to_dict()
+    assert payload["edge_score"] == pytest.approx(0.42)
     assert payload["linear_size_px"] == pytest.approx(20.0)
     assert payload["scale_percent"] == pytest.approx(120.0)
     assert payload["area_ratio"] == pytest.approx(4.0)

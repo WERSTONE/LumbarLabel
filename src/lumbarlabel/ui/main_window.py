@@ -11,6 +11,8 @@ import sys
 from ctypes import wintypes
 from pathlib import Path
 
+import numpy as np
+
 from PySide6.QtCore import QEvent, QSettings, QSize, Qt
 from PySide6.QtGui import (
     QAction,
@@ -1102,6 +1104,17 @@ class MainWindow(QMainWindow):
         inverted = QImage(self._base_image)
         inverted.invertPixels(QImage.InvertRgb)
         return inverted
+
+    def image_gray(self):
+        if self._base_image is None:
+            return None
+        image = self._base_image.convertToFormat(QImage.Format_Grayscale8)
+        width, height = image.width(), image.height()
+        if width <= 0 or height <= 0:
+            return None
+        data = np.frombuffer(image.bits(), dtype=np.uint8)
+        rows = data.reshape((height, image.bytesPerLine()))
+        return np.ascontiguousarray(rows[:, :width])
 
     def _apply_invert(self, checked: bool) -> None:
         self._inverted = bool(checked)

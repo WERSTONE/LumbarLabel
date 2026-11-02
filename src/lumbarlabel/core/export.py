@@ -43,6 +43,7 @@ CSV_FIELDS = [
     "missing_note",
     "review_state",
     "frame_status",
+    "edge_score",
     "source",
     "template_version",
 ]
@@ -109,6 +110,9 @@ def _measurement_row(
         "missing_note": m.missing_note or "",
         "review_state": m.review_state,
         "frame_status": frame_status(frame),
+        "edge_score": (
+            f"{m.edge_score:.6f}" if m.edge_score is not None else ""
+        ),
         "source": m.source,
         "template_version": m.template_version,
     }
@@ -145,6 +149,7 @@ def _missing_row(
         "missing_note": record.note,
         "review_state": "",
         "frame_status": frame_status(frame),
+        "edge_score": "",
         "source": "",
         "template_version": "",
     }
@@ -229,6 +234,7 @@ def export_labelme(root: Path, out_dir: Path) -> tuple[Path, int]:
                     "position_status": measurement.position_status,
                     "direction_status": measurement.direction_status,
                     "review_state": measurement.review_state,
+                    "edge_score": measurement.edge_score,
                 }
                 description = (
                     f"position={measurement.position_status};"

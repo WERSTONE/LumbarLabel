@@ -185,6 +185,7 @@ class Measurement:
     review_state: str = "confirmed"
     template_area_px2: float = 0.0
     template_linear_size_px: float = 0.0
+    edge_score: float | None = None
 
     @classmethod
     def from_template(cls, template: Template, transform: Transform) -> "Measurement":
@@ -274,6 +275,11 @@ class Measurement:
             "area_ratio": round(self.area_ratio, 6),
             "template_area_px2": round(template_area, 4),
             "template_linear_size_px": round(template_linear, 4),
+            "edge_score": (
+                round(float(self.edge_score), 6)
+                if self.edge_score is not None
+                else None
+            ),
         }
         if self.transform is not None:
             data["transform"] = self.transform.to_dict()
@@ -299,6 +305,11 @@ class Measurement:
             review_state=str(data.get("review_state", "confirmed")),
             template_area_px2=float(data.get("template_area_px2", 0.0)),
             template_linear_size_px=float(data.get("template_linear_size_px", 0.0)),
+            edge_score=(
+                float(data["edge_score"])
+                if data.get("edge_score") is not None
+                else None
+            ),
         )
 
 
