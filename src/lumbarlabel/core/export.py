@@ -1,0 +1,304 @@
+"""Dataset export: training CSV and LabelMe-style polygon JSON.
+
+Pure Python (no Qt), so the same routines can be used from the CLI and tests.
+"""
+from __future__ import annotations
+
+import csv
+import json
+import math
+import re
+from pathlib import Path
+
+from . import geometry
+from .models import FrameAnnotation, Measurement, MissingRecord, frame_status
+from .store import SubjectStore, scan_subject
+
+CSV_FIELDS = [
+    "subject",
+    "series",
+    "image",
+    "frame_index",
+    "vertebra",
+    "record_type",
+    "x_px",
+    "y_px",
+    "angle_deg",
+    "sign",
+    "directed_angle_deg",
+    "direction_x",
+    "direction_y",
+    "area_px2",
+    "linear_size_px",
+    "lambda",
+    "scale_percent",
+    "phi_deg",
+    "area_ratio",
+    "template_area_px2",
+    "template_linear_size_px",
+    "position_status",
+    "direction_status",
+    "missing_reason",
+    "missing_note",
+    "review_state",
+    "frame_status",
+    "source",
+    "template_version",
+]
+
+VERTEBRAE = ["L1", "L2", "L3", "L4", "L5", "S1"]
+
+
+def _subject_name(root: Path) -> str:
+    return Path(root).name
+
+
+def _frame_index(image: Path) -> str:
+    match = re.search(r"_f(\d+)$", image.stem)
+    return match.group(1) if match else ""
+
+
+def _annotated_frames(root: Path):
+    store = SubjectStore(root)
+    for series in scan_subject(root):
+        for image in series.images:
+            frame = store.load_frame(image, 0, 0)
+            if frame.vertebrae or frame.missing:
+                yield store, series, image, frame
+
+
+def _measurement_row(
+    subject: str, series: str, image: Path, frame: FrameAnnotation, vertebra: str, m: Measurement
+) -> dict:
+    transform = m.transform
+    direction_measured = m.direction_status == "measured"
+    lam = transform.lam if transform is not None else 1.0
+    template_area = float(m.template_area_px2)
+    if template_area <= 0:
+        template_area = float(m.area_px2) / (lam * lam) if lam else float(m.area_px2)
+    template_linear = float(m.template_linear_size_px) or math.sqrt(
+        max(template_area, 0.0)
+    )
+    direction = m.direction_unit
+    return {
+        "subject": subject,
+        "series": series,
+        "image": image.name,
+        "frame_index": _frame_index(image),
+        "vertebra": vertebra,
+        "record_type": "measurement",
+        "x_px": f"{m.centroid[0]:.4f}",
+        "y_px": f"{m.centroid[1]:.4f}",
+        "angle_deg": f"{m.angle_deg:.6f}" if direction_measured else "",
+        "sign": m.sign if direction_measured else "",
+        "directed_angle_deg": f"{m.directed_angle_deg:.6f}" if direction_measured else "",
+        "direction_x": f"{direction[0]:.8f}" if direction_measured else "",
+        "direction_y": f"{direction[1]:.8f}" if direction_measured else "",
+        "area_px2": f"{m.area_px2:.4f}",
+        "linear_size_px": f"{m.linear_size_px:.4f}",
+        "lambda": f"{lam:.6f}",
+        "scale_percent": f"{lam * 100.0:.4f}",
+        "phi_deg": f"{transform.phi_deg:.6f}" if transform is not None else "",
+        "area_ratio": f"{m.area_ratio:.6f}",
+        "template_area_px2": f"{template_area:.4f}",
+        "template_linear_size_px": f"{template_linear:.4f}",
+        "position_status": m.position_status,
+        "direction_status": m.direction_status,
+        "missing_reason": m.missing_reason or "",
+        "missing_note": m.missing_note or "",
+        "review_state": m.review_state,
+        "frame_status": frame_status(frame),
+        "source": m.source,
+        "template_version": m.template_version,
+    }
+
+
+def _missing_row(
+    subject: str, series: str, image: Path, frame: FrameAnnotation, vertebra: str, record: MissingRecord
+) -> dict:
+    return {
+        "subject": subject,
+        "series": series,
+        "image": image.name,
+        "frame_index": _frame_index(image),
+        "vertebra": vertebra,
+        "record_type": "missing",
+        "x_px": "",
+        "y_px": "",
+        "angle_deg": "",
+        "sign": "",
+        "directed_angle_deg": "",
+        "direction_x": "",
+        "direction_y": "",
+        "area_px2": "",
+        "linear_size_px": "",
+        "lambda": "",
+        "scale_percent": "",
+        "phi_deg": "",
+        "area_ratio": "",
+        "template_area_px2": "",
+        "template_linear_size_px": "",
+        "position_status": record.position,
+        "direction_status": record.direction,
+        "missing_reason": record.reason,
+        "missing_note": record.note,
+        "review_state": "",
+        "frame_status": frame_status(frame),
+        "source": "",
+        "template_version": "",
+    }
+
+
+def export_csv(root: Path, out_dir: Path) -> tuple[Path, int]:
+    root = Path(root)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / "annotations.csv"
+    subject = _subject_name(root)
+    count = 0
+    with open(path, "w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
+        writer.writeheader()
+        for _, series, image, frame in _annotated_frames(root):
+            for vertebra in VERTEBRAE:
+                measurement = frame.vertebrae.get(vertebra)
+                if measurement is not None:
+                    writer.writerow(
+                        _measurement_row(subject, series.name, image, frame, vertebra, measurement)
+                    )
+                    count += 1
+                    continue
+                record = frame.missing.get(vertebra)
+                if record is not None:
+                    writer.writerow(
+                        _missing_row(subject, series.name, image, frame, vertebra, record)
+                    )
+                    count += 1
+    return path, count
+
+
+def _axis_points(measurement: Measurement) -> list[list[float]]:
+    length = max(0.4 * math.sqrt(max(measurement.area_px2, 1.0)), 12.0)
+    center = measurement.centroid
+    angle = geometry.directed_angle_deg(measurement.angle_deg, measurement.sign)
+    u = geometry.unit_vector(angle)
+    half = length / 2.0
+    return [
+        [center[0] - u[0] * half, center[1] - u[1] * half],
+        [center[0] + u[0] * half, center[1] + u[1] * half],
+    ]
+
+
+def export_labelme(root: Path, out_dir: Path) -> tuple[Path, int]:
+    """Polygon + direction-axis JSON for viewing/QC.
+
+    LabelMe's four-edge schema is not reproduced because the template only
+    stores the fitted upper endplate line, not ant/post/inf edges; the training
+    table CSV is the authoritative export.
+    """
+    root = Path(root)
+    labelme_dir = Path(out_dir) / "labelme"
+    labelme_dir.mkdir(parents=True, exist_ok=True)
+    count = 0
+    for store, series, image, frame in _annotated_frames(root):
+        series_dir = labelme_dir / re.sub(r'[<>:"/\\|?*]', "_", series.name)
+        series_dir.mkdir(parents=True, exist_ok=True)
+        shapes = []
+        flags = {}
+        missing = {}
+        measurements_meta = {}
+        for index, vertebra in enumerate(VERTEBRAE):
+            measurement = frame.vertebrae.get(vertebra)
+            if measurement is not None:
+                measurements_meta[vertebra] = {
+                    "centroid": [round(float(v), 4) for v in measurement.centroid],
+                    "angle_deg": round(float(measurement.angle_deg), 6),
+                    "sign": int(measurement.sign),
+                    "directed_angle_deg": round(measurement.directed_angle_deg, 6),
+                    "direction_unit": [round(v, 8) for v in measurement.direction_unit],
+                    "area_px2": round(float(measurement.area_px2), 4),
+                    "linear_size_px": round(measurement.linear_size_px, 4),
+                    "lambda": (
+                        round(float(measurement.transform.lam), 6)
+                        if measurement.transform is not None
+                        else 1.0
+                    ),
+                    "scale_percent": round(measurement.scale_percent, 4),
+                    "area_ratio": round(measurement.area_ratio, 6),
+                    "position_status": measurement.position_status,
+                    "direction_status": measurement.direction_status,
+                    "review_state": measurement.review_state,
+                }
+                description = (
+                    f"position={measurement.position_status};"
+                    f"direction={measurement.direction_status};"
+                    f"angle_deg={measurement.angle_deg:.4f};"
+                    f"sign={measurement.sign};"
+                    f"review={measurement.review_state};"
+                    f"lambda={measurement.transform.lam if measurement.transform else ''}"
+                )
+                shapes.append(
+                    {
+                        "label": vertebra,
+                        "points": [[float(x), float(y)] for x, y in measurement.contour],
+                        "group_id": index + 1,
+                        "description": description,
+                        "shape_type": "polygon",
+                        "flags": {},
+                        "mask": None,
+                    }
+                )
+                if measurement.direction_status == "measured":
+                    shapes.append(
+                        {
+                            "label": f"{vertebra}_axis",
+                            "points": _axis_points(measurement),
+                            "group_id": index + 1,
+                            "description": f"sign={measurement.sign}",
+                            "shape_type": "linestrip",
+                            "flags": {},
+                            "mask": None,
+                        }
+                    )
+                continue
+            record = frame.missing.get(vertebra)
+            if record is not None:
+                flags[f"missing_{vertebra}"] = True
+                missing[vertebra] = {
+                    "position": record.position,
+                    "direction": record.direction,
+                    "reason": record.reason,
+                    "note": record.note,
+                }
+        document = {
+            "version": "5.0.1",
+            "flags": flags,
+            "shapes": shapes,
+            "imagePath": str(image.resolve()),
+            "imageData": None,
+            "imageHeight": frame.height,
+            "imageWidth": frame.width,
+            "lumbarlabel": {
+                "schema": "lumbarlabel/labelme-export/1",
+                "spec_version": "measure-v3",
+                "frame_status": frame_status(frame),
+                "missing": missing,
+                "measurements": measurements_meta,
+            },
+        }
+        (series_dir / f"{image.stem}.json").write_text(
+            json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        count += 1
+    return labelme_dir, count
+
+
+def export_all(root: Path, out_dir: Path) -> dict:
+    csv_path, rows = export_csv(root, out_dir)
+    labelme_dir, images = export_labelme(root, out_dir)
+    return {
+        "csv": str(csv_path),
+        "csv_rows": rows,
+        "labelme_dir": str(labelme_dir),
+        "labelme_images": images,
+    }

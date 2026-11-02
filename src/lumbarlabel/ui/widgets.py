@@ -1,0 +1,563 @@
+"""Reusable UI widgets: cards, template preview, filmstrip, toast."""
+from __future__ import annotations
+
+import math
+import re
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QColor,
+    QIcon,
+    QImageReader,
+    QPainter,
+    QPen,
+    QPixmap,
+    QPolygonF,
+)
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QButtonGroup,
+    QFrame,
+    QGraphicsOpacityEffect,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QProgressBar,
+    QSizePolicy,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..core import geometry
+from ..core.models import Template
+from .icons import dot_icon
+from .theme import COLORS
+
+
+class Card(QFrame):
+    """Rounded panel with a small section title."""
+
+    def __init__(self, title: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("Card")
+        root = QVBoxLayout(self)
+        root.setContentsMargins(12, 9, 12, 10)
+        root.setSpacing(6)
+        header = QHBoxLayout()
+        header.setSpacing(6)
+        self.title_label = QLabel(title.upper())
+        self.title_label.setObjectName("SectionTitle")
+        header.addWidget(self.title_label)
+        header.addStretch(1)
+        root.addLayout(header)
+        self.header = header
+        self.body = QVBoxLayout()
+        self.body.setSpacing(6)
+        root.addLayout(self.body)
+        self.root = root
+
+    def add_header_widget(self, widget: QWidget) -> None:
+        self.header.addWidget(widget)
+
+    def add(self, widget: QWidget) -> None:
+        self.body.addWidget(widget)
+
+
+class VertebraSelector(QWidget):
+    """Compact 3x2 selector for L1-S1 with template status."""
+
+    changed = Signal(str)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        grid = QGridLayout(self)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(4)
+        self._buttons: dict[str, QToolButton] = {}
+        self._group = QButtonGroup(self)
+        self._group.setExclusive(True)
+        for index, level in enumerate(["L1", "L2", "L3", "L4", "L5", "S1"]):
+            button = QToolButton()
+            button.setObjectName("VertebraButton")
+            button.setCheckable(True)
+            button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            button.setIconSize(QSize(8, 8))
+            button.setFixedHeight(30)
+            button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            button.clicked.connect(lambda _=False, name=level: self.changed.emit(name))
+            grid.addWidget(button, index // 3, index % 3)
+            self._group.addButton(button)
+            self._buttons[level] = button
+        self.set_state({}, "L3")
+
+    def set_state(self, templates: dict, selected: str) -> None:
+        for level, button in self._buttons.items():
+            template = templates.get(level)
+            if template is None:
+                button.setText(level)
+                button.setIcon(dot_icon(COLORS["border"], 7))
+                button.setToolTip(f"{level} · 未创建模板")
+            else:
+                button.setText(f"{level}  {template.endplate.angle_deg:+.0f}°")
+                button.setIcon(dot_icon(COLORS["green"], 7))
+                button.setToolTip(
+                    f"{level} · v{template.version} · 角度 {template.endplate.angle_deg:+.1f}°"
+                    f" · 面积 {template.area_px2:.0f} px²"
+                )
+            button.setChecked(level == selected)
+
+
+class TemplatePreview(QWidget):
+    """Miniature rendering of the selected vertebral template."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setMinimumSize(112, 88)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setFixedHeight(88)
+        self._template: Template | None = None
+        self._draft = False
+
+    def set_template(self, template: Template | None, draft: bool = False) -> None:
+        self._template = template
+        self._draft = draft
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.setPen(QPen(QColor(COLORS["border_soft"]), 1))
+        painter.setBrush(QColor("#0b1118"))
+        painter.drawRoundedRect(rect, 8, 8)
+
+        inner = rect.adjusted(8, 8, -8, -8)
+        painter.setPen(QPen(QColor(255, 255, 255, 12), 1))
+        for i in range(1, 4):
+            x = inner.left() + inner.width() * i / 4
+            painter.drawLine(x, inner.top(), x, inner.bottom())
+        for i in range(1, 3):
+            y = inner.top() + inner.height() * i / 3
+            painter.drawLine(inner.left(), y, inner.right(), y)
+
+        if self._template is None:
+            painter.setPen(QColor(COLORS["faint"]))
+            font = painter.font()
+            font.setPixelSize(11)
+            painter.setFont(font)
+            painter.drawText(inner, Qt.AlignCenter, "该椎体无模板")
+            return
+
+        template = self._template
+        contour = template.contour_array()
+        if len(contour) < 3:
+            return
+        low = contour.min(axis=0)
+        high = contour.max(axis=0)
+        span = np.maximum(high - low, 1.0)
+        scale = min(inner.width() / span[0], inner.height() / span[1]) * 0.82
+        offset = np.array([
+            inner.left() + (inner.width() - span[0] * scale) / 2,
+            inner.top() + (inner.height() - span[1] * scale) / 2,
+        ])
+        mapped = (contour - low) * scale + offset
+        centroid = (template.centroid_array() - low) * scale + offset
+
+        color = COLORS["pink"] if self._draft else COLORS["cyan"]
+        fill = QColor(color)
+        fill.setAlpha(26)
+        painter.setPen(QPen(QColor(color), 1.6))
+        painter.setBrush(fill)
+        painter.drawPolygon(QPolygonF([QPointF(float(x), float(y)) for x, y in mapped]))
+
+        painter.setPen(QPen(QColor(color), 1.4))
+        r = 4.0
+        painter.drawLine(QPointF(centroid[0] - r, centroid[1]), QPointF(centroid[0] + r, centroid[1]))
+        painter.drawLine(QPointF(centroid[0], centroid[1] - r), QPointF(centroid[0], centroid[1] + r))
+
+        theta = math.radians(geometry.directed_angle_deg(template.endplate.angle_deg, template.endplate.sign))
+        direction = np.array([math.cos(theta), math.sin(theta)])
+        length = min(inner.width(), inner.height()) * 0.3
+        tip = centroid + direction * length
+        head = 5.0
+        side = np.array([-direction[1], direction[0]]) * head * 0.5
+        base = tip - direction * head
+        painter.setPen(QPen(QColor(color), 1.8))
+        painter.drawLine(QPointF(centroid[0], centroid[1]), QPointF(base[0], base[1]))
+        painter.setBrush(QColor(color))
+        painter.setPen(Qt.NoPen)
+        painter.drawPolygon(
+            QPolygonF([
+                QPointF(float(tip[0]), float(tip[1])),
+                QPointF(float(base[0] + side[0]), float(base[1] + side[1])),
+                QPointF(float(base[0] - side[0]), float(base[1] - side[1])),
+            ])
+        )
+
+        font = painter.font()
+        font.setPixelSize(10)
+        painter.setFont(font)
+        painter.setPen(QColor(COLORS["muted"]))
+        label = f"{template.vertebra} · v{template.version}"
+        if self._draft:
+            label += " · 未保存"
+        painter.drawText(rect.adjusted(9, 0, -9, -6), Qt.AlignLeft | Qt.AlignBottom, label)
+
+
+class Filmstrip(QWidget):
+    """Horizontal thumbnail strip with annotation progress."""
+
+    imageActivated = Signal(str)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setFixedHeight(150)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(14, 6, 14, 8)
+        root.setSpacing(4)
+
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        self.series_label = QLabel("帧序列")
+        self.series_label.setObjectName("SectionTitle")
+        header.addWidget(self.series_label)
+        header.addStretch(1)
+        self.count_label = QLabel("0 / 0")
+        self.count_label.setObjectName("Faint")
+        header.addWidget(self.count_label)
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setFixedWidth(90)
+        self.progress.setRange(0, 1)
+        header.addWidget(self.progress)
+        root.addLayout(header)
+
+        self.list = QListWidget()
+        self.list.setObjectName("Filmstrip")
+        self.list.setViewMode(QListWidget.IconMode)
+        self.list.setFlow(QListWidget.LeftToRight)
+        self.list.setWrapping(False)
+        self.list.setMovement(QListWidget.Static)
+        self.list.setResizeMode(QListWidget.Adjust)
+        self.list.setSpacing(4)
+        self.list.setIconSize(QSize(72, 88))
+        self.list.setGridSize(QSize(84, 110))
+        self.list.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        root.addWidget(self.list, 1)
+
+        self._paths: list[Path] = []
+        self._annotated: set[str] = set()
+        self._drafts: set[str] = set()
+        self._partial: set[str] = set()
+        self._series_key: tuple | None = None
+        self._syncing = False
+        self._thumb_cache: dict[tuple, QPixmap] = {}
+
+        self.list.itemClicked.connect(self._on_item_clicked)
+        self.set_series("", [], None, set(), set(), set())
+
+    # -- data ---------------------------------------------------------------
+    def set_series(
+        self,
+        name: str,
+        images,
+        current: Path | None,
+        annotated: set[str],
+        drafts: set[str] | None = None,
+        partial: set[str] | None = None,
+    ) -> None:
+        paths = [Path(p) for p in images]
+        drafts = set(drafts or ())
+        partial = set(partial or ())
+        key = (name, tuple(str(p) for p in paths))
+        if key != self._series_key:
+            self._series_key = key
+            self._paths = paths
+            self._annotated = set(annotated)
+            self._drafts = drafts
+            self._partial = partial
+            self.series_label.setText((name or "帧序列").upper())
+            self._syncing = True
+            self.list.clear()
+            for path in self._paths:
+                item = QListWidgetItem()
+                item.setIcon(QIcon(self._thumb(path)))
+                item.setText(self._short_name(path))
+                item.setToolTip(path.name)
+                item.setData(Qt.UserRole, str(path))
+                item.setTextAlignment(Qt.AlignHCenter | Qt.AlignBottom)
+                self.list.addItem(item)
+            self._syncing = False
+        elif (
+            set(annotated) != self._annotated
+            or drafts != self._drafts
+            or partial != self._partial
+        ):
+            self._annotated = set(annotated)
+            self._drafts = drafts
+            self._partial = partial
+            for index in range(self.list.count()):
+                item = self.list.item(index)
+                path = Path(str(item.data(Qt.UserRole)))
+                item.setIcon(self._thumb(path))
+        total = len(self._paths)
+        done = len(self._annotated)
+        self.progress.setRange(0, max(1, total))
+        self.progress.setValue(done)
+        label = f"{done} / {total} 已确认"
+        if partial:
+            label += f" · {len(partial)} 部分"
+        if drafts:
+            label += f" · {len(drafts)} 草稿"
+        self.count_label.setText(label)
+        self.set_current(current)
+
+    def set_current(self, path: Path | None) -> None:
+        if path is None:
+            return
+        target = str(path)
+        for index in range(self.list.count()):
+            item = self.list.item(index)
+            if item.data(Qt.UserRole) == target:
+                self._syncing = True
+                self.list.setCurrentItem(item)
+                self.list.scrollToItem(item, QAbstractItemView.PositionAtCenter)
+                self._syncing = False
+                return
+
+    def refresh_annotations(
+        self,
+        annotated: set[str],
+        drafts: set[str] | None = None,
+        partial: set[str] | None = None,
+    ) -> None:
+        self._annotated = set(annotated)
+        self._drafts = set(drafts or ())
+        self._partial = set(partial or ())
+        for index in range(self.list.count()):
+            item = self.list.item(index)
+            path = Path(str(item.data(Qt.UserRole)))
+            item.setIcon(QIcon(self._thumb(path)))
+        total = len(self._paths)
+        label = f"{len(self._annotated)} / {total} 已确认"
+        if self._partial:
+            label += f" · {len(self._partial)} 部分"
+        if self._drafts:
+            label += f" · {len(self._drafts)} 草稿"
+        self.count_label.setText(label)
+        self.progress.setValue(len(self._annotated))
+
+    # -- helpers ------------------------------------------------------------
+    def _short_name(self, path: Path) -> str:
+        match = re.search(r"_f(\d+)$", path.stem)
+        if match:
+            return f"f{match.group(1)}"
+        match = re.search(r"[-_]([RFN])(\d+)$", path.stem)
+        if match:
+            return f"{match.group(1)}{match.group(2)}"
+        return path.stem[-6:]
+
+    def _thumb(self, path: Path) -> QPixmap:
+        try:
+            mtime = path.stat().st_mtime_ns
+        except OSError:
+            mtime = 0
+        draft = path.stem in self._drafts
+        partial = path.stem in self._partial and not draft
+        annotated = path.stem in self._annotated and not draft and not partial
+        key = (str(path), mtime, annotated, draft, partial)
+        if key in self._thumb_cache:
+            return self._thumb_cache[key]
+
+        reader = QImageReader(str(path))
+        reader.setAutoTransform(True)
+        size = reader.size()
+        if size.isValid():
+            target = size.scaled(72, 88, Qt.KeepAspectRatio)
+            reader.setScaledSize(target)
+        image = reader.read()
+        canvas = QPixmap(72, 88)
+        canvas.fill(QColor("#0b1016"))
+        painter = QPainter(canvas)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        if not image.isNull():
+            pixmap = QPixmap.fromImage(image)
+            x = (72 - pixmap.width()) // 2
+            y = (88 - pixmap.height()) // 2
+            painter.drawPixmap(x, y, pixmap)
+        painter.setPen(QPen(QColor(COLORS["border"]), 1))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRect(0, 0, 71, 87)
+        if draft:
+            painter.setPen(QPen(QColor("#0b1016"), 2))
+            painter.setBrush(QColor(COLORS["yellow"]))
+            painter.drawEllipse(QRectF(60, 4, 8, 8))
+        elif partial:
+            painter.setPen(QPen(QColor("#0b1016"), 2))
+            painter.setBrush(QColor(COLORS["orange"]))
+            painter.drawEllipse(QRectF(60, 4, 8, 8))
+        elif annotated:
+            painter.setPen(QPen(QColor("#0b1016"), 2))
+            painter.setBrush(QColor(COLORS["green"]))
+            painter.drawEllipse(QRectF(60, 4, 8, 8))
+        painter.end()
+        self._thumb_cache[key] = canvas
+        return canvas
+
+    def _on_item_clicked(self, item: QListWidgetItem) -> None:
+        if self._syncing:
+            return
+        self.imageActivated.emit(str(item.data(Qt.UserRole)))
+
+
+class WindowTitleBar(QWidget):
+    """Frameless-window title bar with menus and window controls."""
+
+    def __init__(self, window, menu_bar, parent=None) -> None:
+        super().__init__(parent)
+        self.window = window
+        self.setObjectName("WindowTitleBar")
+        self.setFixedHeight(36)
+        self._drag_offset = None
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 0, 6, 0)
+        layout.setSpacing(4)
+        title = QLabel("LumbarLabel")
+        title.setObjectName("WindowTitle")
+        layout.addWidget(title)
+        layout.addWidget(menu_bar, 1)
+        self.context = QLabel("")
+        self.context.setObjectName("WindowContext")
+        self.context.setMinimumWidth(180)
+        self.context.setMaximumWidth(420)
+        self.context.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        layout.addWidget(self.context)
+        layout.addSpacing(4)
+
+        self.min_button = QToolButton()
+        self.min_button.setObjectName("WindowButton")
+        self.min_button.setText("—")
+        self.min_button.setToolTip("最小化")
+        self.min_button.clicked.connect(window.showMinimized)
+        self.max_button = QToolButton()
+        self.max_button.setObjectName("WindowButton")
+        self.max_button.setText("□")
+        self.max_button.setToolTip("最大化/还原")
+        self.max_button.clicked.connect(self.toggle_maximize)
+        self.close_button = QToolButton()
+        self.close_button.setObjectName("CloseWindowButton")
+        self.close_button.setText("✕")
+        self.close_button.setToolTip("关闭")
+        self.close_button.clicked.connect(window.close)
+        for button in (self.min_button, self.max_button, self.close_button):
+            button.setFixedSize(32, 26)
+            layout.addWidget(button)
+
+    def set_context(self, text: str) -> None:
+        self.context.setText(text)
+        self.context.setToolTip(text)
+
+    def toggle_maximize(self) -> None:
+        if self.window.isMaximized():
+            self.window.showNormal()
+            self.max_button.setText("□")
+        else:
+            self.window.showMaximized()
+            self.max_button.setText("❐")
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() != Qt.LeftButton:
+            return
+        if self.window.isMaximized():
+            ratio = event.position().x() / max(self.width(), 1)
+            self.window.showNormal()
+            self.window.move(
+                int(event.globalPosition().x() - self.window.width() * ratio),
+                int(event.globalPosition().y() - 10),
+            )
+            self.max_button.setText("□")
+        self._drag_offset = event.globalPosition().toPoint() - self.window.frameGeometry().topLeft()
+        event.accept()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._drag_offset is None or not (event.buttons() & Qt.LeftButton):
+            return
+        self.window.move(event.globalPosition().toPoint() - self._drag_offset)
+        event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        self._drag_offset = None
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.LeftButton:
+            self.toggle_maximize()
+            event.accept()
+
+
+class Toast(QLabel):
+    """Non-blocking message that fades in and out at the bottom of the window."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("Toast")
+        self.setAlignment(Qt.AlignCenter)
+        self.setWordWrap(False)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.hide()
+        self._effect = QGraphicsOpacityEffect(self)
+        self._effect.setOpacity(0.0)
+        self.setGraphicsEffect(self._effect)
+        self._animation = QPropertyAnimation(self._effect, b"opacity", self)
+        self._animation.setDuration(160)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._fade_out)
+        self._bottom_offset = 46
+
+    def set_bottom_offset(self, offset: int) -> None:
+        self._bottom_offset = max(0, int(offset))
+
+    def place(self, parent_rect) -> None:
+        self.adjustSize()
+        x = parent_rect.center().x() - self.width() // 2
+        y = parent_rect.bottom() - self.height() - self._bottom_offset
+        self.move(max(8, x), max(8, y))
+
+    def show_message(self, text: str, duration: int = 2400) -> None:
+        self.setText(text)
+        self.adjustSize()
+        parent = self.parentWidget()
+        if parent is not None:
+            self.place(parent.rect())
+        self.show()
+        self.raise_()
+        self._animation.stop()
+        self._animation.setStartValue(self._effect.opacity())
+        self._animation.setEndValue(1.0)
+        self._animation.setDuration(140)
+        self._animation.start()
+        self._timer.start(duration)
+
+    def _fade_out(self) -> None:
+        self._animation.stop()
+        self._animation.setStartValue(self._effect.opacity())
+        self._animation.setEndValue(0.0)
+        self._animation.setDuration(260)
+        self._animation.finished.connect(self._after_fade)
+        self._animation.start()
+
+    def _after_fade(self) -> None:
+        try:
+            self._animation.finished.disconnect(self._after_fade)
+        except (RuntimeError, TypeError):
+            pass
+        if self._effect.opacity() <= 0.01:
+            self.hide()

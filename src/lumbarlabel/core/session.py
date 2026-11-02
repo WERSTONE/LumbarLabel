@@ -1,0 +1,148 @@
+"""Session state: subject, templates and the currently open frame."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from .models import FrameAnnotation, Measurement, MissingRecord, Template
+from .store import SubjectStore
+
+
+class Session:
+    def __init__(self, root: Path):
+        self.root = Path(root).resolve()
+        self.store = SubjectStore(self.root)
+        self.templates: dict[str, Template] = self.store.load_templates()
+        self.template_variants: dict[str, list[Template]] = self.store.load_template_variants()
+        for vertebra, template in self.templates.items():
+            variants = self.template_variants.setdefault(vertebra, [])
+            if not any(item.source_image == template.source_image for item in variants):
+                variants.append(template)
+        self.image_path: Path | None = None
+        self.frame = FrameAnnotation(image="", width=0, height=0)
+        self.active_repeat: str | None = None
+
+    # -- subject ------------------------------------------------------------
+    @property
+    def subject_name(self) -> str:
+        return self.root.name
+
+    @property
+    def storage_dir(self) -> Path:
+        return self.store.anno_dir
+
+    # -- frame --------------------------------------------------------------
+    def open_image(self, path: Path, width: int, height: int) -> FrameAnnotation:
+        self.image_path = Path(path)
+        self.active_repeat = None
+        self.frame = self.store.load_frame(self.image_path, width, height)
+        return self.frame
+
+    def open_repeat(
+        self, path: Path, repeat_id: str, width: int, height: int
+    ) -> FrameAnnotation:
+        self.image_path = Path(path)
+        self.active_repeat = repeat_id
+        self.frame = self.store.load_repeat(self.image_path, repeat_id, width, height)
+        return self.frame
+
+    def repeat_ids(self) -> list[str]:
+        if self.image_path is None:
+            return []
+        return self.store.list_repeats(self.image_path)
+
+    def save_frame(self) -> None:
+        if self.image_path is None:
+            return
+        empty = not self.frame.vertebrae and not self.frame.missing
+        if self.active_repeat is not None:
+            if empty:
+                self.store.delete_repeat(self.image_path, self.active_repeat)
+            else:
+                self.store.save_repeat(self.image_path, self.active_repeat, self.frame)
+            return
+        if empty:
+            self.store.delete_frame(self.image_path)
+            return
+        self.store.save_frame(self.image_path, self.frame)
+
+    def add_measurement(self, measurement: Measurement) -> None:
+        self.frame.missing.pop(measurement.vertebra, None)
+        self.frame.vertebrae[measurement.vertebra] = measurement
+        self.save_frame()
+
+    def remove_measurement(self, vertebra: str) -> None:
+        if vertebra in self.frame.vertebrae:
+            del self.frame.vertebrae[vertebra]
+            self.save_frame()
+
+    def mark_missing(self, record: MissingRecord) -> None:
+        self.frame.vertebrae.pop(record.vertebra, None)
+        self.frame.missing[record.vertebra] = record
+        self.save_frame()
+
+    def clear_missing(self, vertebra: str) -> None:
+        if vertebra in self.frame.missing:
+            del self.frame.missing[vertebra]
+            self.save_frame()
+
+    def measurement(self, vertebra: str) -> Measurement | None:
+        return self.frame.vertebrae.get(vertebra)
+
+    def missing_record(self, vertebra: str) -> MissingRecord | None:
+        return self.frame.missing.get(vertebra)
+
+    # -- templates ----------------------------------------------------------
+    def template(self, vertebra: str) -> Template | None:
+        return self.templates.get(vertebra)
+
+    def template_variants_for(self, vertebra: str) -> list[Template]:
+        return list(self.template_variants.get(vertebra, []))
+
+    def select_template(self, vertebra: str, source_image: str) -> bool:
+        for template in self.template_variants.get(vertebra, []):
+            if template.source_image == source_image:
+                self.templates[vertebra] = template
+                self._persist_templates()
+                return True
+        return False
+
+    def save_template(self, template: Template) -> Template:
+        variants = self.template_variants.setdefault(template.vertebra, [])
+        existing_index = next(
+            (
+                index
+                for index, item in enumerate(variants)
+                if item.source_image == template.source_image
+            ),
+            None,
+        )
+        if existing_index is not None:
+            existing = variants[existing_index]
+            template.version = max(existing.version, template.version) + 1
+            variants[existing_index] = template
+        else:
+            template.version = max((item.version for item in variants), default=0) + 1
+            variants.append(template)
+        self.templates[template.vertebra] = template
+        self._persist_templates()
+        return template
+
+    def delete_template(self, vertebra: str, source_image: str | None = None) -> None:
+        variants = self.template_variants.get(vertebra, [])
+        active = self.templates.get(vertebra)
+        target_source = source_image or (active.source_image if active is not None else None)
+        remaining = (
+            [item for item in variants if item.source_image != target_source]
+            if target_source is not None
+            else []
+        )
+        if remaining:
+            self.template_variants[vertebra] = remaining
+            self.templates[vertebra] = max(remaining, key=lambda item: item.version)
+        else:
+            self.template_variants.pop(vertebra, None)
+            self.templates.pop(vertebra, None)
+        self._persist_templates()
+
+    def _persist_templates(self) -> None:
+        self.store.save_templates(self.templates, self.template_variants)

@@ -1,0 +1,10 @@
+# annotation output lives next to the subject data
+.anno/
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+# local
+*.log
+docs/debug_*
