@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core.export import export_all, export_csv, export_labelme
+from ..core.export import export_all, export_branch_csv, export_csv, export_labelme
 from ..core.session import Session
 from ..core.store import scan_subject
 from .canvas import CanvasView
@@ -222,6 +222,7 @@ class MainWindow(QMainWindow):
         self.export_menu = QMenu(self)
         self.export_menu.addAction("导出训练 CSV…", lambda: self._export_dialog("csv"))
         self.export_menu.addAction("导出 LabelMe 多边形…", lambda: self._export_dialog("labelme"))
+        self.export_menu.addAction("导出动作分支 CSV…", lambda: self._export_dialog("branches"))
         self.export_menu.addAction("导出全部…", lambda: self._export_dialog("all"))
         self.export_menu.addSeparator()
         self.export_menu.addAction("打开导出目录", self._open_export_dir)
@@ -1668,6 +1669,13 @@ class MainWindow(QMainWindow):
         if fmt == "labelme":
             path, images = export_labelme(self.session.root, out)
             return {"labelme": str(path), "images": images}
+        if fmt == "branches":
+            branch_path, u_path, count = export_branch_csv(self.session.root, out)
+            return {
+                "branches": str(branch_path),
+                "branch_u": str(u_path),
+                "branch_rows": count,
+            }
         result = export_all(self.session.root, out)
         return result
 
@@ -1695,6 +1703,10 @@ class MainWindow(QMainWindow):
             self.show_message(f"已导出 CSV：{result['rows']} 行 → {result['csv']}")
         elif fmt == "labelme":
             self.show_message(f"已导出 LabelMe：{result['images']} 张 → {result['labelme']}")
+        elif fmt == "branches":
+            self.show_message(
+                f"已导出动作分支：{result['branch_rows']} 条 → {result['branches']}"
+            )
         else:
             self.show_message(
                 f"已导出 CSV {result['csv_rows']} 行 + LabelMe {result['labelme_images']} 张"
