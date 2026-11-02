@@ -1,9 +1,9 @@
-﻿from pathlib import Path
+from pathlib import Path
 
 import pytest
 
 from lumbarlabel.core.models import Measurement
-from lumbarlabel.core.repeatability import compare_frames
+from lumbarlabel.core.repeatability import aggregate_repeatability, compare_frames
 from lumbarlabel.core.session import Session
 
 
@@ -54,4 +54,20 @@ def test_repeat_roundtrip(subject):
     session.open_image(image, 100, 80)
     assert session.active_repeat is None
     assert "L3" in session.frame.vertebrae
+
+
+def test_repeat_aggregate(subject):
+    image = subject / "low_dose" / "D01_f0015.jpg"
+    session = Session(subject)
+    session.open_image(image, 100, 80)
+    session.add_measurement(_measurement(40.0, 2.0))
+    session.open_repeat(image, "R2", 100, 80)
+    session.add_measurement(_measurement(43.0, 5.0, 1100.0))
+    result = aggregate_repeatability(subject)
+    assert result["summary"]["frames"] == 1
+    assert result["summary"]["repeats"] == 1
+    assert result["summary"]["pairs"] == 1
+    assert result["summary"]["distance"]["mean"] == pytest.approx(3.0)
+    assert result["by_vertebra"]["L3"]["angle"]["mean"] == pytest.approx(3.0)
+
 

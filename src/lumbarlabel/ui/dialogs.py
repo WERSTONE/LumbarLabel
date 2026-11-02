@@ -324,6 +324,75 @@ class QCDialog(QDialog):
         return None
 
 
+class RepeatAggregateDialog(QDialog):
+    def __init__(self, result: dict, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("盲标跨帧汇总")
+        self.setModal(True)
+        self.resize(760, 430)
+        summary = result.get("summary", {})
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 12)
+        layout.setSpacing(9)
+        heading = QLabel("盲标跨帧重复性")
+        heading.setStyleSheet("font-size:14px; font-weight:600;")
+        layout.addWidget(heading)
+        distance = summary.get("distance", {})
+        angle = summary.get("angle", {})
+        ratio = summary.get("area_ratio", {})
+        parts = [
+            f"帧 {summary.get('frames', 0)}",
+            f"副本 {summary.get('repeats', 0)}",
+            f"配对 {summary.get('pairs', 0)}",
+        ]
+        if distance.get("mean") is not None:
+            parts.append(f"质心 {distance['mean']:.2f} ± {distance.get('std') or 0:.2f} px")
+        if angle.get("mean") is not None:
+            parts.append(f"角度 {angle['mean']:.2f} ± {angle.get('std') or 0:.2f}°")
+        if ratio.get("mean") is not None:
+            parts.append(f"面积比 {ratio['mean']:.3f}")
+        if summary.get("missing_in_repeat"):
+            parts.append(f"重复缺失 {summary['missing_in_repeat']}")
+        note = QLabel(" · ".join(parts))
+        note.setWordWrap(True)
+        note.setStyleSheet("color:#93a4bf; font-size:11px;")
+        layout.addWidget(note)
+        table = QTableWidget(0, 6)
+        table.setHorizontalHeaderLabels(
+            ["椎体", "配对", "质心均值 px", "质心 SD", "角度均值 °", "面积比"]
+        )
+        table.verticalHeader().setVisible(False)
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.setSelectionMode(QAbstractItemView.NoSelection)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table = table
+        for vertebra, item in result.get("by_vertebra", {}).items():
+            d = item["distance"]
+            a = item["angle"]
+            r = item["area_ratio"]
+            row = table.rowCount()
+            table.insertRow(row)
+            values = [
+                vertebra,
+                str(item["pairs"]),
+                "—" if d["mean"] is None else f"{d['mean']:.2f}",
+                "—" if d["std"] is None else f"{d['std']:.2f}",
+                "—" if a["mean"] is None else f"{a['mean']:.2f}",
+                "—" if r["mean"] is None else f"{r['mean']:.3f}",
+            ]
+            for column, value in enumerate(values):
+                cell = QTableWidgetItem(value)
+                if column:
+                    cell.setTextAlignment(Qt.AlignCenter)
+                table.setItem(row, column, cell)
+        layout.addWidget(table, 1)
+        buttons = QDialogButtonBox()
+        buttons.addButton("关闭", QDialogButtonBox.RejectRole)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+
+
 
 
 class RepeatCompareDialog(QDialog):

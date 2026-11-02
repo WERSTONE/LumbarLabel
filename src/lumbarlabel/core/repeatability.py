@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 from . import geometry
 from .models import FrameAnnotation
+from .store import SubjectStore, scan_subject
 
 VERTEBRAE = ["L1", "L2", "L3", "L4", "L5", "S1"]
 
@@ -70,3 +72,79 @@ def compare_frames(primary: FrameAnnotation, repeat: FrameAnnotation) -> dict:
         "missing_in_primary": sum(1 for row in rows if row["status"] == "missing_in_primary"),
     }
     return {"rows": rows, "summary": summary}
+
+
+def _stats(values: list[float]) -> dict:
+    if not values:
+        return {"n": 0, "mean": None, "std": None, "max": None}
+    mean = sum(values) / len(values)
+    variance = (
+        sum((value - mean) ** 2 for value in values) / (len(values) - 1)
+        if len(values) > 1
+        else 0.0
+    )
+    return {
+        "n": len(values),
+        "mean": mean,
+        "std": math.sqrt(variance),
+        "max": max(values),
+    }
+
+
+def aggregate_repeatability(root: Path) -> dict:
+    """Aggregate all blind-repeat comparisons of a subject across frames."""
+    root = Path(root)
+    store = SubjectStore(root)
+    rows = []
+    frames = set()
+    repeats = set()
+    for series in scan_subject(root):
+        for image in series.images:
+            repeat_ids = store.list_repeats(image)
+            if not repeat_ids:
+                continue
+            primary = store.load_frame(image, 0, 0)
+            for repeat_id in repeat_ids:
+                repeat = store.load_repeat(image, repeat_id, 0, 0)
+                repeats.add(repeat_id)
+                result = compare_frames(primary, repeat)
+                for row in result["rows"]:
+                    rows.append(
+                        {
+                            **row,
+                            "series": series.name,
+                            "frame": image.name,
+                            "repeat": repeat_id,
+                        }
+                    )
+                frames.add((series.name, image.stem))
+    distances = [row["distance_px"] for row in rows if row["distance_px"] is not None]
+    angles = [row["angle_diff_deg"] for row in rows if row["angle_diff_deg"] is not None]
+    ratios = [row["area_ratio"] for row in rows if row["area_ratio"] is not None]
+    by_vertebra = {}
+    for vertebra in VERTEBRAE:
+        subset = [row for row in rows if row["vertebra"] == vertebra]
+        by_vertebra[vertebra] = {
+            "pairs": sum(1 for row in subset if row["status"] == "both"),
+            "distance": _stats(
+                [row["distance_px"] for row in subset if row["distance_px"] is not None]
+            ),
+            "angle": _stats(
+                [row["angle_diff_deg"] for row in subset if row["angle_diff_deg"] is not None]
+            ),
+            "area_ratio": _stats(
+                [row["area_ratio"] for row in subset if row["area_ratio"] is not None]
+            ),
+        }
+    summary = {
+        "frames": len(frames),
+        "repeats": len(repeats),
+        "pairs": len(distances),
+        "distance": _stats(distances),
+        "angle": _stats(angles),
+        "area_ratio": _stats(ratios),
+        "missing_in_repeat": sum(1 for row in rows if row["status"] == "missing_in_repeat"),
+        "missing_in_primary": sum(1 for row in rows if row["status"] == "missing_in_primary"),
+    }
+    return {"summary": summary, "by_vertebra": by_vertebra, "rows": rows}
+

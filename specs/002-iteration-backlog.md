@@ -208,6 +208,13 @@
 - 测试：gui_smoke 在 f0002 打开洋葱皮，校验上一帧轮廓非空。
 - 未做：盲标汇总、旋转/尺度搜索。
 
+### 2026-11-03 第 21 轮（盲标跨帧汇总）
+
+- `aggregate_repeatability`：遍历全部序列/帧/副本，复用 `compare_frames`；汇总质心距离、角度差、面积比的 n/mean/SD/max，按 L1–S1 分层统计配对。
+- `RepeatAggregateDialog` + 菜单“全部盲标汇总…”；无副本时提示，不改数据。
+- 测试：`test_repeat_aggregate`；gui_smoke 建 R2 后打开汇总，校验 6 行；pytest 44。
+- 未做：旋转/尺度搜索、分支内批量+QC 联动。
+
 ## 4. 缺失/可见性设计（P1-1）
 
 `FrameAnnotation` 增加：

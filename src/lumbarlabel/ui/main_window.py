@@ -51,11 +51,12 @@ from PySide6.QtWidgets import (
 
 from ..core.export import export_all, export_branch_csv, export_csv, export_labelme
 from ..core.qc import scan_subject_qc
+from ..core.repeatability import aggregate_repeatability
 from ..core.session import Session
 from ..core.store import scan_subject
 from .canvas import CanvasView
 from .controller import Controller, VERTEBRAE
-from .dialogs import REASONS, BatchApplyDialog, BranchDialog, MissingDialog, QCDialog, RepeatCompareDialog
+from .dialogs import REASONS, BatchApplyDialog, BranchDialog, MissingDialog, QCDialog, RepeatAggregateDialog, RepeatCompareDialog
 from .icons import dot_icon, logo_pixmap, svg_icon
 from .theme import COLORS
 from .widgets import Card, Filmstrip, TemplatePreview, Toast, VertebraSelector, WindowTitleBar
@@ -246,6 +247,7 @@ class MainWindow(QMainWindow):
         self.repeat_menu = QMenu(self)
         self.repeat_menu.addAction("进入/新建盲标…", self.start_repeat_dialog)
         self.repeat_menu.addAction("对比盲标…", self.compare_repeat_dialog)
+        self.repeat_menu.addAction("全部盲标汇总…", self.repeat_aggregate_dialog)
         self.repeat_menu.addAction("退出盲标", self._run(self.exit_repeat))
         self.repeat_button = QToolButton()
         self.repeat_button.setObjectName("HeaderButton")
@@ -1613,6 +1615,17 @@ class MainWindow(QMainWindow):
             if not self.confirm("进入盲标", f"{repeat_id} 已存在，进入继续编辑？"):
                 return
         self.controller.start_repeat(repeat_id)
+
+    def repeat_aggregate_dialog(self) -> None:
+        if self.session is None:
+            self.show_message("请先打开对象")
+            return
+        result = aggregate_repeatability(self.session.root)
+        if not result["summary"]["frames"]:
+            self.show_message("还没有盲标副本可汇总")
+            return
+        dialog = RepeatAggregateDialog(result, self)
+        dialog.exec()
 
     def compare_repeat_dialog(self) -> None:
         if self.session is None or self.session.image_path is None:

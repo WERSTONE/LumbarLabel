@@ -467,6 +467,17 @@ def main() -> int:
     app.processEvents()
     compare_dialog.grab().save(str(OUT / "screenshot_repeat.png"))
     compare_dialog.close()
+    from lumbarlabel.core.repeatability import aggregate_repeatability
+    from lumbarlabel.ui.dialogs import RepeatAggregateDialog
+
+    aggregate = aggregate_repeatability(subject)
+    check(aggregate["summary"]["frames"] >= 1, "repeat aggregate frames")
+    aggregate_dialog = RepeatAggregateDialog(aggregate)
+    check(aggregate_dialog.table.rowCount() == 6, "repeat aggregate dialog rows")
+    aggregate_dialog.show()
+    app.processEvents()
+    aggregate_dialog.grab().save(str(OUT / "screenshot_repeat_aggregate.png"))
+    aggregate_dialog.close()
     controller.exit_repeat()
     app.processEvents()
     check(window.session.active_repeat is None, "repeat exited")
