@@ -50,11 +50,12 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.export import export_all, export_branch_csv, export_csv, export_labelme
+from ..core.qc import scan_subject_qc
 from ..core.session import Session
 from ..core.store import scan_subject
 from .canvas import CanvasView
 from .controller import Controller, VERTEBRAE
-from .dialogs import REASONS, BatchApplyDialog, BranchDialog, MissingDialog, RepeatCompareDialog
+from .dialogs import REASONS, BatchApplyDialog, BranchDialog, MissingDialog, QCDialog, RepeatCompareDialog
 from .icons import dot_icon, logo_pixmap, svg_icon
 from .theme import COLORS
 from .widgets import Card, Filmstrip, TemplatePreview, Toast, VertebraSelector, WindowTitleBar
@@ -297,6 +298,7 @@ class MainWindow(QMainWindow):
         view_menu.addAction("反色", self.toggle_invert)
         view_menu.addAction("十字参考线", self.toggle_crosshair)
         view_menu.addAction("胶片条", lambda: self.tb_film.toggle())
+        view_menu.addAction("可疑帧检查…", self.check_suspicious)
         view_menu.addSeparator()
         self.anterior_action = view_menu.addAction("前方在图像左侧")
         self.anterior_action.setCheckable(True)
@@ -1050,6 +1052,27 @@ class MainWindow(QMainWindow):
             self.show_message(f"分支保存失败：{exc}")
             return
         self._update_filmstrip()
+
+    def check_suspicious(self) -> None:
+        if self.session is None:
+            self.show_message("请先打开对象")
+            return
+        issues = scan_subject_qc(self.session.root)
+        dialog = QCDialog(issues, self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        issue = dialog.selected_issue()
+        if issue is None:
+            self.show_message("请选择一行可疑记录")
+            return
+        for entry in self._series_entries:
+            if entry["series"].name != issue.series:
+                continue
+            for image in entry["images"]:
+                if image.name == issue.frame:
+                    self.open_image(image)
+                    return
+        self.show_message(f"找不到帧：{issue.series} / {issue.frame}")
 
     def open_image(self, path: Path) -> None:
         if self.session is None:

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.models import Measurement, MissingRecord
+from ..core.qc import QCIssue
 from ..core.series import ACTIONS, PHASES, Branch
 
 REASONS = [
@@ -263,6 +264,65 @@ class BranchDialog(QDialog):
             start=str(self.start.currentData()),
             end=str(self.end.currentData()),
         )
+
+
+class QCDialog(QDialog):
+    def __init__(self, issues: list[QCIssue], parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("可疑帧检查")
+        self.setModal(True)
+        self.resize(820, 460)
+        self._issues = list(issues)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 10)
+        layout.setSpacing(8)
+        title = QLabel(f"发现 {len(self._issues)} 条可疑记录")
+        title.setStyleSheet("font-size:14px; font-weight:600;")
+        layout.addWidget(title)
+        hint = QLabel("按帧序对比同椎体的上一已标注帧；双击一行跳到该帧。")
+        hint.setStyleSheet("color:#93a4bf; font-size:11px;")
+        layout.addWidget(hint)
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels(
+            ["序列", "帧", "椎体", "类型", "当前", "参考", "说明"]
+        )
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeToContents)
+        header.setStretchLastSection(True)
+        for issue in self._issues:
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            values = [
+                issue.series,
+                issue.frame,
+                issue.vertebra,
+                issue.kind,
+                f"{issue.value:.2f}",
+                issue.reference,
+                issue.message,
+            ]
+            for column, value in enumerate(values):
+                self.table.setItem(row, column, QTableWidgetItem(str(value)))
+        self.table.doubleClicked.connect(self.accept)
+        layout.addWidget(self.table, 1)
+        buttons = QDialogButtonBox()
+        jump = buttons.addButton("跳到帧", QDialogButtonBox.AcceptRole)
+        jump.setObjectName("Primary")
+        buttons.addButton("关闭", QDialogButtonBox.RejectRole)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def selected_issue(self) -> QCIssue | None:
+        row = self.table.currentRow()
+        if 0 <= row < len(self._issues):
+            return self._issues[row]
+        return None
+
 
 
 

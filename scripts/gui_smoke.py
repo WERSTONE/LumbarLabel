@@ -198,6 +198,13 @@ def main() -> int:
         "branch dialog values",
     )
     branch_dialog.close()
+    from lumbarlabel.core.qc import scan_subject_qc
+    from lumbarlabel.ui.dialogs import QCDialog
+
+    qc_issues = scan_subject_qc(subject)
+    qc_dialog = QCDialog(qc_issues)
+    check(qc_dialog.table.rowCount() == len(qc_issues), "QC dialog rows")
+    qc_dialog.close()
     branch_meta.branches.append(
         Branch(
             "flexion",
