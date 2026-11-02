@@ -25,12 +25,13 @@ from PySide6.QtWidgets import QApplication
 
 from lumbarlabel.core.models import MissingRecord
 from lumbarlabel.core.session import Session
+from lumbarlabel.core.store import scan_subject
 from lumbarlabel.ui.app import apply_theme
 from lumbarlabel.ui.canvas import handle_positions
 from lumbarlabel.ui.controller import Controller, Mode
 from lumbarlabel.ui.main_window import MainWindow
 
-SOURCE = Path(r"D:\lumber\data\raw\dynamic\D01")
+SOURCE = Path(os.environ.get("LUMBARLABEL_SMOKE_SUBJECT", r"D:\lumber\data\raw\0001"))
 OUT = ROOT / "docs"
 OUT.mkdir(exist_ok=True)
 
@@ -50,6 +51,9 @@ def main() -> int:
     subject = tmp / "D01"
     shutil.copytree(SOURCE, subject)
     shutil.rmtree(subject / ".anno", ignore_errors=True)
+    series = scan_subject(subject)
+    high_images = next(s.images for s in series if s.kind == "high_dose")
+    low_images = next(s.images for s in series if s.kind == "low_dose")
 
     app = QApplication([])
     apply_theme(app)
@@ -174,7 +178,6 @@ def main() -> int:
     controller.cancel()
 
     # 5) open a low dose frame and apply the template
-    low_images = sorted((subject / "low_dose").glob("*.jpg"))
     check(bool(low_images), "low dose frames found")
     window.open_image(low_images[0])
     app.processEvents()
@@ -364,13 +367,12 @@ def main() -> int:
     check(not window.view.show_crosshair, "crosshair disabled")
 
     # 11b) batch apply as drafts, then review/confirm one draft
-    window.open_image(subject / "high_dose" / "D01-R01.jpg")
+    r01, r02, r03 = high_images[:3]
+    window.open_image(r01)
     app.processEvents()
     controller.set_vertebra("L3")
     controller.batch_apply("L3", 2)
     app.processEvents()
-    r02 = subject / "high_dose" / "D01-R02.jpg"
-    r03 = subject / "high_dose" / "D01-R03.jpg"
     check(window.session.store.frame_status(r02) == "draft", "batch creates draft frame")
     check(window.session.store.frame_status(r03) == "draft", "batch creates second draft")
     window.grab().save(str(OUT / "screenshot_draft.png"))

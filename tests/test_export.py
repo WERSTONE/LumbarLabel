@@ -9,6 +9,14 @@ from lumbarlabel.core.models import Measurement, MissingRecord
 from lumbarlabel.core.session import Session
 
 
+def test_frame_index_supports_new_and_old_names():
+    from lumbarlabel.core.export import _frame_index
+
+    assert _frame_index(Path("f0001.jpg")) == "0001"
+    assert _frame_index(Path("D01_f0015.jpg")) == "0015"
+    assert _frame_index(Path("R01.jpg")) == ""
+
+
 @pytest.fixture()
 def annotated_subject(tmp_path: Path) -> Path:
     root = tmp_path / "D01"

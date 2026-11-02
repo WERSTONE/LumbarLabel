@@ -54,7 +54,7 @@ def _subject_name(root: Path) -> str:
 
 
 def _frame_index(image: Path) -> str:
-    match = re.search(r"_f(\d+)$", image.stem)
+    match = re.search(r"(?:^|_)f(\d+)$", image.stem)
     return match.group(1) if match else ""
 
 

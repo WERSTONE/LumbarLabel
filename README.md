@@ -60,6 +60,13 @@
 - 有未确认草稿：黄色点/“草稿”；确认草稿后若仍缺椎体，仍显示橙色“部分”。
 - 测量卡片显示 `已记录 X/6 椎体`，tooltip 列出未记录椎体。
 
+### 整帧沿用（连续帧提速）
+
+- 在低剂量帧点工具条 **“沿用”**：把上一帧所有椎体的测量复制到当前帧，作为草稿；
+- 微调不对的椎体，按 **`Ctrl+Enter`** 确认整帧（把所有草稿变 confirmed）；
+- 确认一条椎体后，如果还有“有模板但未记录”的下一个椎体，会自动选中它，按 `T` 即可继续；
+- `Ctrl+L` 直接输入 λ（如 1.32），方向键 1 px / `Shift+方向键` 10 px 微调。
+
 ### 批量应用与草稿
 
 ![批量草稿](docs/screenshot_draft.png)
@@ -99,7 +106,7 @@
 :: 直接运行（自动使用 D:\Anaconda3\envs\lumbarlabel）
 run.bat
 :: 指定对象目录
-run.bat "D:\lumber\data\raw\dynamic\D01"
+run.bat "D:\lumber\data\raw\0001"
 ```
 
 或手动：
@@ -161,11 +168,13 @@ conda env create -f environment.yml
 | `N` | 下一未完成帧 | `M` | 标记/修改缺失 |
 | `Ctrl+Z` / `Ctrl+Y` | 撤销 / 重做 | `[` / `]` | 缩放 ±1% |
 | `,` / `.` | 旋转 ±1° | `Ctrl+F` | 搜索帧 |
+| `Ctrl+Enter` | 确认整帧草稿 | `Ctrl+L` | 输入 λ |
+| 方向键 | 放置时 1 px 微调 | `Shift`+方向键 | 10 px 微调 |
 | `Ctrl+O` | 打开文件夹 | `Ctrl+S` | 保存 |
 | `Ctrl+0` | 适合窗口 | `Ctrl+1` | 1:1 |
 | `F1` | 快捷键帮助 | `I` | 反色 |
 | `H` | 显示/隐藏标注 | `G` | 十字参考线 |
-| `←` / `→` | 上一帧/下一帧 |  |  |
+| `←` / `→` | 空闲时上一帧/下一帧 |  |  |
 
 ## 常见问题
 
@@ -240,7 +249,7 @@ conda env create -f environment.yml
 
 ```bat
 set PYTHONPATH=D:\lumberlabel\src
-D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.cli export "D:\lumber\data\raw\dynamic\D01" --out "D:\lumberlabel_export\D01" --format all
+D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.cli export "D:\lumber\data\raw\0001" --out "D:\lumberlabel_export\0001" --format all
 ```
 
 - `annotations.csv`（UTF-8 BOM）每行一个“椎体 × 帧”记录：质心、角度/符号、带符号方向角、方向向量、面积/线性尺寸、λ/缩放百分比、面积比、模板面积/线性尺寸、可见性、`review_state`、`frame_status`、缺失原因、模板版本；纯缺失记录也会有一行。
@@ -292,4 +301,5 @@ scripts/
 specs/
 docs/
 ```
+
 

@@ -323,12 +323,13 @@ class Controller:
             self.window.show_message("上终板弧段过短，请重新选择")
             return
         try:
+            existing_template = self.session.template(self.vertebra)
             draft = Template.build(
                 self.vertebra,
                 self.contour,
                 indices,
                 self.session.store.rel(self.session.image_path),
-                sign=1,
+                sign=existing_template.endplate.sign if existing_template else 1,
             )
         except ValueError as exc:
             self.window.show_message(f"拟合失败：{exc}")
@@ -808,6 +809,70 @@ class Controller:
             f"{vertebra} 批量草稿：生成 {created}，跳过 {skipped}，失败 {failed}"
         )
 
+    def carry_previous_frame(self) -> None:
+        if not self._ready():
+            return
+        if not self._guard_unsaved_template():
+            return
+        if self.session.active_repeat is not None:
+            self.window.show_message("盲标模式下不能整帧沿用，请先退出盲标")
+            return
+        previous = self.window.previous_frame()
+        if previous is None:
+            self.window.show_message("当前序列已经是第一帧，没有上一帧可沿用")
+            return
+        copies: dict[str, Measurement] = {}
+        skipped = 0
+        for vertebra in VERTEBRAE:
+            source = previous.vertebrae.get(vertebra)
+            if source is None:
+                continue
+            if vertebra in self.session.frame.vertebrae or vertebra in self.session.frame.missing:
+                skipped += 1
+                continue
+            copied = Measurement.from_dict(vertebra, source.to_dict())
+            copied.review_state = "draft"
+            copied.source = "carry"
+            copies[vertebra] = copied
+        if not copies:
+            self.window.show_message("上一帧没有可沿用的椎体（或当前帧已全部有记录）")
+            return
+        self.checkpoint("沿用上一帧")
+        self.session.frame.vertebrae.update(copies)
+        if not self._persist(lambda: self.session.save_frame(), "沿用整帧"):
+            return
+        first = next(iter(copies))
+        self.selected = first
+        self.vertebra = first
+        self._push()
+        self.window.refresh_tree_marks()
+        self.window.refresh_panels()
+        self.window.show_message(
+            f"已沿用上一帧 {len(copies)} 个椎体草稿（跳过 {skipped}）；"
+            "微调后按 Ctrl+Enter 确认整帧"
+        )
+
+    def confirm_frame(self) -> None:
+        if self.session is None:
+            return
+        drafts = [
+            measurement
+            for measurement in self.session.frame.vertebrae.values()
+            if measurement.review_state != "confirmed"
+        ]
+        if not drafts:
+            self.window.show_message("当前帧没有待确认的草稿")
+            return
+        self.checkpoint("确认整帧")
+        for measurement in drafts:
+            measurement.review_state = "confirmed"
+        if not self._persist(lambda: self.session.save_frame(), "确认整帧"):
+            return
+        self._push()
+        self.window.refresh_tree_marks()
+        self.window.refresh_panels()
+        self.window.show_message(f"已确认当前帧 {len(drafts)} 个草稿")
+
     def confirm_selected(self) -> None:
         if self.session is None or self.selected is None:
             self.window.show_message("请选择一个已标注椎体")
@@ -942,6 +1007,22 @@ class Controller:
             self.transform.lam = max(0.15, min(8.0, lam))
         self._push()
 
+    def _next_template_vertebra(self, after: str) -> str | None:
+        if self.session is None:
+            return None
+        try:
+            start = VERTEBRAE.index(after) + 1
+        except ValueError:
+            start = 0
+        for level in VERTEBRAE[start:]:
+            if (
+                self.session.template(level) is not None
+                and level not in self.session.frame.vertebrae
+                and level not in self.session.frame.missing
+            ):
+                return level
+        return None
+
     def _confirm_transform(self) -> None:
         if self.template is None or self.transform is None:
             return
@@ -962,10 +1043,32 @@ class Controller:
         self._push()
         self.window.refresh_tree_marks()
         self.window.refresh_panels()
-        self.window.show_message(
-            f"{measurement.vertebra} 已保存：λ={measurement.transform.lam:.3f}，"
-            f"θ={measurement.angle_deg:+.1f}°"
+        previous = self.window.previous_frame_measurement(measurement.vertebra)
+        sign_warning = (
+            previous is not None
+            and previous.direction_status == "measured"
+            and measurement.direction_status == "measured"
+            and previous.sign != measurement.sign
         )
+        next_level = self._next_template_vertebra(measurement.vertebra)
+        if next_level is not None:
+            self.vertebra = next_level
+            self.selected = None
+            self._push()
+            self.window.refresh_panels()
+        if sign_warning:
+            self.window.show_message(
+                f"{measurement.vertebra} 方向与上一帧相反；如有必要按 F 反转"
+            )
+        elif next_level is not None:
+            self.window.show_message(
+                f"{measurement.vertebra} 已保存；已切换到 {next_level}，按 T 应用模板"
+            )
+        else:
+            self.window.show_message(
+                f"{measurement.vertebra} 已保存：λ={measurement.transform.lam:.3f}，"
+                f"θ={measurement.angle_deg:+.1f}°"
+            )
 
     def edit_selected(self) -> None:
         if not self._guard_unsaved_template():
@@ -1440,6 +1543,19 @@ class Controller:
             if key == Qt.Key_F:
                 self.flip()
                 return True
+            if key in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down):
+                if self.transform is not None:
+                    step = 10.0 if event.modifiers() & Qt.ShiftModifier else 1.0
+                    if key == Qt.Key_Left:
+                        self.transform.cx -= step
+                    elif key == Qt.Key_Right:
+                        self.transform.cx += step
+                    elif key == Qt.Key_Up:
+                        self.transform.cy -= step
+                    else:
+                        self.transform.cy += step
+                    self._push()
+                return True
             if key == Qt.Key_BracketLeft:
                 self._scale_step(0.99)
                 return True
@@ -1501,6 +1617,13 @@ class Controller:
         if self.transform is None:
             return
         self.transform.lam = max(0.15, min(8.0, self.transform.lam * factor))
+        self._push()
+
+    def set_lambda(self, value: float) -> None:
+        if self.transform is None or self.mode not in (Mode.PLACE, Mode.TRANSFORM):
+            self.window.show_message("先应用模板或进入调整模式，再设置 λ")
+            return
+        self.transform.lam = max(0.15, min(8.0, float(value)))
         self._push()
 
     def _rotate_step(self, delta: float) -> None:

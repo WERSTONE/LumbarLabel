@@ -32,7 +32,11 @@ def main():
     subject = tmp / "D01"
     (subject / "high_dose").mkdir(parents=True)
     (subject / "low_dose").mkdir(parents=True)
-    for name, folder in (("D01-R01.jpg", "high_dose"), ("D01_f0015.jpg", "low_dose")):
+    for name, folder in (
+        ("D01-R01.jpg", "high_dose"),
+        ("D01_f0015.jpg", "low_dose"),
+        ("D01_f0030.jpg", "low_dose"),
+    ):
         image = QImage(400, 300, QImage.Format_RGB32)
         image.fill(0x333333)
         image.save(str(subject / folder / name))
@@ -224,6 +228,29 @@ def main():
     QTest.mouseClick(window.tb_prev, Qt.LeftButton)
     app.processEvents()
     check(window.current_path.name == "D01-R01.jpg", "prev at first frame stays")
+
+    # 8a) whole-frame carry, confirm, lambda input, arrow nudge
+    window.open_image(subject / "low_dose" / "D01_f0030.jpg")
+    app.processEvents()
+    controller.carry_previous_frame()
+    check("L3" in window.session.frame.vertebrae, "carry creates measurement")
+    check(
+        window.session.frame.vertebrae["L3"].review_state == "draft",
+        "carry creates draft",
+    )
+    controller.confirm_frame()
+    check(
+        window.session.frame.vertebrae["L3"].review_state == "confirmed",
+        "confirm frame confirms drafts",
+    )
+    controller.apply_template()
+    controller.on_press(QPointF(200, 150), Qt.LeftButton)
+    cx_before = controller.transform.cx
+    key(Qt.Key_Left)
+    check(controller.transform.cx == cx_before - 1, "arrow nudges position by 1 px")
+    controller.set_lambda(1.4)
+    check(abs(controller.transform.lam - 1.4) < 1e-9, "lambda input applies")
+    controller.cancel()
 
     # 8) menu bar
     menu_titles = [action.text() for action in window.menu_bar.actions()]

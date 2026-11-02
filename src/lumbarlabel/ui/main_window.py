@@ -274,6 +274,8 @@ class MainWindow(QMainWindow):
         edit_menu = bar.addMenu("编辑")
         edit_menu.addAction("撤销", self._undo_action)
         edit_menu.addAction("重做", self._redo_action)
+        edit_menu.addAction("确认整帧", lambda: self.controller.confirm_frame())
+        edit_menu.addAction("设置 λ…", self._set_lambda_dialog)
         edit_menu.addSeparator()
         edit_menu.addAction(
             "删除选中标注",
@@ -327,6 +329,7 @@ class MainWindow(QMainWindow):
         self.tb_contour = tool("画轮廓", "polygon", "创建椎体模板：绘制闭合轮廓（C）")
         self.tb_apply = tool("应用模板", "template", "把当前椎体模板放到图像上（T）")
         self.tb_flip = tool("反转", "flip", "反转方向箭头（F）")
+        self.tb_carry = tool("沿用", "copy", "把上一帧全部椎体复制成当前帧草稿")
         separator()
         self.tb_prev = QToolButton()
         self.tb_prev.setIcon(svg_icon("left", COLORS["muted"], 16))
@@ -641,6 +644,8 @@ class MainWindow(QMainWindow):
         shortcut("Ctrl+Z", self._undo_action)
         shortcut("Ctrl+Y", self._redo_action)
         shortcut("Ctrl+Shift+Z", self._redo_action)
+        shortcut("Ctrl+Return", self.controller.confirm_frame)
+        shortcut("Ctrl+L", self._set_lambda_dialog)
         shortcut("Ctrl+0", self.view.fit_image)
         shortcut("Ctrl+1", self.view.reset_zoom)
         shortcut("Ctrl+F", self._focus_search)
@@ -659,6 +664,7 @@ class MainWindow(QMainWindow):
         self.only_unannotated.toggled.connect(self._apply_filter)
 
         self.tb_contour.clicked.connect(self._run(self.controller.start_contour))
+        self.tb_carry.clicked.connect(self._run(self.controller.carry_previous_frame))
         self.tb_apply.clicked.connect(self._run(self.controller.apply_template))
         self.tb_flip.clicked.connect(self._run(self.controller.flip))
         self.tb_prev.clicked.connect(lambda: self._step_image(-1))
@@ -716,6 +722,7 @@ class MainWindow(QMainWindow):
             self.tb_contour,
             self.tb_apply,
             self.tb_flip,
+            self.tb_carry,
             self.tb_next_unlabeled,
             self.save_button,
             self.undo_button,
@@ -1026,8 +1033,8 @@ class MainWindow(QMainWindow):
                 return entry["images"]
         return self._images
 
-    def previous_frame_measurement(self, vertebra: str):
-        """The same vertebra's measurement on the previous frame of this series."""
+    def previous_frame(self):
+        """The previous frame of the current series, if any."""
         if self.session is None or self.current_path is None:
             return None
         images = self._nav_images()
@@ -1037,12 +1044,15 @@ class MainWindow(QMainWindow):
             return None
         if index <= 0:
             return None
-        previous = images[index - 1]
         try:
-            frame = self.session.store.load_frame(previous, 0, 0)
+            return self.session.store.load_frame(images[index - 1], 0, 0)
         except OSError:
             return None
-        return frame.vertebrae.get(vertebra)
+
+    def previous_frame_measurement(self, vertebra: str):
+        """The same vertebra's measurement on the previous frame of this series."""
+        frame = self.previous_frame()
+        return frame.vertebrae.get(vertebra) if frame is not None else None
 
     def upcoming_images(self, count: int) -> list[Path]:
         if self.current_path is None:
@@ -1100,6 +1110,20 @@ class MainWindow(QMainWindow):
         self.tb_prev.setEnabled(index > 0)
         self.tb_next.setEnabled(index < len(images) - 1)
         self.frame_label.setText(f"{index + 1} / {len(images)}")
+
+    def _set_lambda_dialog(self) -> None:
+        if self.controller is None or self.controller.transform is None:
+            self.show_message("先应用模板或进入调整模式，再设置 λ")
+            return
+        if self.controller.mode.value not in ("place", "transform"):
+            self.show_message("先应用模板或进入调整模式，再设置 λ")
+            return
+        current = float(self.controller.transform.lam)
+        value, ok = QInputDialog.getDouble(
+            self, "设置缩放", "线性缩放 λ（0.15–8.0）：", current, 0.15, 8.0, 3
+        )
+        if ok:
+            self.controller.set_lambda(value)
 
     def _save_now(self) -> None:
         if self.session is None:
