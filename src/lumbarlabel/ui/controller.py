@@ -76,6 +76,7 @@ class Controller:
         self.guide_delta: tuple[int, int] | None = None
         self.guide_score = 0.0
         self.guide_ghost: np.ndarray | None = None
+        self.onion_contours: list[np.ndarray] = []
 
         self._left_down = False
         self.vertex_drag_index: int | None = None
@@ -119,6 +120,7 @@ class Controller:
         self.guide_delta = None
         self.guide_score = 0.0
         self.guide_ghost = None
+        self.onion_contours = []
         self._left_down = False
         self.vertex_drag_index = None
         self.vertex_drag_start = None
@@ -151,6 +153,14 @@ class Controller:
     def refresh(self, clear_history: bool = True) -> None:
         """Reload widgets after a frame change (measurements come from session)."""
         self.selected = None
+        self.onion_contours = []
+        if getattr(self.window, "onion_enabled", False):
+            previous = self.window.previous_frame()
+            if previous is not None:
+                self.onion_contours = [
+                    np.asarray(measurement.contour, dtype=float)
+                    for measurement in previous.vertebrae.values()
+                ]
         if clear_history:
             self._undo.clear()
             self._redo.clear()
@@ -325,6 +335,7 @@ class Controller:
         st.preview = self._build_preview() if self.mode in (Mode.PLACE, Mode.TRANSFORM) else None
         st.guides = self._build_guides(st.preview) if st.preview is not None else []
         st.ghost = self.guide_ghost if st.preview is not None else None
+        st.onion_contours = list(self.onion_contours)
         if st.ghost is not None and self.guide_delta is not None:
             st.ghost_label = (
                 f"建议 {self.guide_delta[0]:+d},{self.guide_delta[1]:+d} px"

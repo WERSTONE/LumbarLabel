@@ -74,6 +74,7 @@ class CanvasState:
     guides: list[tuple[float, float, float, float, str]] = field(default_factory=list)
     ghost: np.ndarray | None = None
     ghost_label: str = ""
+    onion_contours: list[np.ndarray] = field(default_factory=list)
 
 
 def handle_positions(preview: Preview):
@@ -220,6 +221,13 @@ class OverlayItem(QGraphicsItem):
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
         painter.setBrush(Qt.NoBrush)
+
+        for contour in st.onion_contours:
+            pen = QPen(QColor(167, 139, 250, 105), 1.2, Qt.DashLine)
+            pen.setCosmetic(True)
+            painter.setPen(pen)
+            painter.setBrush(Qt.NoBrush)
+            painter.drawPolygon(self._polygon(contour))
 
         if st.show_measurements:
             for vertebra, measurement in st.measurements.items():

@@ -75,6 +75,10 @@ class MainWindow(QMainWindow):
         self.settings = settings or QSettings("lumbarlabel", "lumbarlabel")
         self._last_export_dir = str(self.settings.value("export_dir", "") or "")
         self.anterior_side = str(self.settings.value("anterior_side", "left"))
+        self.onion_enabled = str(self.settings.value("onion_enabled", "false")).lower() in (
+            "true",
+            "1",
+        )
 
         self.session: Session | None = None
         self.controller: Controller | None = None
@@ -299,6 +303,10 @@ class MainWindow(QMainWindow):
         view_menu.addAction("十字参考线", self.toggle_crosshair)
         view_menu.addAction("胶片条", lambda: self.tb_film.toggle())
         view_menu.addAction("可疑帧检查…", self.check_suspicious)
+        self.onion_action = view_menu.addAction("洋葱皮")
+        self.onion_action.setCheckable(True)
+        self.onion_action.setChecked(self.onion_enabled)
+        self.onion_action.toggled.connect(self._set_onion)
         view_menu.addSeparator()
         self.anterior_action = view_menu.addAction("前方在图像左侧")
         self.anterior_action.setCheckable(True)
@@ -813,6 +821,13 @@ class MainWindow(QMainWindow):
         self.show_message(
             f"前方已设为图像{'左侧' if left else '右侧'}；新模板生效，已有模板可用 F 调整"
         )
+
+    def _set_onion(self, enabled: bool) -> None:
+        self.onion_enabled = bool(enabled)
+        self.settings.setValue("onion_enabled", self.onion_enabled)
+        if self.controller is not None:
+            self.controller.refresh()
+        self.show_message("洋葱皮已开启" if enabled else "洋葱皮已关闭")
 
     def sign_for_angle(self, angle_deg: float) -> int:
         import math

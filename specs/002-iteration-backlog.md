@@ -201,6 +201,13 @@
 - 测试：`tests/test_qc.py` 五类问题；gui_smoke 构造 QC 对话框校验行数；pytest 43。
 - 未做：洋葱皮、盲标汇总、旋转/尺度搜索。
 
+### 2026-11-03 第 20 轮（洋葱皮）
+
+- `CanvasState.onion_contours`；上一帧全部测量轮廓紫色虚线叠加；`视图 → 洋葱皮` 开关，默认关闭、QSettings 记忆。
+- `Controller.refresh` 在开启时加载上一帧，`_push` 注入；不加载历史帧。
+- 测试：gui_smoke 在 f0002 打开洋葱皮，校验上一帧轮廓非空。
+- 未做：盲标汇总、旋转/尺度搜索。
+
 ## 4. 缺失/可见性设计（P1-1）
 
 `FrameAnnotation` 增加：

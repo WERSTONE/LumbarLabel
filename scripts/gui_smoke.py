@@ -389,6 +389,10 @@ def main() -> int:
     # 10) Shift+Enter confirms and advances to the next frame
     window.open_image(low_images[1])
     app.processEvents()
+    window.onion_action.setChecked(True)
+    app.processEvents()
+    check(bool(controller.onion_contours), "onion skin loads previous contours")
+    window.onion_action.setChecked(False)
     controller.set_vertebra("L3")
     controller.apply_template()
     controller.on_press(QPointF(width * 0.47, height * 0.59), Qt.LeftButton)
