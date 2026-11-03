@@ -230,9 +230,18 @@ class FilmstripDelegate(QStyledItemDelegate):
         if not branches:
             return
         painter.save()
-        rect = option.rect.adjusted(4, 0, -4, -3)
+        icon_width = 72.0
+        if option.widget is not None and hasattr(option.widget, "iconSize"):
+            icon_width = float(option.widget.iconSize().width())
+        center = float(option.rect.center().x())
+        rect = QRectF(
+            center - icon_width / 2.0,
+            option.rect.top(),
+            icon_width,
+            option.rect.height(),
+        )
         height = 6 if option.state & QStyle.State_Selected else 4
-        y = rect.bottom() - height + 1
+        y = rect.bottom() - height - 2
         segment = max(1, int(rect.width() / len(branches)))
         for position, (color, _label) in enumerate(branches):
             x = rect.left() + position * segment
@@ -243,9 +252,9 @@ class FilmstripDelegate(QStyledItemDelegate):
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(12, 18, 26, 220))
             chip = QRectF(
-                option.rect.left() + 3,
-                option.rect.bottom() - 24,
-                option.rect.width() - 6,
+                rect.left() + 2,
+                rect.bottom() - 24,
+                rect.width() - 4,
                 17,
             )
             painter.drawRoundedRect(chip, 4, 4)
@@ -286,15 +295,18 @@ class FilmstripBranchStrip(QWidget):
         )
         self.update()
 
-    def _item_rect(self, index: int):
+    def _image_span(self, index: int):
+        """Return (left, right) of the visible thumbnail image, not the cell."""
         if index < 0 or index >= self._list.count():
             return None
         item = self._list.item(index)
-        rect = self._list.visualItemRect(item)
-        if rect.isNull():
+        cell = self._list.visualItemRect(item)
+        if cell.isNull():
             return None
         offset = self._list.viewport().mapTo(self, QPoint(0, 0))
-        return rect.translated(offset)
+        icon_width = float(self._list.iconSize().width())
+        center = float(cell.center().x() + offset.x())
+        return center - icon_width / 2.0, center + icon_width / 2.0
 
     def paintEvent(self, event) -> None:  # noqa: N802
         if not self._branches:
@@ -314,12 +326,12 @@ class FilmstripBranchStrip(QWidget):
                 continue
             if start_index > end_index:
                 start_index, end_index = end_index, start_index
-            start_rect = self._item_rect(start_index)
-            end_rect = self._item_rect(end_index)
-            if start_rect is None or end_rect is None:
+            start_span = self._image_span(start_index)
+            end_span = self._image_span(end_index)
+            if start_span is None or end_span is None:
                 continue
-            raw_left = start_rect.left()
-            raw_right = end_rect.right()
+            raw_left = start_span[0]
+            raw_right = end_span[1]
             left = max(2.0, raw_left)
             right = min(float(self.width()) - 2.0, raw_right)
             y = rect.top() + row * self.ROW_HEIGHT
@@ -399,9 +411,9 @@ class FilmstripBranchStrip(QWidget):
                 label,
             )
         if 0 <= self._current < len(self._images):
-            current_rect = self._item_rect(self._current)
-            if current_rect is not None:
-                x = current_rect.center().x()
+            current_span = self._image_span(self._current)
+            if current_span is not None:
+                x = (current_span[0] + current_span[1]) / 2.0
                 painter.setPen(QPen(QColor(COLORS["yellow"]), 1.5))
                 painter.drawLine(
                     QPointF(x, rect.top()),
