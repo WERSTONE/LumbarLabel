@@ -284,6 +284,14 @@ QToolButton#BranchButton:checked {
     border-color: @accent;
 }
 QToolButton#BranchApply { background: @accent_soft; color: @text; }
+QLabel#BranchHint {
+    color: #c4b5fd;
+    background: rgba(167, 139, 250, 0.12);
+    border: 1px solid rgba(167, 139, 250, 0.35);
+    border-radius: 4px;
+    padding: 1px 7px;
+    font-size: 10px;
+}
 
 QScrollArea { background: transparent; border: 0; }
 QScrollBar:vertical {

@@ -213,6 +213,14 @@ def main() -> int:
             low_images[min(149, len(low_images) - 1)].stem,
         )
     )
+    branch_meta.branches.append(
+        Branch(
+            "flexion",
+            "return",
+            low_images[min(149, len(low_images) - 1)].stem,
+            low_images[-1].stem,
+        )
+    )
     window.session.save_series_meta(branch_meta)
     window._update_filmstrip()
     check(bool(window.filmstrip._branches), "branch bar populated")
@@ -221,6 +229,17 @@ def main() -> int:
         window.filmstrip.list.item(index).setSelected(True)
     app.processEvents()
     check(window.filmstrip.branch_apply.isVisible(), "branch selection enables apply")
+    viewport = window.filmstrip.list.viewport()
+    first = window.filmstrip.list.visualItemRect(window.filmstrip.list.item(0)).center()
+    last = window.filmstrip.list.visualItemRect(window.filmstrip.list.item(3)).center()
+    QTest.mousePress(viewport, Qt.LeftButton, pos=first)
+    QTest.mouseMove(viewport, last, delay=10)
+    QTest.mouseRelease(viewport, Qt.LeftButton, pos=last)
+    app.processEvents()
+    check(
+        len(window.filmstrip.selected_images()) >= 4,
+        "drag across filmstrip selects branch range",
+    )
     window.filmstrip.leave_branch_mode()
     width, height = window.view.image_size
     controller.set_vertebra("L3")
