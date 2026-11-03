@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QEvent, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QIcon,
@@ -261,6 +261,161 @@ class FilmstripDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class FilmstripBranchStrip(QWidget):
+    """Branch bars aligned to the visible filmstrip item positions."""
+
+    branchActivated = Signal(int)
+    ROW_HEIGHT = 18
+
+    def __init__(self, list_widget: QListWidget, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("BranchStrip")
+        self._list = list_widget
+        self._images: list[Path] = []
+        self._branches: list[Branch] = []
+        self._current = -1
+        self.setMouseTracking(True)
+
+    def set_data(self, images, branches, current: Path | None) -> None:
+        self._images = list(images)
+        self._branches = list(branches)
+        self._current = self._images.index(current) if current in self._images else -1
+        self.setVisible(bool(self._branches))
+        self.setFixedHeight(
+            0 if not self._branches else 4 + len(self._branches) * self.ROW_HEIGHT
+        )
+        self.update()
+
+    def _item_rect(self, index: int):
+        if index < 0 or index >= self._list.count():
+            return None
+        item = self._list.item(index)
+        rect = self._list.visualItemRect(item)
+        if rect.isNull():
+            return None
+        offset = self._list.viewport().mapTo(self, QPoint(0, 0))
+        return rect.translated(offset)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        if not self._branches:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        rect = self.rect().adjusted(0, 2, 0, -2)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#0b1016"))
+        painter.drawRoundedRect(rect, 4, 4)
+        index = {path.stem: i for i, path in enumerate(self._images)}
+        current_branch = None
+        for row, branch in enumerate(self._branches):
+            start_index = index.get(branch.start)
+            end_index = index.get(branch.end)
+            if start_index is None or end_index is None:
+                continue
+            if start_index > end_index:
+                start_index, end_index = end_index, start_index
+            start_rect = self._item_rect(start_index)
+            end_rect = self._item_rect(end_index)
+            if start_rect is None or end_rect is None:
+                continue
+            raw_left = start_rect.left()
+            raw_right = end_rect.right()
+            left = max(2.0, raw_left)
+            right = min(float(self.width()) - 2.0, raw_right)
+            y = rect.top() + row * self.ROW_HEIGHT
+            if (
+                self._current >= start_index
+                and self._current <= end_index
+            ):
+                current_branch = row
+            color = QColor(
+                BranchBar.COLORS.get((branch.action, branch.phase), "#64748b")
+            )
+            if raw_right < 2 or raw_left > self.width() - 2:
+                # The whole branch is outside the visible viewport: show a
+                # compact edge chip instead of pretending it spans the view.
+                chip_width = min(float(self.width()) - 12.0, 300.0)
+                chip_x = (
+                    6.0
+                    if raw_right < 2
+                    else float(self.width()) - 6.0 - chip_width
+                )
+                fill = QColor(color)
+                fill.setAlpha(65)
+                painter.setPen(QPen(color, 1))
+                painter.setBrush(fill)
+                painter.drawRoundedRect(
+                    QRectF(chip_x, y, chip_width, self.ROW_HEIGHT - 4),
+                    3,
+                    3,
+                )
+                arrow = "◀ " if raw_right < 2 else ""
+                suffix = " ▶" if raw_left > self.width() - 2 else ""
+                painter.setPen(QColor("#e5edf7"))
+                font = painter.font()
+                font.setPointSize(8)
+                painter.setFont(font)
+                painter.drawText(
+                    QRectF(
+                        chip_x + 5,
+                        y,
+                        chip_width - 10,
+                        self.ROW_HEIGHT - 4,
+                    ),
+                    Qt.AlignVCenter | Qt.AlignLeft,
+                    f"{arrow}{branch.label} {branch.start}–{branch.end}{suffix}",
+                )
+                continue
+            fill = QColor(color)
+            fill.setAlpha(150 if current_branch == row else 95)
+            painter.setBrush(fill)
+            painter.setPen(
+                QPen(color, 2.0 if current_branch == row else 1.0)
+            )
+            if right > left:
+                painter.drawRoundedRect(
+                    QRectF(left, y, right - left, self.ROW_HEIGHT - 4),
+                    3,
+                    3,
+                )
+            painter.setPen(QColor("#e5edf7"))
+            font = painter.font()
+            font.setPointSize(8)
+            painter.setFont(font)
+            label = f"{branch.label} {branch.start}–{branch.end}"
+            if raw_left < 0:
+                label = "◀ " + label
+            if raw_right > self.width():
+                label = label + " ▶"
+            text_x = left + 4
+            painter.drawText(
+                QRectF(
+                    text_x,
+                    y,
+                    max(30.0, right - text_x - 4),
+                    self.ROW_HEIGHT - 4,
+                ),
+                Qt.AlignVCenter | Qt.AlignLeft,
+                label,
+            )
+        if 0 <= self._current < len(self._images):
+            current_rect = self._item_rect(self._current)
+            if current_rect is not None:
+                x = current_rect.center().x()
+                painter.setPen(QPen(QColor(COLORS["yellow"]), 1.5))
+                painter.drawLine(
+                    QPointF(x, rect.top()),
+                    QPointF(x, rect.bottom()),
+                )
+        painter.end()
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        row = int(event.position().y() // self.ROW_HEIGHT)
+        if 0 <= row < len(self._branches):
+            self.branchActivated.emit(row)
+            event.accept()
+
+
 class BranchBar(QWidget):
     """Multi-row action-branch timeline aligned with the filmstrip frames."""
 
@@ -510,6 +665,11 @@ class Filmstrip(QWidget):
         self.list.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         root.addWidget(self.list, 1)
+        self.branch_strip = FilmstripBranchStrip(self.list)
+        root.addWidget(self.branch_strip)
+        self.list.horizontalScrollBar().valueChanged.connect(
+            lambda _value: self.branch_strip.update()
+        )
 
         self._paths: list[Path] = []
         self._annotated: set[str] = set()
@@ -529,6 +689,7 @@ class Filmstrip(QWidget):
         self.list.itemSelectionChanged.connect(self._update_branch_apply)
         self.branch_button.toggled.connect(self._set_branch_mode)
         self.branch_apply.clicked.connect(self.branchRequested.emit)
+        self.branch_strip.branchActivated.connect(self._on_branch_double_clicked)
         self.set_series("", [], None, set(), set(), set())
 
     def _set_branch_mode(self, enabled: bool) -> None:
@@ -584,6 +745,10 @@ class Filmstrip(QWidget):
                 item.setSelected(True)
         self._syncing = False
         self._update_branch_apply()
+
+    def _sync_height(self) -> None:
+        strip_height = self.branch_strip.height() if self.branch_strip.isVisible() else 0
+        self.setFixedHeight(184 + strip_height)
 
     def _update_branch_overview(self) -> None:
         menu = self.branch_overview.menu()
@@ -724,6 +889,8 @@ class Filmstrip(QWidget):
         self.count_label.setText(label)
         self._update_branch_overview()
         self._refresh_item_branches()
+        self.branch_strip.set_data(self._paths, self._branches, current)
+        self._sync_height()
         self.set_current(current)
 
     def set_current(self, path: Path | None) -> None:
@@ -731,6 +898,8 @@ class Filmstrip(QWidget):
             return
         self._current_path = path
         self._refresh_item_branches()
+        self.branch_strip.set_data(self._paths, self._branches, path)
+        self._sync_height()
         target = str(path)
         for index in range(self.list.count()):
             item = self.list.item(index)
