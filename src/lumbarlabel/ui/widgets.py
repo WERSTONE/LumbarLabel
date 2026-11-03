@@ -327,8 +327,8 @@ class FilmstripBranchStrip(QWidget):
         cell = self._list.visualItemRect(item)
         if cell.isNull():
             return None
-        offset = self._list.viewport().mapTo(self, QPoint(0, 0))
-        left = float(cell.left() + offset.x() + FilmstripDelegate.IMAGE_INSET)
+        offset = self._list.x() + self._list.viewport().x() - self.x()
+        left = float(cell.left() + offset + FilmstripDelegate.IMAGE_INSET)
         width = float(FilmstripDelegate.IMAGE_WIDTH)
         return left, left + width
 

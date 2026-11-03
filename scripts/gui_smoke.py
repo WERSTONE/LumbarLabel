@@ -233,7 +233,11 @@ def main() -> int:
     strip = window.filmstrip.branch_strip
     span = strip._image_span(0)
     cell = window.filmstrip.list.visualItemRect(window.filmstrip.list.item(0))
-    offset = window.filmstrip.list.viewport().mapTo(strip, QPoint(0, 0)).x()
+    offset = (
+        window.filmstrip.list.x()
+        + window.filmstrip.list.viewport().x()
+        - strip.x()
+    )
     expected_left = cell.left() + offset + 3
     check(span is not None, "branch strip image span")
     check(
