@@ -219,54 +219,78 @@ class FilmstripDelegate(QStyledItemDelegate):
     """Draws a branch ribbon directly under/over each thumbnail."""
 
     BRANCH_ROLE = Qt.UserRole + 20
+    IMAGE_INSET = 3
+    IMAGE_WIDTH = 72
+    IMAGE_HEIGHT = 86
 
     def sizeHint(self, option, index):  # noqa: N802
-        size = super().sizeHint(option, index)
-        return QSize(max(84, size.width()), 118)
+        return QSize(84, 116)
 
     def paint(self, painter, option, index) -> None:
-        super().paint(painter, option, index)
-        branches = index.data(self.BRANCH_ROLE) or []
-        if not branches:
-            return
         painter.save()
-        icon_width = 72.0
-        if option.widget is not None and hasattr(option.widget, "iconSize"):
-            icon_width = float(option.widget.iconSize().width())
-        center = float(option.rect.center().x())
-        rect = QRectF(
-            center - icon_width / 2.0,
-            option.rect.top(),
-            icon_width,
-            option.rect.height(),
+        cell = option.rect
+        selected = bool(option.state & QStyle.State_Selected)
+        hovered = bool(option.state & QStyle.State_MouseOver)
+        background = QColor("#243b55") if selected else QColor("#17202b")
+        if selected or hovered:
+            painter.setPen(QPen(QColor("#2b4f86" if selected else "#2d4157"), 1))
+            painter.setBrush(background)
+            painter.drawRoundedRect(cell.adjusted(1, 1, -1, -1), 7, 7)
+        image = QRectF(
+            cell.left() + self.IMAGE_INSET,
+            cell.top() + self.IMAGE_INSET,
+            self.IMAGE_WIDTH,
+            self.IMAGE_HEIGHT,
         )
-        height = 6 if option.state & QStyle.State_Selected else 4
-        y = rect.bottom() - height - 2
-        segment = max(1, int(rect.width() / len(branches)))
-        for position, (color, _label) in enumerate(branches):
-            x = rect.left() + position * segment
-            width = rect.width() - position * segment if position == len(branches) - 1 else segment
-            painter.fillRect(QRectF(x, y, width, height), QColor(color))
-        if option.state & QStyle.State_Selected:
+        icon = index.data(Qt.DecorationRole)
+        if isinstance(icon, QIcon):
+            painter.drawPixmap(image.toRect(), icon.pixmap(image.size().toSize()))
+        branches = index.data(self.BRANCH_ROLE) or []
+        text_rect = QRectF(
+            cell.left() + 2,
+            image.bottom() + 1,
+            cell.width() - 4,
+            cell.bottom() - image.bottom() - 5,
+        )
+        if selected and branches:
             label = " / ".join(item[1] for item in branches)
+            color = QColor(branches[0][0])
+            fill = QColor(color)
+            fill.setAlpha(185)
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(12, 18, 26, 220))
-            chip = QRectF(
-                rect.left() + 2,
-                rect.bottom() - 24,
-                rect.width() - 4,
-                17,
-            )
-            painter.drawRoundedRect(chip, 4, 4)
-            painter.setPen(QColor("#e5edf7"))
+            painter.setBrush(fill)
+            painter.drawRoundedRect(text_rect.adjusted(1, 0, -1, 0), 3, 3)
+            painter.setPen(QColor("#f8fbff"))
             font = painter.font()
             font.setPointSize(8)
             painter.setFont(font)
             painter.drawText(
-                chip.adjusted(3, 0, -3, 0),
+                text_rect.adjusted(2, 0, -2, 0),
                 Qt.AlignVCenter | Qt.AlignHCenter,
                 label,
             )
+        else:
+            painter.setPen(QColor("#93a4bf"))
+            font = painter.font()
+            font.setPointSize(9)
+            painter.setFont(font)
+            painter.drawText(
+                text_rect,
+                Qt.AlignVCenter | Qt.AlignHCenter,
+                str(index.data(Qt.DisplayRole) or ""),
+            )
+        if branches:
+            height = 5 if selected else 3
+            y = cell.bottom() - height
+            segment = max(1.0, self.IMAGE_WIDTH / len(branches))
+            for position, (color, _label) in enumerate(branches):
+                x = image.left() + position * segment
+                width = (
+                    self.IMAGE_WIDTH - position * segment
+                    if position == len(branches) - 1
+                    else segment
+                )
+                painter.fillRect(QRectF(x, y, width, height), QColor(color))
         painter.restore()
 
 
@@ -304,9 +328,9 @@ class FilmstripBranchStrip(QWidget):
         if cell.isNull():
             return None
         offset = self._list.viewport().mapTo(self, QPoint(0, 0))
-        icon_width = float(self._list.iconSize().width())
-        center = float(cell.center().x() + offset.x())
-        return center - icon_width / 2.0, center + icon_width / 2.0
+        left = float(cell.left() + offset.x() + FilmstripDelegate.IMAGE_INSET)
+        width = float(FilmstripDelegate.IMAGE_WIDTH)
+        return left, left + width
 
     def paintEvent(self, event) -> None:  # noqa: N802
         if not self._branches:

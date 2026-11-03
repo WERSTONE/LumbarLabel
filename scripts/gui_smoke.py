@@ -234,11 +234,11 @@ def main() -> int:
     span = strip._image_span(0)
     cell = window.filmstrip.list.visualItemRect(window.filmstrip.list.item(0))
     offset = window.filmstrip.list.viewport().mapTo(strip, QPoint(0, 0)).x()
-    expected_center = cell.center().x() + offset
+    expected_left = cell.left() + offset + 3
     check(span is not None, "branch strip image span")
     check(
-        abs((span[0] + span[1]) / 2 - expected_center) <= 1.1
-        and abs((span[1] - span[0]) - window.filmstrip.list.iconSize().width()) <= 1.1,
+        abs(span[0] - expected_left) <= 1.1
+        and abs((span[1] - span[0]) - 72) <= 1.1,
         "branch strip aligns to thumbnail image, not cell",
     )
     window.filmstrip.branch_button.setChecked(True)
