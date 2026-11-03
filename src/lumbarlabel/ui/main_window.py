@@ -685,6 +685,7 @@ class MainWindow(QMainWindow):
         self.filmstrip.imageActivated.connect(lambda path: self.open_image(Path(path)))
         self.filmstrip.branchRequested.connect(self.create_branch_from_selection)
         self.filmstrip.branchActivated.connect(self.edit_branch)
+        self.filmstrip.branchJumpRequested.connect(self.jump_to_branch)
 
         self.tree.itemClicked.connect(self._on_tree_clicked)
         self.search.textChanged.connect(self._apply_filter)
@@ -1024,6 +1025,14 @@ class MainWindow(QMainWindow):
         self.show_message(
             f"已建分支：{branch.label} {branch.start}–{branch.end}"
         )
+
+    def jump_to_branch(self, branch) -> None:
+        for entry in self._series_entries:
+            for image in entry["images"]:
+                if image.stem == branch.start:
+                    self.open_image(image)
+                    return
+        self.show_message(f"找不到分支起点：{branch.start}")
 
     def edit_branch(self, branch) -> None:
         if self.session is None or self.current_path is None:

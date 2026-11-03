@@ -223,7 +223,13 @@ def main() -> int:
     )
     window.session.save_series_meta(branch_meta)
     window._update_filmstrip()
-    check(bool(window.filmstrip._branches), "branch bar populated")
+    check(bool(window.filmstrip._branches), "branch data populated")
+    from lumbarlabel.ui.widgets import FilmstripDelegate
+
+    check(
+        bool(window.filmstrip.list.item(0).data(FilmstripDelegate.BRANCH_ROLE)),
+        "thumbnail branch ribbon data",
+    )
     window.filmstrip.branch_button.setChecked(True)
     for index in range(min(2, window.filmstrip.list.count())):
         window.filmstrip.list.item(index).setSelected(True)

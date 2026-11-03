@@ -26,8 +26,12 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QProgressBar,
     QSizePolicy,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -209,6 +213,52 @@ class TemplatePreview(QWidget):
         if self._draft:
             label += " · 未保存"
         painter.drawText(rect.adjusted(9, 0, -9, -6), Qt.AlignLeft | Qt.AlignBottom, label)
+
+
+class FilmstripDelegate(QStyledItemDelegate):
+    """Draws a branch ribbon directly under/over each thumbnail."""
+
+    BRANCH_ROLE = Qt.UserRole + 20
+
+    def sizeHint(self, option, index):  # noqa: N802
+        size = super().sizeHint(option, index)
+        return QSize(max(84, size.width()), 118)
+
+    def paint(self, painter, option, index) -> None:
+        super().paint(painter, option, index)
+        branches = index.data(self.BRANCH_ROLE) or []
+        if not branches:
+            return
+        painter.save()
+        rect = option.rect.adjusted(4, 0, -4, -3)
+        height = 6 if option.state & QStyle.State_Selected else 4
+        y = rect.bottom() - height + 1
+        segment = max(1, int(rect.width() / len(branches)))
+        for position, (color, _label) in enumerate(branches):
+            x = rect.left() + position * segment
+            width = rect.width() - position * segment if position == len(branches) - 1 else segment
+            painter.fillRect(QRectF(x, y, width, height), QColor(color))
+        if option.state & QStyle.State_Selected:
+            label = " / ".join(item[1] for item in branches)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(12, 18, 26, 220))
+            chip = QRectF(
+                option.rect.left() + 3,
+                option.rect.bottom() - 24,
+                option.rect.width() - 6,
+                17,
+            )
+            painter.drawRoundedRect(chip, 4, 4)
+            painter.setPen(QColor("#e5edf7"))
+            font = painter.font()
+            font.setPointSize(8)
+            painter.setFont(font)
+            painter.drawText(
+                chip.adjusted(3, 0, -3, 0),
+                Qt.AlignVCenter | Qt.AlignHCenter,
+                label,
+            )
+        painter.restore()
 
 
 class BranchBar(QWidget):
@@ -397,6 +447,7 @@ class Filmstrip(QWidget):
     imageActivated = Signal(str)
     branchRequested = Signal()
     branchActivated = Signal(object)
+    branchJumpRequested = Signal(object)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -427,6 +478,13 @@ class Filmstrip(QWidget):
         self.branch_hint.setObjectName("BranchHint")
         self.branch_hint.setVisible(False)
         header.addWidget(self.branch_hint)
+        self.branch_overview = QToolButton()
+        self.branch_overview.setObjectName("BranchButton")
+        self.branch_overview.setText("总览")
+        self.branch_overview.setPopupMode(QToolButton.InstantPopup)
+        self.branch_overview.setVisible(False)
+        self.branch_overview.setMenu(QMenu(self.branch_overview))
+        header.addWidget(self.branch_overview)
         header.addStretch(1)
         self.count_label = QLabel("0 / 0")
         self.count_label.setObjectName("Faint")
@@ -446,13 +504,12 @@ class Filmstrip(QWidget):
         self.list.setMovement(QListWidget.Static)
         self.list.setResizeMode(QListWidget.Adjust)
         self.list.setSpacing(4)
-        self.list.setIconSize(QSize(72, 88))
-        self.list.setGridSize(QSize(84, 110))
+        self.list.setIconSize(QSize(72, 86))
+        self.list.setGridSize(QSize(84, 116))
+        self.list.setItemDelegate(FilmstripDelegate(self.list))
         self.list.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         root.addWidget(self.list, 1)
-        self.branch_bar = BranchBar()
-        root.addWidget(self.branch_bar)
 
         self._paths: list[Path] = []
         self._annotated: set[str] = set()
@@ -472,7 +529,6 @@ class Filmstrip(QWidget):
         self.list.itemSelectionChanged.connect(self._update_branch_apply)
         self.branch_button.toggled.connect(self._set_branch_mode)
         self.branch_apply.clicked.connect(self.branchRequested.emit)
-        self.branch_bar.branchActivated.connect(self._on_branch_double_clicked)
         self.set_series("", [], None, set(), set(), set())
 
     def _set_branch_mode(self, enabled: bool) -> None:
@@ -529,8 +585,52 @@ class Filmstrip(QWidget):
         self._syncing = False
         self._update_branch_apply()
 
-    def _sync_height(self) -> None:
-        self.setFixedHeight(156 + self.branch_bar.height())
+    def _update_branch_overview(self) -> None:
+        menu = self.branch_overview.menu()
+        menu.clear()
+        for branch in self._branches:
+            action = menu.addAction(
+                f"{branch.label}  {branch.start}–{branch.end}"
+            )
+            action.triggered.connect(
+                lambda checked=False, value=branch: self.branchJumpRequested.emit(value)
+            )
+            edit = menu.addAction(f"编辑/删除：{branch.label}")
+            edit.triggered.connect(
+                lambda checked=False, value=branch: self.branchActivated.emit(value)
+            )
+        self.branch_overview.setVisible(bool(self._branches))
+
+    def _refresh_item_branches(self) -> None:
+        for index in range(self.list.count()):
+            item = self.list.item(index)
+            path = Path(str(item.data(Qt.UserRole)))
+            matches = [
+                branch
+                for branch in self._branches
+                if branch.start
+                and branch.end
+                and branch.start <= path.stem <= branch.end
+            ]
+            entries = [
+                (
+                    BranchBar.COLORS.get((branch.action, branch.phase), "#64748b"),
+                    branch.label,
+                )
+                for branch in matches
+            ]
+            item.setData(FilmstripDelegate.BRANCH_ROLE, entries)
+            if matches:
+                item.setToolTip(
+                    path.name
+                    + "\n"
+                    + "\n".join(
+                        f"{branch.label} · {branch.start}–{branch.end}"
+                        for branch in matches
+                    )
+                )
+            else:
+                item.setToolTip(path.name)
 
     def _update_branch_hint(self) -> None:
         if not self._branches or not self._paths:
@@ -622,12 +722,15 @@ class Filmstrip(QWidget):
         if drafts:
             label += f" · {len(drafts)} 草稿"
         self.count_label.setText(label)
+        self._update_branch_overview()
+        self._refresh_item_branches()
         self.set_current(current)
 
     def set_current(self, path: Path | None) -> None:
         if path is None:
             return
         self._current_path = path
+        self._refresh_item_branches()
         target = str(path)
         for index in range(self.list.count()):
             item = self.list.item(index)
@@ -636,8 +739,6 @@ class Filmstrip(QWidget):
                 self.list.setCurrentItem(item)
                 self.list.scrollToItem(item, QAbstractItemView.PositionAtCenter)
                 self._syncing = False
-                self.branch_bar.set_data(self._paths, self._branches, path)
-                self._sync_height()
                 self._update_branch_hint()
                 return
 
