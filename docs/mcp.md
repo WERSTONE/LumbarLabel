@@ -1,0 +1,91 @@
+# LumbarLabel MCP Server
+
+把 LumbarLabel 的模板/标注能力暴露给支持 MCP 的 LLM 客户端（Claude Desktop、Cursor、各种 Agent 等），让模型可以通过“看图 → 提出参数 → 看叠加图 → 微调 → 保存草稿”的视觉闭环直接参与标注。
+
+## 安装
+
+MCP 是可选依赖：
+
+```bat
+D:\Anaconda3\envs\lumbarlabel\python.exe -m pip install -e ".[mcp]"
+```
+
+桌面端依赖（Pillow）已加入基础依赖。
+
+## 启动
+
+```bat
+set PYTHONPATH=D:\lumberlabel\src
+set LUMBARLABEL_DATA_ROOT=D:\lumber\data\raw
+D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.mcp_server
+```
+
+默认使用 **stdio** 传输，只在本机进程间通信，不开放端口。
+
+客户端配置示例（路径按实际修改）：
+
+```json
+{
+  "mcpServers": {
+    "lumbarlabel": {
+      "command": "D:\\Anaconda3\\envs\\lumbarlabel\\python.exe",
+      "args": ["-m", "lumbarlabel.mcp_server"],
+      "env": {
+        "PYTHONPATH": "D:\\lumberlabel\\src",
+        "LUMBARLABEL_DATA_ROOT": "D:\\lumber\\data\\raw"
+      }
+    }
+  }
+}
+```
+
+`subject` 既可以传对象名（如 `0001`，从 `LUMBARLABEL_DATA_ROOT` 下解析），也可以直接传绝对路径。
+
+## 工具列表
+
+| 工具 | 作用 |
+|---|---|
+| `list_subjects` | 列出数据根目录下的对象 |
+| `list_series` | 列出对象的序列（高剂量/低剂量/其他） |
+| `list_frames` | 分页列出帧及完成状态，可按 status 过滤 |
+| `list_templates` | 列出某椎体的全部模板变体（版本、来源、角度、面积、质心、bbox） |
+| `get_frame_context` | 当前帧尺寸、已有标注/缺失、全部模板摘要、之前最近若干已标注帧 |
+| `render_template` | 渲染单个模板轮廓预览 |
+| `render_frame` | 渲染增强后的帧（自动反相+对比度增强+CLAHE可选+坐标网格），叠加已有标注和候选模板位置，支持 crop/zoom |
+| `save_draft` | 把候选参数保存为**草稿**（`review_state="draft"`、`source="llm"`），不自动确认 |
+| `get_qc_issues` | 扫描可疑标注 |
+
+### render_frame 的候选参数
+
+```json
+{
+  "vertebra": "L3",
+  "cx": 262.6,
+  "cy": 535.8,
+  "lam": 0.351,
+  "phi_deg": 11.6,
+  "sign": -1,
+  "template_version": 1
+}
+```
+
+- 坐标是原图像素：x 向右，y 向下
+- `lam` 相对模板的线性缩放；`phi_deg` 相对模板的旋转角
+- `sign` 可选，默认使用模板方向；`template_version` / `template_source` 可选，默认当前激活模板
+- 返回 **图片 + JSON 元数据**（`path`、`view_bbox`、`scale`、`grid_step` 等）
+
+## 推荐视觉标注流程
+
+1. `list_templates(subject)` 或 `get_frame_context(subject, series, frame)`，确认模板变体和图像大小
+2. `render_frame(..., show_existing=False, grid=True)` 查看增强后的整帧
+3. 对每个椎体给出一组初始 `(cx, cy, lam, phi_deg)`
+4. `render_frame(..., candidates=[...], crop_bbox=[x0,y0,x1,y1], zoom=2~3, grid_step=25)` 查看局部放大叠加图
+5. 根据叠加图迭代调整参数（通常 2–3 轮）
+6. 对每个确认的椎体调用 `save_draft(...)`
+7. 回到桌面端人工确认（草稿 -> confirmed）
+
+## 关于视觉模型的说明
+
+- 宿主 LLM 必须支持图像输入；纯文本模型无法利用返回的图片，只能拿到 JSON 元数据
+- 工具返回的 MCP 图片内容会被客户端转成多模态输入；如果客户端不支持展示工具图片，仍可从元数据里的 `path` 打开本地渲染 PNG
+- 所有写操作只写草稿，沿用 `Session` 的事务/备份/回滚逻辑；不会自动确认标注

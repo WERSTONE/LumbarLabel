@@ -140,6 +140,18 @@
 - **交互细节**：序列内帧导航（←/→ 不会跨模态）、搜索/仅看未标注、右键上下文菜单、拖入文件夹打开、最近打开列表、分割条与窗口布局记忆、无对象时自动禁用操作、误操作提示走 Toast；“当前帧”卡片随窗口拉伸，底部显示未记录椎体。
 - **为什么没有直接上 QML**：画布是 QGraphicsView + 图像像素坐标的精确命中测试（顶点吸附、手柄、弧段高亮），改成 QML 需要重写缩放/平移/命中/变换并冒着破坏已跑通交互的风险。本次保留 QGraphicsView，把外壳做成自绘组件；`core` 完全不依赖 Qt，若以后要做 QML 或 Web 外壳，可以只替换 `ui/`。也没有引入 qfluentwidgets 等第三方组件库，避免额外依赖与 QSS 冲突，视觉由本项目自己的设计系统控制。
 
+## MCP / LLM 辅助标注
+
+项目提供一个可选的 MCP Server，把模板、帧上下文、图像渲染和草稿写入暴露给支持 MCP 的多模态 LLM：
+
+- 安装：`pip install -e ".[mcp]"`
+- 启动：`python -m lumbarlabel.mcp_server`（stdio）
+- 工具包括 `render_frame`、`render_template`、`get_frame_context`、`list_templates`、`save_draft`、`get_qc_issues`
+- 渲染图会自动反相/增强对比度并带坐标网格、模板叠加和候选参数；LLM 通过“渲染 → 看图 → 调整 → 再渲染”迭代
+- 所有 LLM 写入只保存为 `review_state=draft`，需要在桌面端人工确认
+
+详见 [`docs/mcp.md`](docs/mcp.md)。
+
 ## 环境
 
 已创建 conda 环境 `lumbarlabel`（Python 3.11.18 + PySide6 6.12.0 + NumPy 2.4.6）。
