@@ -31,9 +31,9 @@ Subjects are resolved inside LUMBARLABEL_DATA_ROOT; pass a subject folder name o
 
 Workflow A (recommended when nearby annotations exist):
 1. get_frame_context(message) to inspect image size, existing annotations, missing records, templates.
-2. track_from_previous(subject, series, frame) returns per-vertebra candidates with confidence/min_confidence/anchor info (no write).
+2. track_from_previous(subject, series, frame) returns per-vertebra candidates plus confidence/min_confidence/trusted/untracked/warnings (no write). Prefer confirmed anchors; long motion spans should be re-anchored every 20-30 frames or at posture changes.
 3. render_frame(candidates=..., auto_crop=True, grid=True) to inspect the proposals visually.
-4. Adjust low_confidence or visually misplaced vertebrae with new candidate parameters and render again.
+4. Adjust low_confidence/trusted=false or visually misplaced vertebrae; any vertebra reported in untracked must be annotated visually (or re-anchored from another frame).
 5. save_drafts(...) to write all accepted candidates as drafts in one transaction.
 6. mark_missing(...) for vertebrae that are truly not visible.
 7. A human must confirm drafts in the desktop app (F5 reloads external MCP writes).

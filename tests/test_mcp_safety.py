@@ -355,3 +355,29 @@ def test_subject_path_restricted_to_data_root(tmp_path: Path, monkeypatch):
         mcp_ops.resolve_subject(str(outside))
     monkeypatch.setenv("LUMBARLABEL_ALLOW_ANY_PATH", "1")
     assert mcp_ops.resolve_subject(str(outside)) == outside.resolve()
+
+
+def test_track_guard_stops_on_scale_anomaly(tmp_path: Path, monkeypatch):
+    root = _make_subject(tmp_path, frames=3)
+    session, template = _save_template(root)
+    images = _low_images(root)
+    session.open_image(images[0], 160, 120)
+    session.add_measurement(_confirmed_measurement(template, cx=80, cy=60))
+    # Force every tracked step to shrink to 40% of its previous scale.
+    original = mcp_ops.track_similarity
+
+    def drifting(prev_img, next_img, contour, centroid, prev_transform):
+        cx, cy, lam, phi = prev_transform
+        return {"cx": cx, "cy": cy, "lam": lam * 0.4, "phi_deg": phi}, 0.99
+
+    monkeypatch.setattr(mcp_ops, "track_similarity", drifting)
+    try:
+        result = mcp_ops.track_from_previous(
+            str(root), "low_dose", images[1].name, vertebrae=["L3"], max_lookback=2
+        )
+    finally:
+        monkeypatch.setattr(mcp_ops, "track_similarity", original)
+    assert result["found"] is False
+    assert result["candidates"] == []
+    assert result["untracked"][0]["vertebra"] == "L3"
+    assert "tracking anomaly" in result["untracked"][0]["reason"]

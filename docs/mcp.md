@@ -106,6 +106,30 @@ D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.mcp_server
 7. 无法看到的椎体调用 `mark_missing(...)`
 8. 回到桌面端人工确认
 
+
+## 跟踪可靠性与分段策略（实测结论）
+
+在真实 `0001` 低剂量 300 帧序列上从 `f0233` 人工标注出发做全序列链式跟踪评测（脚本 `scripts/tracker_full_bench.py`）：
+
+- 向前 `f0234..f0270` 左右总体稳定；约 `f0272` 后开始出现累计尺度漂移
+- 向后 `f0232..f0170` 左右基本稳定；约 `f0167` 后尺度开始漂移，`f0149` 之后加速，`f0134..f0001` 已明显错乱
+- **NCC 高不代表正确**：漂移后局部 NCC 仍可能 0.97–0.99（会锁到背景/软组织纹理）
+- `edge_score` 在该低剂量数据上整体偏低且与正确性相关性弱，不能单独做质量门禁
+
+`track_from_previous` 现内置安全守卫：
+
+- 每次相邻帧跟踪检查中心步长、尺度步长、旋转步长以及相对锚点的累计尺度漂移
+- 超出阈值立即中止该椎体链并记入 `untracked`（附 `tracking anomaly at fXXXX` 原因），不会把明显失控的候选当正常结果返回
+- 每个候选返回 `confidence`、`min_confidence`、`mean_confidence`、`max_step_*`、`lam_drift_ratio`、`low_confidence`、`trusted`、`anchor_is_draft`
+- 多椎体候选会做 bbox 重叠几何检查，严重重叠会降低 `trusted` 并在 `warnings` 中说明
+- 优先使用 `confirmed` 锚点；只有 draft 锚点时 `anchor_is_draft=True`、`trusted=False`
+
+实践建议：
+
+1. 每 20–30 帧确认一次关键帧作为新锚点（或运动方向切换/姿态分支点）
+2. 调用 `track_from_previous` 后先看 `untracked` / `warnings` / `trusted`，只对可信候选 `render_frame(auto_crop=True)` 抽查
+3. 长序列跨越大运动时必须分段重锚，不要依赖一条跨全序列的链式跟踪
+
 ## 关于视觉模型的说明
 
 - 宿主 LLM 必须支持图像输入；纯文本模型无法利用返回的图片，只能拿到 JSON 元数据
