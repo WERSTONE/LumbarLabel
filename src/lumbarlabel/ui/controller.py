@@ -1090,6 +1090,34 @@ class Controller:
         self.window.refresh_panels()
         self.window.show_message(f"已确认当前帧 {len(drafts)} 个草稿")
 
+    def confirm_ai_drafts(self) -> None:
+        if not self._require_idle("接受 AI 草稿"):
+            return
+        if self.session is None:
+            return
+        ai_drafts = [
+            measurement
+            for measurement in self.session.frame.vertebrae.values()
+            if measurement.review_state != "confirmed"
+            and str(measurement.source).lower().startswith("llm")
+        ]
+        if not ai_drafts:
+            self.window.show_message("当前帧没有待确认的 AI 草稿")
+            return
+        self.checkpoint("接受 AI 草稿")
+
+        def accept_ai() -> None:
+            self._fill_edge_scores(ai_drafts)
+            for measurement in ai_drafts:
+                measurement.review_state = "confirmed"
+
+        if not self._save_frame_mutation("接受 AI 草稿", accept_ai):
+            return
+        self._push()
+        self.window.refresh_tree_marks()
+        self.window.refresh_panels()
+        self.window.show_message(f"已接受当前帧 {len(ai_drafts)} 个 AI 草稿")
+
     def confirm_selected(self) -> None:
         if not self._require_idle("确认标注"):
             return

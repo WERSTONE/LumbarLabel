@@ -106,12 +106,14 @@ def _measurement(
     review_state: str = "confirmed",
     lam: float = 1.0,
     version: int = 1,
+    source: str = "template",
 ) -> Measurement:
     template = _template(vertebra, version)
     measurement = Measurement.from_template(
         template, Transform(cx=cx, cy=cy, lam=lam, phi_deg=0.0)
     )
     measurement.review_state = review_state
+    measurement.source = source
     return measurement
 
 
@@ -329,3 +331,78 @@ def test_select_template_write_failure_rolls_back(tmp_path: Path):
     controller.select_template(second.source_image)
     assert session.template("L3") is first
     assert any("切换模板失败" in message for message in window.messages)
+
+
+def test_confirm_ai_drafts_only_confirms_llm_and_is_undoable(tmp_path: Path):
+    import numpy as np
+
+    session, window, controller, image = _setup(tmp_path)
+    gray = np.zeros((300, 400), dtype=np.uint8)
+    gray[40:160, 20:80] = 255
+    window.gray = gray
+    session.add_measurement(_measurement("L3", cx=40.0, review_state="draft", source="llm"))
+    session.add_measurement(_measurement("L4", cx=60.0, review_state="draft"))
+    session.add_measurement(
+        _measurement("L2", cx=30.0, review_state="draft", source="LLM-visual")
+    )
+    session.add_measurement(
+        _measurement("L5", cx=80.0, review_state="confirmed", source="llm")
+    )
+
+    controller.confirm_ai_drafts()
+    assert session.measurement("L3").review_state == "confirmed"
+    assert session.measurement("L3").edge_score is not None
+    assert session.measurement("L2").review_state == "confirmed"
+    assert session.measurement("L4").review_state == "draft"
+    assert session.measurement("L4").edge_score is None
+    assert session.measurement("L5").review_state == "confirmed"
+    assert controller._undo[-1]["label"] == "接受 AI 草稿"
+    assert any("2 个 AI 草稿" in message for message in window.messages)
+    saved = session.store.load_frame(image, 400, 300)
+    assert saved.vertebrae["L3"].review_state == "confirmed"
+    assert saved.vertebrae["L4"].review_state == "draft"
+
+    controller.undo()
+    assert session.measurement("L3").review_state == "draft"
+    assert session.measurement("L2").review_state == "draft"
+    assert session.measurement("L4").review_state == "draft"
+
+
+def test_confirm_ai_drafts_without_ai_reports_message(tmp_path: Path):
+    session, window, controller, _image = _setup(tmp_path)
+    session.add_measurement(_measurement("L3", cx=40.0, review_state="draft"))
+
+    controller.confirm_ai_drafts()
+    assert session.measurement("L3").review_state == "draft"
+    assert window.messages[-1] == "当前帧没有待确认的 AI 草稿"
+    assert not controller.can_undo
+
+
+def test_confirm_ai_drafts_rolls_back_on_save_failure(tmp_path: Path):
+    session, window, controller, _image = _setup(tmp_path)
+    session.add_measurement(_measurement("L3", cx=40.0, review_state="draft", source="llm"))
+    original = session.store.save_frame
+
+    def fail(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    session.store.save_frame = fail
+    try:
+        controller.confirm_ai_drafts()
+    finally:
+        session.store.save_frame = original
+    assert session.measurement("L3").review_state == "draft"
+    assert any("失败" in message for message in window.messages)
+
+
+def test_confirm_ai_drafts_rejects_non_idle_mode(tmp_path: Path):
+    session, window, controller, _image = _setup(tmp_path)
+    session.add_measurement(_measurement("L3", cx=40.0, review_state="draft", source="llm"))
+    controller.mode = Mode.CONTOUR
+    controller.points = [(1.0, 1.0), (2.0, 2.0), (3.0, 3.0)]
+
+    controller.confirm_ai_drafts()
+    assert session.measurement("L3").review_state == "draft"
+    assert controller.mode is Mode.CONTOUR
+    assert not controller.can_undo
+    assert any("请先完成或取消当前操作" in message for message in window.messages)

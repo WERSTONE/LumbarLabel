@@ -279,6 +279,10 @@ class MainWindow(QMainWindow):
         self.open_menu.setTitle("最近打开")
         app_menu.addMenu(self.open_menu)
         app_menu.addAction("保存当前帧", self._save_now)
+        self.reload_action = app_menu.addAction(
+            "重新载入当前帧", lambda: self.reload_current_frame()
+        )
+        self.reload_action.setShortcut(QKeySequence("F5"))
         self.export_menu.setTitle("导出")
         app_menu.addMenu(self.export_menu)
         app_menu.addSeparator()
@@ -319,6 +323,7 @@ class MainWindow(QMainWindow):
 
         help_menu = bar.addMenu("帮助")
         help_menu.addAction("快捷键", self._show_help)
+        help_menu.addAction("MCP / AI 标注说明", self._show_mcp_help)
         return bar
 
     def _build_toolstrip(self) -> QWidget:
@@ -576,6 +581,13 @@ class MainWindow(QMainWindow):
         self.measurement_chip = QLabel("0 个")
         self.measurement_chip.setObjectName("Chip")
         measurement_card.add_header_widget(self.measurement_chip)
+        self.btn_accept_ai = QToolButton()
+        self.btn_accept_ai.setText("接受 AI")
+        self.btn_accept_ai.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.btn_accept_ai.setFixedHeight(22)
+        self.btn_accept_ai.setToolTip("把当前帧所有 AI 草稿确认为正式标注")
+        self.btn_accept_ai.setVisible(False)
+        measurement_card.add_header_widget(self.btn_accept_ai)
         self.measurement_tree = QTreeWidget()
         self.measurement_tree.setColumnCount(3)
         self.measurement_tree.setHeaderLabels(["椎体", "角度", "缩放"])
@@ -677,6 +689,7 @@ class MainWindow(QMainWindow):
         shortcut("Ctrl+1", self.view.reset_zoom)
         shortcut("Ctrl+F", self._focus_search)
         shortcut("F1", self._show_help)
+        self.addAction(self.reload_action)
 
     def _connect(self) -> None:
         self.open_button.clicked.connect(lambda: self.open_subject(None, ask=True))
@@ -723,6 +736,7 @@ class MainWindow(QMainWindow):
         self.btn_batch.clicked.connect(self._run(self.batch_apply_current))
         self.btn_edit.clicked.connect(self._run(self.controller.edit_selected))
         self.btn_confirm.clicked.connect(self._run(self.controller.confirm_selected))
+        self.btn_accept_ai.clicked.connect(self._run(self.controller.confirm_ai_drafts))
         self.btn_missing.clicked.connect(self._run(self.mark_missing))
         self.btn_delete.clicked.connect(self._run(self.controller.delete_selected))
 
@@ -1260,6 +1274,49 @@ class MainWindow(QMainWindow):
         self._position_toast()
         return True
 
+    def reload_current_frame(self) -> bool:
+        if self.session is None or self.current_path is None:
+            self.show_message("请先打开对象和图像帧")
+            return False
+        if self.controller is None:
+            return False
+        if self.controller.mode.value != "idle":
+            self.show_message("请先完成或取消当前操作，再重新载入")
+            return False
+        path = self.current_path
+        width = height = 0
+        if self._base_image is not None and not self._base_image.isNull():
+            width = self._base_image.width()
+            height = self._base_image.height()
+        else:
+            reader = QImageReader(str(path))
+            reader.setAutoTransform(True)
+            size = reader.size()
+            if size.isValid():
+                width, height = size.width(), size.height()
+            else:
+                image = reader.read()
+                if not image.isNull():
+                    width, height = image.width(), image.height()
+        if width <= 0 or height <= 0:
+            self.show_message(f"无法读取图像尺寸：{path.name}")
+            return False
+        if self.session.active_repeat is not None:
+            self.session.open_repeat(
+                path, self.session.active_repeat, width, height
+            )
+        else:
+            self.session.open_image(path, width, height)
+        self.controller.refresh()
+        self._update_nav()
+        self._update_breadcrumb()
+        self._update_tree_selection()
+        self.refresh_tree_marks()
+        self._update_filmstrip()
+        self.update_repeat_badge()
+        self.show_message("已从磁盘重新载入当前帧（含外部 AI 草稿）")
+        return True
+
     def _display_image(self) -> QImage:
         if self._base_image is None:
             return QImage()
@@ -1620,23 +1677,33 @@ class MainWindow(QMainWindow):
         count = 0
         missing_count = 0
         draft_count = 0
+        ai_draft_count = 0
         for level in VERTEBRAE:
             measurement = frame.vertebrae.get(level)
             if measurement is not None:
                 count += 1
                 is_draft = measurement.review_state != "confirmed"
+                is_ai = str(measurement.source).lower().startswith("llm")
                 if is_draft:
                     draft_count += 1
+                if is_ai and is_draft:
+                    ai_draft_count += 1
                 lam = measurement.transform.lam if measurement.transform is not None else 1.0
                 direction_missing = measurement.direction_status != "measured"
                 angle_text = "方向缺失" if direction_missing else f"{measurement.angle_deg:+.1f}°"
-                item = QTreeWidgetItem([level, angle_text, f"×{lam:.3f}"])
+                display_level = f"{level}·AI" if is_ai else level
+                item = QTreeWidgetItem([display_level, angle_text, f"×{lam:.3f}"])
                 item.setData(0, Qt.UserRole, level)
                 item.setTextAlignment(1, Qt.AlignCenter)
                 item.setTextAlignment(2, Qt.AlignCenter)
                 if is_draft:
-                    item.setToolTip(0, "草稿：批量生成或尚未确认")
+                    if is_ai:
+                        item.setToolTip(0, "AI 草稿（由 MCP/LLM 生成，待人工确认）")
+                    else:
+                        item.setToolTip(0, "草稿：批量生成或尚未确认")
                     item.setForeground(0, QColor(COLORS["yellow"]))
+                elif is_ai:
+                    item.setToolTip(0, "AI 标注（由 MCP/LLM 生成，已确认）")
                 if direction_missing:
                     reason = reason_labels.get(measurement.missing_reason or "", "方向缺失")
                     item.setToolTip(1, measurement.missing_note or reason)
@@ -1663,6 +1730,8 @@ class MainWindow(QMainWindow):
         chip_parts = [f"{recorded}/{len(VERTEBRAE)} 椎体"]
         if draft_count:
             chip_parts.append(f"{draft_count} 草稿")
+        if ai_draft_count:
+            chip_parts.append(f"{ai_draft_count} AI草稿")
         if missing_count:
             chip_parts.append(f"{missing_count} 缺失")
         self.measurement_chip.setText(" · ".join(chip_parts))
@@ -1671,10 +1740,15 @@ class MainWindow(QMainWindow):
             for level in VERTEBRAE
             if level not in frame.vertebrae and level not in frame.missing
         ]
-        self.measurement_chip.setToolTip(
+        chip_tooltip = (
             f"本帧已记录 {recorded}/{len(VERTEBRAE)} 个椎体（测量或缺失）；"
             f"未记录：{'、'.join(unrecorded) if unrecorded else '无'}"
         )
+        if ai_draft_count:
+            chip_tooltip += (
+                f"\n{ai_draft_count} AI草稿：由 MCP/LLM 生成，待人工确认"
+            )
+        self.measurement_chip.setToolTip(chip_tooltip)
         if unrecorded:
             self.frame_summary.setText(f"未记录：{'、'.join(unrecorded)}")
             self.frame_summary.setStyleSheet(f"color:{COLORS['orange']}; font-size:10px;")
@@ -1705,6 +1779,11 @@ class MainWindow(QMainWindow):
         )
         self.btn_edit.setEnabled(has_measurement)
         self.btn_confirm.setEnabled(has_draft)
+        show_accept_ai = (
+            ai_draft_count > 0 and self.controller.mode.value == "idle"
+        )
+        self.btn_accept_ai.setVisible(show_accept_ai)
+        self.btn_accept_ai.setEnabled(show_accept_ai)
         self.btn_missing.setEnabled(self.controller.mode.value == "idle")
         self.btn_delete.setEnabled(has_selection)
         self.tb_apply.setEnabled(has_template)
@@ -2136,9 +2215,24 @@ class MainWindow(QMainWindow):
             "M：标记当前椎体缺失（位置/方向/原因）\n"
             "Ctrl+Z / Ctrl+Y：撤销 / 重做\n"
             "Ctrl+S：保存；Ctrl+O：打开；Ctrl+0：适合窗口；Ctrl+1：1:1\n"
+            "F5：从磁盘重新载入当前帧（接收外部 MCP/AI 草稿）\n"
             "I：反色；H：显示/隐藏标注；G：十字参考线\n"
             "←/→：上一帧/下一帧；Ctrl+F：搜索\n"
             "Esc：取消当前操作",
+        )
+
+    def _show_mcp_help(self) -> None:
+        QMessageBox.information(
+            self,
+            "MCP / AI 标注说明",
+            "启动 MCP 服务（stdio）：\n"
+            "  python -m lumbarlabel.mcp_server\n"
+            "需先安装可选依赖：pip install -e \".[mcp]\"\n\n"
+            "• MCP 写入的标注以 source=llm、review_state=draft 保存，不会自动确认。\n"
+            "• 桌面端测量列表会显示 ·AI 标记；可在“当前帧”卡片点“接受 AI”\n"
+            "  一次确认当前帧所有 AI 草稿，或逐条选中后点“确认”。\n"
+            "• 外部写入标注后，在桌面端按 F5 重新载入当前帧。\n"
+            "• 详细文档见 docs/mcp.md",
         )
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
