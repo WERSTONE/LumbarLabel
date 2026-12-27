@@ -234,3 +234,24 @@ render_vertebra(
 - 缺失记录也支持草稿/确认状态；只有 `review_state="confirmed"` 的缺失/测量才算人工确认，AI 写入的缺失记录也必须人工确认
 - 默认拒绝静默覆盖已确认的人工标注；只有显式传 `overwrite_confirmed=True` 才会覆盖
 - 模板选择同时支持 `template_version` 和 `template_source`；模板版本在同一椎体内全局递增且唯一
+
+## 候选输入：bbox / quad / 标准参数
+
+- 标准参数：`{vertebra, cx, cy, lam, phi_deg, sign?, template_version?, template_source?}`
+- bbox：`{vertebra, bbox:[x0,y0,x1,y1], endplate_angle_deg?, ...}`，按旋转模板外接框最小二乘求 `lam`
+- quad：`{vertebra, quad:[[x,y],[x,y],[x,y],[x,y]], endplate_angle_deg?, ...}`，四角顺序 `[上-前, 上-后, 下-后, 下-前]`；由上下边估计终板方向、按端板对齐框求 `lam`
+- `endplate_angle_deg` 也可与 `cx/cy/lam` 组合代替 `phi_deg`
+- 同一椎体存在多模板变体时必须显式提供 `template_version` + `template_source`，否则报错并列出可用变体
+- 模板预览/渲染元数据会返回完整模板信息（面积、线性尺寸、源图尺寸、source_image、坐标参考系）；模板 centroid/bbox 是**源图坐标系**，不能直接当目标帧 cx/cy
+
+## 盲测基线（改进工具前）
+
+独立视觉模型在看不到人工标注的前提下，仅靠增强渲染图和 3 轮视觉迭代标注 `f0233` L1–L5，随后与人工参考对比：
+
+- 质心误差 mean 28.47 px / max 46.50 px
+- 角度误差 mean abs 15.26° / max 23.35°
+- λ 误差 mean 5.29% / max 11.8%
+- IoU mean 0.438 / min 0.232
+- `edge_score` 参考均值 0.0660、预测均值 0.0668，几乎无区分度
+
+主要限制来自：无 bbox/quad 反推、参数随模板变体尺度变化（L3 active v3 与 v1 相差约 10 倍）、整帧/多候选标签遮挡、没有单椎体工作台、`phi_deg` 是相对角且未在图上说明、缺少验收 checklist。这些已在本轮工具中改进，完整报告见 `scripts/llm_visual_blind_eval.md`。

@@ -651,6 +651,109 @@ def candidate_from_bbox(
     }
 
 
+def candidate_from_quad(
+    quad: Sequence[Sequence[float]],
+    template: Template,
+    endplate_angle_deg: float | None = None,
+    *,
+    context: str = "",
+) -> dict:
+    """Fit a similarity transform from four approximate vertebral body corners.
+
+    ``quad`` order is expected to be
+    ``[superior-anterior, superior-posterior, inferior-posterior, inferior-anterior]``
+    in image pixels.  The superior/bottom edges define the target endplate
+    direction; width/height ratios are fitted to the template's endplate-aligned
+    bounding box by least squares.  An optional ``endplate_angle_deg`` overrides
+    the angle estimated from the quad's superior/inferior edges.
+    """
+    prefix = f"{context + ': ' if context else ''}"
+    if isinstance(quad, (str, bytes)):
+        raise ValueError(f"{prefix}quad must be 4 points [[x,y], ...]")
+    try:
+        rows = list(quad)
+    except TypeError as exc:
+        raise ValueError(f"{prefix}quad must be 4 points [[x,y], ...]") from exc
+    if len(rows) != 4:
+        raise ValueError(f"{prefix}quad must contain exactly 4 points, got {len(rows)}")
+    points = []
+    for index, point in enumerate(rows):
+        if isinstance(point, (str, bytes)):
+            raise ValueError(f"{prefix}quad point {index} must be [x, y]")
+        try:
+            coords = list(point)
+        except TypeError as exc:
+            raise ValueError(f"{prefix}quad point {index} must be [x, y]") from exc
+        if len(coords) != 2:
+            raise ValueError(f"{prefix}quad point {index} must be [x, y]")
+        points.append(
+            (
+                _finite_number(coords[0], f"quad[{index}].x", context),
+                _finite_number(coords[1], f"quad[{index}].y", context),
+            )
+        )
+    q0, q1, q2, q3 = points
+    center_x = sum(p[0] for p in points) / 4.0
+    center_y = sum(p[1] for p in points) / 4.0
+    top = (q1[0] - q0[0], q1[1] - q0[1])
+    bottom = (q2[0] - q3[0], q2[1] - q3[1])
+    left = (q3[0] - q0[0], q3[1] - q0[1])
+    right = (q2[0] - q1[0], q2[1] - q1[1])
+    width = 0.5 * (math.hypot(*top) + math.hypot(*bottom))
+    height = 0.5 * (math.hypot(*left) + math.hypot(*right))
+    if width <= 1e-6 or height <= 1e-6:
+        raise ValueError(f"{prefix}quad has degenerate width/height")
+    if endplate_angle_deg is not None:
+        target_angle = _finite_number(
+            endplate_angle_deg, "endplate_angle_deg", context
+        )
+    else:
+        angles = []
+        for vector in (top, bottom):
+            if math.hypot(*vector) > 1e-6:
+                angles.append(math.atan2(vector[1], vector[0]))
+        if not angles:
+            target_angle = 0.0
+        else:
+            sum_c = sum(math.cos(2.0 * a) for a in angles)
+            sum_s = sum(math.sin(2.0 * a) for a in angles)
+            target_angle = math.degrees(0.5 * math.atan2(sum_s, sum_c))
+    target_angle = float(geometry.wrap_deg(target_angle))
+    phi = geometry.wrap_deg(target_angle - float(template.endplate.angle_deg))
+    # Canonical template dimensions with endplate aligned horizontally.
+    aligned = geometry.similarity_apply(
+        template.contour_array(),
+        template.centroid_array(),
+        (0.0, 0.0),
+        1.0,
+        -float(template.endplate.angle_deg),
+    )
+    low = aligned.min(axis=0)
+    high = aligned.max(axis=0)
+    tw = float(high[0] - low[0])
+    th = float(high[1] - low[1])
+    if tw <= 1e-9 or th <= 1e-9:
+        raise ValueError(f"{prefix}template has degenerate bounding box")
+    lam_raw = (width * tw + height * th) / (tw * tw + th * th)
+    cx_f, cy_f, lam_f, phi_f = _normalize_transform(
+        center_x, center_y, lam_raw, phi, context=context
+    )
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    return {
+        "cx": cx_f,
+        "cy": cy_f,
+        "lam": lam_f,
+        "phi_deg": phi_f,
+        "bbox": [min(xs), min(ys), max(xs), max(ys)],
+        "quad": [[float(x), float(y)] for x, y in points],
+        "endplate_angle_deg": target_angle,
+        "lam_raw": float(lam_raw),
+        "lam_clamped": bool(abs(lam_f - lam_raw) > 1e-9),
+        "input_mode": "quad",
+    }
+
+
 def _resolve_candidate(
     candidate: dict,
     template: Template,
@@ -676,6 +779,7 @@ def _resolve_candidate(
         "template_version",
         "template_source",
         "bbox",
+        "quad",
         "endplate_angle_deg",
         "label",
         "color",
@@ -724,21 +828,30 @@ def _resolve_candidate(
             + f"; allowed: {', '.join(sorted(allowed_keys))}"
         )
     has_bbox = candidate.get("bbox") is not None
+    has_quad = candidate.get("quad") is not None
     present = [
         key
         for key in ("cx", "cy", "lam", "phi_deg")
         if candidate.get(key) is not None
     ]
     angle = candidate.get("endplate_angle_deg")
-    if has_bbox:
+    if has_bbox and has_quad:
+        raise ValueError(f"{prefix}provide either bbox or quad, not both")
+    if has_bbox or has_quad:
         if present:
+            kind = "bbox" if has_bbox else "quad"
             raise ValueError(
-                f"{prefix}provide either bbox (+ optional endplate_angle_deg) "
-                f"or cx/cy/lam/phi_deg, not both (got {', '.join(present)} with bbox)"
+                f"{prefix}provide either {kind} (+ optional endplate_angle_deg) "
+                f"or cx/cy/lam/phi_deg, not both (got {', '.join(present)} with {kind})"
             )
-        resolved = candidate_from_bbox(
-            candidate["bbox"], template, angle, context=context
-        )
+        if has_quad:
+            resolved = candidate_from_quad(
+                candidate["quad"], template, angle, context=context
+            )
+        else:
+            resolved = candidate_from_bbox(
+                candidate["bbox"], template, angle, context=context
+            )
     else:
         if angle is not None and candidate.get("phi_deg") is not None:
             raise ValueError(
@@ -747,14 +860,14 @@ def _resolve_candidate(
         for key in ("cx", "cy", "lam"):
             if candidate.get(key) is None:
                 raise ValueError(
-                    f"{prefix}missing field {key!r} (provide bbox or cx/cy/lam/phi_deg)"
+                    f"{prefix}missing field {key!r} (provide bbox/quad or cx/cy/lam/phi_deg)"
                 )
         phi_value = candidate.get("phi_deg")
         if phi_value is None:
             if angle is None:
                 raise ValueError(
                     f"{prefix}missing field 'phi_deg' "
-                    "(provide bbox, phi_deg, or endplate_angle_deg)"
+                    "(provide bbox/quad, phi_deg, or endplate_angle_deg)"
                 )
             angle_f = _finite_number(angle, "endplate_angle_deg", context)
             phi_value = geometry.wrap_deg(
@@ -1834,7 +1947,7 @@ def render_vertebra(
                 detail = (detail + " ai").strip()
             overlays.append(
                 OverlayShape(
-                    label=level,
+                    label="",
                     contour=np.asarray(measurement.contour, dtype=float),
                     centroid=(
                         float(measurement.centroid[0]),
@@ -1843,10 +1956,10 @@ def render_vertebra(
                     angle_deg=float(measurement.angle_deg),
                     sign=int(measurement.sign),
                     color="#eab308" if is_draft else OVERLAY_EXISTING_COLOR,
-                    detail=detail,
-                    width=2.0,
+                    detail="",
+                    width=1.8,
                     dashed=is_draft,
-                    draw_arrow=not direction_missing,
+                    draw_arrow=False if level != vertebra else not direction_missing,
                     review_state=measurement.review_state,
                     source=measurement.source,
                     template_version=int(measurement.template_version),
@@ -1855,17 +1968,17 @@ def render_vertebra(
 
     candidate_detail = cand.get("detail")
     if candidate_detail is None:
-        candidate_detail = f"lam={lam:.3f} phi={phi:+.1f}"
+        candidate_detail = ""
     overlays.append(
         OverlayShape(
-            label=str(cand.get("label", vertebra)),
+            label="",
             contour=contour,
             centroid=(cx, cy),
             angle_deg=float(angle),
             sign=sign,
             color=str(cand.get("color", OVERLAY_CANDIDATE_COLORS[0])),
             detail=str(candidate_detail),
-            width=float(cand.get("width", 2.4)),
+            width=float(cand.get("width", 2.8)),
             review_state="candidate",
             source="",
             template_version=int(template.version),
@@ -1917,6 +2030,8 @@ def render_vertebra(
             f"angle={template.endplate.angle_deg:+.2f}deg "
             f"area={template.area_px2:.0f}px2 sign={template.endplate.sign}"
         ),
+        "legend: red=candidate; green=confirmed; yellow dashed=draft; "
+        "arrow=endplate direction; grid=original px",
     ]
     if resolved["bbox"] is not None:
         bbox_text = ",".join(f"{v:.1f}" for v in resolved["bbox"])
@@ -2018,15 +2133,21 @@ ANNOTATION_GUIDE = """LumbarLabel 视觉标注指南 / VLM visual annotation gui
 - 已有标注：绿色实线 = confirmed；黄色虚线 = draft；候选（candidate）为彩色实线。
   缺失记录写在图片顶部 notes 与返回元数据 missing 中。
 
-2. 两种候选输入方式
+2. 候选输入方式（四选一，不要混用）
 A. 标准参数：{vertebra, cx, cy, lam, phi_deg, sign?, template_version?, template_source?}
-B. 视觉地标/框：{vertebra, bbox:[x0,y0,x1,y1], endplate_angle_deg?, sign?, template_version?, template_source?}
+B. 视觉外接框：{vertebra, bbox:[x0,y0,x1,y1], endplate_angle_deg?, sign?, template_version?, template_source?}
    - bbox 是目标椎体在原图中的近似外接框 [左, 上, 右, 下]，要求 x1>x0, y1>y0。
    - 系统自动计算 cx=(x0+x1)/2, cy=(y0+y1)/2；
-     phi_deg=wrap(endplate_angle_deg - template.endplate.angle_deg)（省略 endplate_angle_deg 时 phi_deg=0）；
+     phi_deg=wrap(endplate_angle_deg - template.endplate.angle_deg)（省略时 phi_deg=0）；
      将模板按 phi_deg 旋转后取外接框尺寸 (tw,th)，再按最小二乘
      lam=(w*tw + h*th)/(tw*tw + th*th) 拟合目标宽高 w=x1-x0, h=y1-y0，
-     并统一钳位到 [0.15, 8.0]。bbox 与 cx/cy/lam/phi_deg 不要混用。
+     并统一钳位到 [0.15, 8.0]。
+C. 视觉四角点：{vertebra, quad:[[x,y]x4], endplate_angle_deg?, sign?, template_version?, template_source?}
+   - 顺序：[上-前, 上-后, 下-后, 下-前]；上/下边拟合终板角度，宽高与模板端板对齐框最小二乘求 lam。
+   - 这是最推荐的“用手指点四个角”的输入方式。
+D. endplate_angle_deg 也可与 cx/cy/lam 组合代替 phi_deg，表示目标上终板绝对方向角。
+- 同一椎体有多个模板变体时，必须显式给 template_version + template_source，否则会报错并列出可用变体；
+  不要把低剂量模板的 lam 套到高剂量模板上。bbox/quad 与 cx/cy/lam/phi_deg 不要混用。
 - 拿到候选后优先用 adjust_candidate(candidate, dx, dy, scale_factor, rotate_deg) 做相对微调：
   cx+=dx, cy+=dy, lam=clip(lam*scale_factor, 0.15, 8.0), phi=wrap(phi+rotate_deg)。
   返回调整后的标准候选与 deltas（含 lam_clamped），不会写盘。
@@ -2063,6 +2184,10 @@ B. 视觉地标/框：{vertebra, bbox:[x0,y0,x1,y1], endplate_angle_deg?, sign?,
 
 4. 安全与诚实原则
 - 不要盲猜；看不清、遮挡、低置信或模板不匹配时明确报告 unsure/无法确定，不要强行保存。
+- 不要假设整段腰椎的终板角相同：每个椎体的终板方向都要单独观察和调整。
+- 区分椎体主体与后方附件/椎间孔/背景软组织；轮廓应贴合椎体主体，不要把椎弓根或暗区当成主体。
+- 先在原始增强图（invert=True, enhance=True）上定位，不要一开始依赖旋转合成图。
+- 精调优先用 render_vertebra 单椎体工作台（无遮挡标签，参数在顶部栏）。
 - 每次保存前必须基于最新一轮叠加图核对；未看过图不要调用 save_drafts。
 - 保留 template_version/template_source；多模板或旧数据版本冲突时显式选择并说明。
 - 只通过 MCP 写入草稿，不自动确认；桌面端 F5 可刷新外部写入。
@@ -2070,7 +2195,7 @@ B. 视觉地标/框：{vertebra, bbox:[x0,y0,x1,y1], endplate_angle_deg?, sign?,
 
 5. 工具速查
 - 观察：get_frame_context, list_templates, render_template, render_frame, render_vertebra
-- 候选计算：candidate_from_bbox（由 bbox 反推参数）, adjust_candidate（相对微调）
+- 候选计算：candidate_from_bbox / candidate_from_quad（由 bbox/四角点反推参数）, adjust_candidate（相对微调）
 - 跟踪：track_from_previous（返回 trusted/low_confidence/untracked，不写盘）
 - 写入：save_drafts / save_draft（仅 draft）, mark_missing（缺失草稿）
 - 质检：get_qc_issues

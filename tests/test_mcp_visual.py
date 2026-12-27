@@ -405,3 +405,124 @@ def test_annotation_guide_and_new_mcp_tools_registered():
     assert mcp_server.get_annotation_guide() == guide
     assert "adjust_candidate" in mcp_server.instructions
     assert "bbox" in mcp_server.instructions
+
+
+def test_candidate_from_quad_recovers_rotation_scale_and_center():
+    template = Template.build(
+        "L3", [[20, 20], [70, 20], [70, 80], [20, 80]], [0, 1], "R01.jpg", sign=-1
+    )
+    cx, cy = 120.0, 100.0
+    half_w, half_h = 50.0, 60.0
+    angle = math.radians(30.0)
+    c, s = math.cos(angle), math.sin(angle)
+    corners = [(-half_w, -half_h), (half_w, -half_h), (half_w, half_h), (-half_w, half_h)]
+    quad = [
+        [cx + x * c - y * s, cy + x * s + y * c]
+        for x, y in corners
+    ]
+    res = mcp_ops.candidate_from_quad(quad, template)
+    assert res["input_mode"] == "quad"
+    assert res["cx"] == pytest.approx(cx, abs=1e-4)
+    assert res["cy"] == pytest.approx(cy, abs=1e-4)
+    assert res["lam"] == pytest.approx(2.0, rel=1e-4)
+    assert res["phi_deg"] == pytest.approx(30.0, abs=1e-4)
+    # Endplate angle override also works.
+    override = mcp_ops.candidate_from_quad(quad, template, endplate_angle_deg=15.0)
+    assert override["phi_deg"] == pytest.approx(15.0, abs=1e-4)
+
+
+def test_render_and_save_accept_quad_candidates(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    _save_template(root)
+    quad = [[60, 40], [160, 40], [160, 160], [60, 160]]
+    meta = mcp_ops.render_frame(
+        str(root),
+        "low_dose",
+        "f0001",
+        candidates=[{"vertebra": "L3", "quad": quad, "template_version": 1}],
+        show_existing=False,
+        auto_crop=True,
+        output_path=str(tmp_path / "quad.png"),
+    )
+    candidate = meta["candidates"][0]
+    assert candidate["input_mode"] == "quad"
+    assert candidate["cx"] == pytest.approx(110.0)
+    assert candidate["cy"] == pytest.approx(100.0)
+    saved = mcp_ops.save_draft(
+        str(root),
+        "low_dose",
+        "f0001",
+        "L3",
+        cx=0,
+        cy=0,
+        lam=1.0,
+        phi_deg=0,
+    ) if False else mcp_ops.save_drafts(
+        str(root),
+        "low_dose",
+        "f0001",
+        [{"vertebra": "L3", "quad": quad, "template_version": 1}],
+    )
+    assert saved["results"][0]["cx"] == pytest.approx(110.0)
+    assert saved["results"][0]["input_mode"] == "quad"
+
+
+def test_multi_variant_requires_explicit_selection_and_metadata(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    first = _save_template(root, version=1)
+    session = Session(root)
+    second = Template.build(
+        "L3", [[20, 20], [70, 20], [70, 80], [20, 80]], [0, 1], "高剂量X线/R02.jpg", sign=-1
+    )
+    second.version = 2
+    session.template_variants["L3"].append(second)
+    session.templates["L3"] = second
+    session._persist_templates()
+
+    with pytest.raises(ValueError, match="multiple template variants"):
+        mcp_ops.render_frame(
+            str(root),
+            "low_dose",
+            "f0001",
+            candidates=[{"vertebra": "L3", "cx": 80, "cy": 60, "lam": 0.5, "phi_deg": 0}],
+            show_existing=False,
+        )
+    tpl_meta = mcp_ops.render_template(str(root), "L3", version=1)
+    assert tpl_meta["template_coordinate_frame"] == "source_image"
+    assert tpl_meta["template"]["area_px2"] > 0
+    assert tpl_meta["template"]["source_image_size"] == [240, 200]
+    assert "template_centroid_in_source_image" in tpl_meta
+
+
+def test_candidate_unknown_keys_and_workspace_legend(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    _save_template(root)
+    with pytest.raises(ValueError, match="unknown candidate field"):
+        mcp_ops.render_frame(
+            str(root),
+            "low_dose",
+            "f0001",
+            candidates=[
+                {
+                    "vertebra": "L3",
+                    "cx": 80,
+                    "cy": 60,
+                    "lam": 0.5,
+                    "phi_deg": 0,
+                    "version": 1,
+                }
+            ],
+            show_existing=False,
+        )
+    meta = mcp_ops.render_vertebra(
+        str(root),
+        "low_dose",
+        "f0001",
+        "L3",
+        candidate={"bbox": [60, 40, 130, 130]},
+        template_version=1,
+        show_existing=False,
+        output_path=str(tmp_path / "ws.png"),
+    )
+    assert any("legend:" in line for line in meta["header_lines"])
+    assert max(meta["render_size"]) <= 768
