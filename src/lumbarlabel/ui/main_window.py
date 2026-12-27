@@ -1112,8 +1112,12 @@ class MainWindow(QMainWindow):
         branch = dialog.value()
         branch = self._normalize_branch(branch, images)
         meta = self.session.series_meta_for(entry["series"].name)
+        previous_branches = list(meta.branches)
         meta.branches.append(branch)
-        self._persist_branch_meta(meta)
+        if not self._persist_branch_meta(meta):
+            meta.branches[:] = previous_branches
+            self._update_filmstrip()
+            return
         self.filmstrip.leave_branch_mode()
         self.show_message(
             f"已建分支：{branch.label} {branch.start}–{branch.end}"
@@ -1155,16 +1159,21 @@ class MainWindow(QMainWindow):
         )
         if dialog.exec() != QDialog.Accepted:
             return
+        previous_branches = list(meta.branches)
         if dialog.delete_requested:
             meta.branches.pop(index)
-            self.show_message(f"已删除分支：{branch.label}")
+            message = f"已删除分支：{branch.label}"
         else:
             meta.branches[index] = self._normalize_branch(dialog.value(), entry["images"])
-            self.show_message(
+            message = (
                 f"已更新分支：{meta.branches[index].label} "
                 f"{meta.branches[index].start}–{meta.branches[index].end}"
             )
-        self._persist_branch_meta(meta)
+        if not self._persist_branch_meta(meta):
+            meta.branches[:] = previous_branches
+            self._update_filmstrip()
+            return
+        self.show_message(message)
 
     def _normalize_branch(self, branch, images):
         order = {path.stem: index for index, path in enumerate(images)}
@@ -1174,13 +1183,14 @@ class MainWindow(QMainWindow):
             branch.start, branch.end = branch.end, branch.start
         return branch
 
-    def _persist_branch_meta(self, meta) -> None:
+    def _persist_branch_meta(self, meta) -> bool:
         try:
             self.session.save_series_meta(meta)
         except OSError as exc:
             self.show_message(f"分支保存失败：{exc}")
-            return
+            return False
         self._update_filmstrip()
+        return True
 
     def check_suspicious(self) -> None:
         if self.session is None:

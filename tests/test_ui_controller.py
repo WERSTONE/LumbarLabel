@@ -313,3 +313,19 @@ def test_confirm_selected_rolls_back_in_place_mutation_on_write_failure(tmp_path
         session.store.save_frame = original
     assert session.measurement("L3").review_state == "draft"
     assert any("失败" in message for message in window.messages)
+
+
+def test_select_template_write_failure_rolls_back(tmp_path: Path):
+    session, window, controller, _image = _setup(tmp_path)
+    first = _template("L3", version=1, source="high_dose/f1.jpg")
+    second = _template("L3", version=2, source="high_dose/f2.jpg")
+    session.templates["L3"] = first
+    session.template_variants["L3"] = [first, second]
+
+    def fail(*_args, **_kwargs):
+        raise OSError("read only")
+
+    session.store.save_templates = fail
+    controller.select_template(second.source_image)
+    assert session.template("L3") is first
+    assert any("切换模板失败" in message for message in window.messages)

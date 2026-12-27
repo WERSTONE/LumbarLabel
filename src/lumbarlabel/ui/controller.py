@@ -1121,7 +1121,13 @@ class Controller:
     def select_template(self, source_image: str) -> None:
         if self.session is None:
             return
-        if not self.session.select_template(self.vertebra, source_image):
+        try:
+            selected = self.session.select_template(self.vertebra, source_image)
+        except OSError as exc:
+            self.window.show_message(f"切换模板失败：{exc}")
+            self.window.refresh_panels()
+            return
+        if not selected:
             self.window.show_message("没有找到该来源的模板")
             return
         self.window.refresh_panels()
