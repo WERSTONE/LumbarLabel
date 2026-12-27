@@ -675,3 +675,48 @@ def test_render_template_atlas_source_overlay_and_blind_safe(tmp_path: Path):
 
     names = {tool.name for tool in mcp_server.server._tool_manager.list_tools()}
     assert "render_template_atlas" in names
+
+
+def test_propose_chain_from_seed_uses_template_relative_geometry(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    _save_template(root, "L3", version=1)
+    _save_template(root, "L4", version=1)
+    result = mcp_ops.propose_chain_from_seed(
+        str(root),
+        "low_dose",
+        "f0001",
+        "L3",
+        cx=120,
+        cy=100,
+        lam=1.5,
+        phi_deg=90.0,
+        template_version=1,
+    )
+    assert result["found"] is True
+    by_vertebra = {item["vertebra"]: item for item in result["candidates"]}
+    assert set(by_vertebra) == {"L3", "L4"}
+    # L3 and L4 templates share the same contour/centroid in _save_template,
+    # so relative offset is zero and the proposal equals the seed.
+    assert by_vertebra["L3"]["cx"] == pytest.approx(120.0)
+    assert by_vertebra["L3"]["cy"] == pytest.approx(100.0)
+    assert by_vertebra["L4"]["cx"] == pytest.approx(120.0)
+    assert by_vertebra["L4"]["cy"] == pytest.approx(100.0)
+    assert by_vertebra["L4"]["phi_deg"] == pytest.approx(90.0)
+    assert by_vertebra["L4"]["input_mode"] == "chain_seed"
+    assert by_vertebra["L3"]["is_seed"] is True
+    # Rendered frame accepts chain candidates and grid cells include centers
+    meta = mcp_ops.render_frame(
+        str(root),
+        "low_dose",
+        "f0001",
+        candidates=result["candidates"],
+        show_existing=False,
+    )
+    assert len(meta["candidates"]) == 2
+    grid = mcp_ops.render_grid(str(root), "low_dose", "f0001", rows=2, cols=2)
+    assert all("center" in cell for cell in grid["cells"])
+    pytest.importorskip("mcp")
+    from lumbarlabel import mcp_server
+
+    names = {tool.name for tool in mcp_server.server._tool_manager.list_tools()}
+    assert "propose_chain_from_seed" in names

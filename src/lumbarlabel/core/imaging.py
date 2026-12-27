@@ -915,6 +915,10 @@ def render_grid_png(
                     "row": row,
                     "col": col,
                     "bbox": cell_bbox,
+                    "center": [
+                        round((cell_bbox[0] + cell_bbox[2]) / 2.0, 3),
+                        round((cell_bbox[1] + cell_bbox[3]) / 2.0, 3),
+                    ],
                 }
             )
     # Axis coordinate labels at top-left (cell boundary values)

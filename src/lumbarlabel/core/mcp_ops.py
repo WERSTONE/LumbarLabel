@@ -1067,6 +1067,9 @@ def _resolve_candidate(
         "resolution",
         "template",
         "warnings",
+        "is_seed",
+        "seed_vertebra",
+        "source_image",
     }
     unknown = sorted(k for k in candidate if k not in allowed_keys)
     if unknown:
@@ -1240,6 +1243,136 @@ def adjust_candidate(
         if key in candidate:
             result[key] = candidate[key]
     return result
+
+
+def propose_chain_from_seed(
+    subject: str,
+    series: str,
+    frame: str,
+    vertebra: str,
+    *,
+    candidate: dict | None = None,
+    cx: float | None = None,
+    cy: float | None = None,
+    lam: float | None = None,
+    phi_deg: float | None = None,
+    sign: int | None = None,
+    template_version: int | None = None,
+    template_source: str | None = None,
+    data_root: str | None = None,
+) -> dict:
+    """Propose rough placements for all vertebrae from one confident seed vertebra.
+
+    All templates that share the seed template's ``source_image`` live in the
+    same source-image coordinate frame, so applying the seed's similarity
+    transform to the other templates' centroids preserves their relative
+    layout (including the curve of the spine).  Only templates are read; frame
+    annotations are never accessed, so this is safe in blind mode.  Posture and
+    per-level angles may differ from the anchor source image — always render and
+    visually verify/adjust before saving.
+    """
+    if vertebra not in VERTEBRAE:
+        raise ValueError(f"unknown vertebra: {vertebra}")
+    root = resolve_subject(subject, data_root)
+    entry = _resolve_series(root, series)
+    image_path = _resolve_frame(entry, frame)
+    session = Session(root)
+    seed_template = _pick_template(
+        session, vertebra, template_version, template_source
+    )
+    if candidate is not None:
+        if not isinstance(candidate, dict):
+            raise ValueError("candidate must be an object")
+        seed_cand = dict(candidate)
+        seed_cand.setdefault("vertebra", vertebra)
+        resolved = _resolve_candidate(
+            seed_cand, seed_template, context=f"seed candidate ({vertebra})"
+        )
+        seed_cx = resolved["cx"]
+        seed_cy = resolved["cy"]
+        seed_lam = resolved["lam"]
+        seed_phi = resolved["phi_deg"]
+        seed_sign = resolved["sign"]
+    else:
+        for name, value in (
+            ("cx", cx),
+            ("cy", cy),
+            ("lam", lam),
+            ("phi_deg", phi_deg),
+        ):
+            if value is None:
+                raise ValueError(
+                    f"provide candidate or explicit cx/cy/lam/phi_deg (missing {name})"
+                )
+        seed_cx, seed_cy, seed_lam, seed_phi = _normalize_transform(
+            cx, cy, lam, phi_deg, context=f"seed ({vertebra})"
+        )
+        seed_sign = _normalize_sign(
+            sign, seed_template.endplate.sign, context=f"seed ({vertebra})"
+        )
+    angle = geometry.wrap_deg(
+        float(seed_template.endplate.angle_deg) + float(seed_phi)
+    )
+    phi_rad = math.radians(float(seed_phi))
+    c, s_ang = math.cos(phi_rad), math.sin(phi_rad)
+    rot = np.array([[c, -s_ang], [s_ang, c]], dtype=float)
+    seed_center = seed_template.centroid_array()
+    source_image = seed_template.source_image
+    candidates = []
+    skipped = []
+    for level in VERTEBRAE:
+        variants = session.template_variants_for(level)
+        same_source = [
+            item
+            for item in variants
+            if item.source_image == source_image
+        ]
+        if not same_source:
+            skipped.append(level)
+            continue
+        template = next(
+            (item for item in same_source if item.version == seed_template.version),
+            same_source[0],
+        )
+        delta = np.asarray(template.centroid, dtype=float) - seed_center
+        target_delta = (rot @ delta) * seed_lam
+        pred_cx = float(seed_cx + target_delta[0])
+        pred_cy = float(seed_cy + target_delta[1])
+        pred_angle = geometry.wrap_deg(
+            float(template.endplate.angle_deg) + float(seed_phi)
+        )
+        candidates.append(
+            {
+                "vertebra": level,
+                "cx": round(pred_cx, 4),
+                "cy": round(pred_cy, 4),
+                "lam": round(float(seed_lam), 6),
+                "phi_deg": round(float(seed_phi), 4),
+                "angle_deg": round(float(pred_angle), 4),
+                "sign": int(
+                    seed_sign if level == vertebra else template.endplate.sign
+                ),
+                "template_version": int(template.version),
+                "template_source": template.source_image,
+                "input_mode": "chain_seed",
+                "is_seed": level == vertebra,
+            }
+        )
+    return {
+        "found": bool(candidates),
+        "subject": root.name,
+        "series": entry.name,
+        "frame": image_path.name,
+        "seed_vertebra": vertebra,
+        "source_image": source_image,
+        "candidates": candidates,
+        "skipped": skipped,
+        "note": (
+            "proposed by mapping template atlas geometry through the seed transform; "
+            "relative layout is preserved but posture/angles may differ — render and "
+            "visually adjust every vertebra before saving"
+        ),
+    }
 
 
 def _conflict_for(annotation: FrameAnnotation, vertebra: str) -> str | None:
@@ -2450,15 +2583,20 @@ D. endplate_angle_deg 也可与 cx/cy/lam 组合代替 phi_deg，表示目标上
         a) render_grid(subject, series, frame, rows=4, cols=4) 看全图带 A1/C3 标签的粗网格；
         b) 选包含目标椎体的格子，调用 render_grid(bbox=该格 cells[id].bbox, rows=4, cols=4) 继续放大；
         c) 重复 2–4 级，直到 1–2 个格子刚好包住椎体/目标角点（格子原图尺寸约 20–40 px）；
-        d) 利用格子边界上的原图坐标刻度读角点坐标（可估计到 ±2–5 px），得到四个角点后组成 quad；
+        d) 利用格子边界上的原图坐标刻度读角点坐标（可估计到 ±2–5 px），或继续细化直到格子中心即为角点
+           （cells[i].center 给出该格中心原图坐标），得到四个角点后组成 quad；
         e) 也可以用 render_grid 定位中心/上下终板两端点后再推 bbox。
         注意：不要依赖一次猜测绝对坐标；每级都只选格子并重新看图，逐级缩小误差。
 步骤 3b：首选 render_vertebra(subject, series, frame, vertebra, candidate={quad/bbox/参数}, zoom=3, grid_step=25)
         获取单椎体工作台：左侧模板轮廓，右侧局部高倍裁剪 + 候选轮廓/质心/方向箭头/原图坐标网格 +
         参数与已有标注状态。也可用 render_frame(..., candidates=..., auto_crop=True) 看整帧或
         render_frame(crop_bbox=..., zoom=...) 看局部。精调可把 grid_step 改为 10–15 看更细网格。
-步骤 4：提出候选：可以用 bbox + endplate_angle_deg 直接表达看到的位置与终板方向，
-        也可以给 cx/cy/lam/phi_deg。若使用 track_from_previous，先看 trusted/low_confidence/untracked：
+步骤 4：提出候选：可以用 bbox/quad（推荐 quad 直接描述四个角点）或 cx/cy/lam/phi_deg。
+        如果已经确定了一个较可靠的椎体（如 L3），可调用 propose_chain_from_seed(该椎体的 candidate)
+        一次性得到其他椎体的粗略初始位置（根据模板 atlas 的相对布局自动保持腰椎曲度/间距，盲标安全）；
+        注意目标帧的屈曲姿态会让各节段旋转/尺度与源图不同，必须逐个渲染并调整角度/边缘，
+        不可把 chain 结果直接当真值。
+        若使用 track_from_previous，先看 trusted/low_confidence/untracked：
         - trusted=true 且低风险：仍需 render 后逐项核对；
         - low_confidence=true 或 trusted=false：视为可疑，必须视觉核对/调整；
         - untracked 中的椎体不能直接保存，必须视觉标注或更换锚点帧重试。
@@ -2520,6 +2658,7 @@ D. endplate_angle_deg 也可与 cx/cy/lam 组合代替 phi_deg，表示目标上
   （render_grid/render_frame/render_vertebra 都支持 temporal_window 时域平均与 denoise；低剂量默认时域平均=8）
 - 观察定位：render_grid（A1.. 粗/细网格逐级放大，返回每格原图 bbox）, render_frame, render_vertebra, render_template
 - 候选计算：candidate_from_bbox / candidate_from_quad（由 bbox/四角点反推参数）, adjust_candidate（相对微调）
+- 链式初值：propose_chain_from_seed（从一个可靠椎体按模板 atlas 相对几何推出其余椎体粗位置）
 - 跟踪：track_from_previous（返回 trusted/low_confidence/untracked，不写盘）
 - 写入：save_drafts / save_draft（仅 draft）, mark_missing（缺失草稿）
 - 质检：get_qc_issues

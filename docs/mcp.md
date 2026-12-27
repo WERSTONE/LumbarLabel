@@ -286,3 +286,7 @@ render_vertebra(
 ## 低剂量多帧时域平均
 
 `render_grid` / `render_frame` / `render_vertebra` 新增 `temporal_window` 参数：对低剂量序列默认自动使用 `temporal_window=8`（取目标帧前后各 8 帧，经 ECC/相位相关对齐后平均；只使用图像，不读取任何标注，因此盲测安全）。结果带缓存，首帧稍慢但后续快。运动较快时可用 3–5，查看原始帧可传 0；同时可用 `denoise=True/False` 对比。
+
+## 单椎体种子推导全链初始位置
+
+`propose_chain_from_seed(subject, series, frame, vertebra, candidate=...)`：如果某个椎体（例如 L3）已有较可靠候选，可利用模板 atlas 中同一源图上的相对位置，经该候选的相似变换推导其余椎体的粗略初始位置（保持脊柱曲度/间距，只读模板不读帧标注，盲测安全）。目标帧屈曲时各节段旋转/尺度仍与源图不同，必须逐个渲染核对调整，不能直接当真值。

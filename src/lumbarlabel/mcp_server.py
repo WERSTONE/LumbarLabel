@@ -83,6 +83,7 @@ RECOMMENDED VISUAL WORKFLOW (every frame)
 6. Inspect the rendered image carefully against the checklist: contour sits on the target vertebra (not a
    neighboring vertebra/soft tissue); anterior/posterior/superior/inferior edges follow the cortex; centroid is
    inside the vertebral body; size is consistent with adjacent vertebrae; endplate direction/arrow is reasonable.
+6b. If one vertebra (e.g. L3) looks reliable, call propose_chain_from_seed with that candidate to generate rough initial placements for all levels from the template atlas layout (preserves spine curve/relative geometry; blind-safe). Then render/inspect and adjust every vertebra — do not trust chain angles/scales blindly because flexion changes each level differently.
 7. Refine with adjust_candidate (small dx/dy/scale_factor/rotate_deg) or a corrected bbox, then render again.
    Every iteration must include a fresh look at the new image; do not guess blindly or reuse stale conclusions.
 8. When the contour fits, call save_drafts(...) (or save_draft) to write drafts (review_state="draft",
@@ -138,6 +139,38 @@ def list_templates(subject: str, vertebra: str | None = None) -> dict:
 def get_annotation_guide() -> str:
     """Return the full visual annotation guide/checklist (plain text) for any MCP client/model."""
     return mcp_ops.get_annotation_guide()
+
+
+@server.tool()
+def propose_chain_from_seed(
+    subject: str,
+    series: str,
+    frame: str,
+    vertebra: str,
+    candidate: dict | None = None,
+    cx: float | None = None,
+    cy: float | None = None,
+    lam: float | None = None,
+    phi_deg: float | None = None,
+    sign: int | None = None,
+    template_version: int | None = None,
+    template_source: str | None = None,
+) -> dict:
+    """Propose rough placements for all vertebrae from one confident seed vertebra using template atlas geometry (blind-safe, no frame annotation read). Always render and refine each proposal visually."""
+    return mcp_ops.propose_chain_from_seed(
+        subject,
+        series,
+        frame,
+        vertebra,
+        candidate=candidate,
+        cx=cx,
+        cy=cy,
+        lam=lam,
+        phi_deg=phi_deg,
+        sign=sign,
+        template_version=template_version,
+        template_source=template_source,
+    )
 
 
 @server.tool()
