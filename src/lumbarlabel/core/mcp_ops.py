@@ -189,6 +189,36 @@ def list_frames(
     }
 
 
+def _template_details(
+    root: Path, template: Template, *, active: bool = False
+) -> dict:
+    contour = template.contour_array()
+    source_path = root / template.source_image
+    try:
+        with Image.open(source_path) as source_image:
+            source_size = [int(source_image.width), int(source_image.height)]
+    except (OSError, ValueError, KeyError):
+        source_size = None
+    return {
+        "version": int(template.version),
+        "source_image": template.source_image,
+        "active": bool(active),
+        "angle_deg": round(float(template.endplate.angle_deg), 4),
+        "sign": int(template.endplate.sign),
+        "area_px2": round(float(template.area_px2), 3),
+        "linear_size_px": round(float(template.linear_size_px), 3),
+        "centroid": [round(float(v), 3) for v in template.centroid],
+        "bbox": [
+            round(float(contour[:, 0].min()), 3),
+            round(float(contour[:, 1].min()), 3),
+            round(float(contour[:, 0].max()), 3),
+            round(float(contour[:, 1].max()), 3),
+        ],
+        "source_image_size": source_size,
+        "template_coordinate_frame": "source_image",
+    }
+
+
 def _summary_template(template: Template, *, active: bool) -> dict:
     contour = template.contour_array()
     return {
@@ -264,6 +294,22 @@ def _pick_template(
         variants = [active]
     if not variants:
         raise ValueError(f"{vertebra} has no template")
+    if template_version is None and not template_source and len(variants) > 1:
+        available = [
+            {
+                "version": v.version,
+                "source": v.source_image,
+                "area_px2": round(float(v.area_px2), 2),
+                "active": active is not None
+                and v.source_image == active.source_image
+                and v.version == active.version,
+            }
+            for v in variants
+        ]
+        raise ValueError(
+            f"{vertebra} has multiple template variants; specify template_version "
+            f"and template_source explicitly: {available}"
+        )
 
     matches = list(variants)
     if template_version is not None:
@@ -386,6 +432,8 @@ def get_frame_context(
     following = _annotated_neighbors(
         range(index + 1, min(len(entry.images), index + 1 + lookback))
     )
+    recorded_levels = set(annotation.vertebrae) | set(annotation.missing)
+    unrecorded = [level for level in VERTEBRAE if level not in recorded_levels]
     return {
         "subject": root.name,
         "subject_path": str(root),
@@ -397,6 +445,8 @@ def get_frame_context(
         "frame_count": entry.count,
         "image_size": [int(width), int(height)],
         "frame_status": frame_status(annotation),
+        "required_vertebrae": list(VERTEBRAE),
+        "unrecorded": unrecorded,
         "annotations": {
             level: _measurement_summary(m)
             for level, m in annotation.vertebrae.items()
@@ -433,12 +483,29 @@ def render_template(
         detail=detail,
         output_path=output_path,
     )
+    active_template = session.template(vertebra)
+    active = bool(
+        active_template is not None
+        and active_template.source_image == template.source_image
+        and active_template.version == template.version
+    )
+    template_meta = _template_details(root, template, active=active)
     meta.update(
         {
             "subject": root.name,
             "vertebra": vertebra,
             "version": int(template.version),
             "source_image": template.source_image,
+            "template_coordinate_frame": "source_image",
+            "template_centroid_in_source_image": [
+                float(template.centroid[0]),
+                float(template.centroid[1]),
+            ],
+            "template": template_meta,
+            "note": (
+                "centroid/bbox/angle are in the template source-image frame, "
+                "not the target-frame coordinate system"
+            ),
         }
     )
     return meta
@@ -599,6 +666,63 @@ def _resolve_candidate(
     if not isinstance(candidate, dict):
         raise ValueError(f"{context + ': ' if context else ''}candidate must be an object")
     prefix = f"{context + ': ' if context else ''}"
+    allowed_keys = {
+        "vertebra",
+        "cx",
+        "cy",
+        "lam",
+        "phi_deg",
+        "sign",
+        "template_version",
+        "template_source",
+        "bbox",
+        "endplate_angle_deg",
+        "label",
+        "color",
+        "detail",
+        "width",
+        "source",
+        # diagnostic fields returned by track_from_previous; accepted so pending
+        # candidates can be passed straight into render_frame/save_drafts
+        "confidence",
+        "min_confidence",
+        "mean_confidence",
+        "low_confidence",
+        "trusted",
+        "chain_broken",
+        "geometry_warning",
+        "anchor_frame",
+        "anchor_direction",
+        "anchor_review_state",
+        "anchor_source",
+        "anchor_is_draft",
+        "frames_tracked",
+        "max_step_px",
+        "max_step_scale_pct",
+        "max_step_rot_deg",
+        "lam_drift_ratio",
+    }
+    unknown = sorted(k for k in candidate if k not in allowed_keys)
+    if unknown:
+        hints = {
+            "version": "template_version",
+            "template": "template_version",
+            "source_image": "template_source",
+            "rotation": "phi_deg",
+            "rotate": "phi_deg",
+            "theta": "phi_deg",
+            "angle_deg": "endplate_angle_deg",
+            "scale": "lam",
+            "center": "cx, cy",
+        }
+        hint_text = "; ".join(
+            f"{key} -> {hints[key]}" for key in unknown if key in hints
+        )
+        raise ValueError(
+            f"{prefix}unknown candidate field(s): {', '.join(unknown)}"
+            + (f" ({hint_text})" if hint_text else "")
+            + f"; allowed: {', '.join(sorted(allowed_keys))}"
+        )
     has_bbox = candidate.get("bbox") is not None
     present = [
         key
@@ -917,6 +1041,29 @@ def render_frame(
                     "template_version": int(template.version),
                     "template_source": template.source_image,
                     "color": color,
+                    "resolution": {
+                        "cx": round(float(cx), 4),
+                        "cy": round(float(cy), 4),
+                        "lam": round(float(lam), 6),
+                        "phi_deg": round(float(phi), 4),
+                        "sign": int(sign),
+                    },
+                    "template": _template_details(
+                        root,
+                        template,
+                        active=(
+                            session.template(vertebra) is not None
+                            and session.template(vertebra).source_image
+                            == template.source_image
+                            and session.template(vertebra).version
+                            == template.version
+                        ),
+                    ),
+                    "warnings": (
+                        [f"lam clamped to {resolved['lam']:.4f}"]
+                        if resolved["lam_clamped"]
+                        else []
+                    ),
                 }
             )
     overlays.extend(candidate_overlays)
@@ -1570,7 +1717,7 @@ def render_vertebra(
     zoom: float = 3.0,
     grid_step: float = 25.0,
     show_existing: bool = True,
-    max_size: int = 1200,
+    max_size: int = 768,
     grid: bool = True,
     enhance: bool = True,
     invert: bool | None = None,
@@ -1831,14 +1978,16 @@ def render_vertebra(
                 "template_version": int(template.version),
                 "template_source": template.source_image,
             },
-            "template": {
-                "version": int(template.version),
-                "source_image": template.source_image,
-                "angle_deg": round(float(template.endplate.angle_deg), 4),
-                "sign": int(template.endplate.sign),
-                "area_px2": round(float(template.area_px2), 3),
-                "linear_size_px": round(float(template.linear_size_px), 3),
-            },
+            "template": _template_details(
+                root,
+                template,
+                active=(
+                    session.template(vertebra) is not None
+                    and session.template(vertebra).source_image
+                    == template.source_image
+                    and session.template(vertebra).version == template.version
+                ),
+            ),
             "existing": (
                 _measurement_summary(existing_measurement)
                 if existing_measurement is not None
