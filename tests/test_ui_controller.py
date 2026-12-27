@@ -279,3 +279,37 @@ def test_batch_apply_anchor_on_immediate_next_frame(tmp_path: Path):
     assert session.store.load_frame(images[3], 400, 300).vertebrae["L3"].transform.cx == 100.0
     message = window.messages[-1]
     assert "生成 2" in message and "跳过 1" in message and "锚点" in message
+
+
+def test_controller_arc_selection_uses_geometric_length(tmp_path: Path):
+    import numpy as np
+
+    session, window, controller, _image = _setup(tmp_path)
+    controller.contour = np.array(
+        [[0.0, 0.0], [0.0, 100.0], [100.0, 100.0], [75.0, 75.0], [50.0, 50.0], [25.0, 25.0]]
+    )
+    controller.mode = Mode.ENDPOINT_B
+    controller.start_index = 0
+    controller.hover_index = 2
+    controller.arc_long = False
+    arc = controller._current_arc()
+    assert arc is not None and len(arc) == 5
+    assert arc[1].tolist() == [25.0, 25.0]
+
+
+def test_confirm_selected_rolls_back_in_place_mutation_on_write_failure(tmp_path: Path):
+    session, window, controller, _image = _setup(tmp_path)
+    session.add_measurement(_measurement("L3", cx=40.0, review_state="draft"))
+    controller.selected = "L3"
+    original = session.store.save_frame
+
+    def fail(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    session.store.save_frame = fail
+    try:
+        controller.confirm_selected()
+    finally:
+        session.store.save_frame = original
+    assert session.measurement("L3").review_state == "draft"
+    assert any("失败" in message for message in window.messages)

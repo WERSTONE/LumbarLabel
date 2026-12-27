@@ -189,7 +189,7 @@ class Controller:
         if self.start_index is None or self.hover_index is None:
             return None
         indices = geometry.arc_indices(
-            len(self.contour), self.start_index, self.hover_index, long=self.arc_long
+            self.contour, self.start_index, self.hover_index, long=self.arc_long
         )
         if len(indices) < 2:
             return None
@@ -448,7 +448,7 @@ class Controller:
             self.window.show_message("两个端点不能是同一个点")
             return
         indices = geometry.arc_indices(
-            len(self.contour), int(self.start_index), idx, long=self.arc_long
+            self.contour, int(self.start_index), idx, long=self.arc_long
         )
         if len(indices) < 2:
             self.window.show_message("上终板弧段过短，请重新选择")
@@ -782,6 +782,25 @@ class Controller:
             self.window.show_message(f"{label}失败：{exc}")
             return False
 
+    def _save_frame_mutation(self, label: str, mutate) -> bool:
+        """Apply an in-memory frame edit and persist it, rolling back on failure.
+
+        Some annotations are mutated in place (confirm state, visibility flags,
+        sign); serializing the frame first lets us restore the exact prior
+        state if the disk write raises.
+        """
+        if self.session is None:
+            return False
+        snapshot = self.session.frame.to_dict()
+        try:
+            mutate()
+            self.session.save_frame()
+            return True
+        except OSError as exc:
+            self.session.frame = FrameAnnotation.from_dict(snapshot)
+            self.window.show_message(f"{label}失败：{exc}")
+            return False
+
     # ------------------------------------------------------------------
     def _fill_edge_scores(self, measurements: list[Measurement]) -> None:
         pending = [item for item in measurements if item.edge_score is None]
@@ -1028,8 +1047,9 @@ class Controller:
             self.window.show_message("上一帧没有可沿用的椎体（或当前帧已全部有记录）")
             return
         self.checkpoint("沿用上一帧")
-        self.session.frame.vertebrae.update(copies)
-        if not self._persist(lambda: self.session.save_frame(), "沿用整帧"):
+        if not self._save_frame_mutation(
+            "沿用整帧", lambda: self.session.frame.vertebrae.update(copies)
+        ):
             return
         first = next(iter(copies))
         self.selected = first
@@ -1056,10 +1076,14 @@ class Controller:
             self.window.show_message("当前帧没有待确认的草稿")
             return
         self.checkpoint("确认整帧")
-        self._fill_edge_scores(list(self.session.frame.vertebrae.values()))
-        for measurement in drafts:
-            measurement.review_state = "confirmed"
-        if not self._persist(lambda: self.session.save_frame(), "确认整帧"):
+
+        def confirm_all() -> None:
+            self._fill_edge_scores(list(self.session.frame.vertebrae.values()))
+            for measurement in self.session.frame.vertebrae.values():
+                if measurement.review_state != "confirmed":
+                    measurement.review_state = "confirmed"
+
+        if not self._save_frame_mutation("确认整帧", confirm_all):
             return
         self._push()
         self.window.refresh_tree_marks()
@@ -1080,9 +1104,14 @@ class Controller:
             self.window.show_message("该标注已经是确认状态")
             return
         self.checkpoint("确认草稿")
-        self._fill_edge_scores([measurement])
-        measurement.review_state = "confirmed"
-        if not self._persist(lambda: self.session.add_measurement(measurement), "确认标注"):
+
+        def confirm_one() -> None:
+            self._fill_edge_scores([measurement])
+            measurement.review_state = "confirmed"
+            self.session.frame.missing.pop(measurement.vertebra, None)
+            self.session.frame.vertebrae[measurement.vertebra] = measurement
+
+        if not self._save_frame_mutation("确认标注", confirm_one):
             return
         self._push()
         self.window.refresh_tree_marks()
@@ -1406,17 +1435,20 @@ class Controller:
                 self.window.show_message("位置为已测量，但当前帧还没有该椎体标注；请先应用模板")
                 return
             self.checkpoint("更新可见性")
-            existing.position_status = "measured"
-            existing.direction_status = record.direction
-            if record.direction == "measured":
-                existing.missing_reason = None
-                existing.missing_note = ""
-            else:
-                existing.missing_reason = record.reason
-                existing.missing_note = record.note
-            if not self._persist(
-                lambda: self.session.add_measurement(existing), "保存可见性"
-            ):
+
+            def update_visibility() -> None:
+                existing.position_status = "measured"
+                existing.direction_status = record.direction
+                if record.direction == "measured":
+                    existing.missing_reason = None
+                    existing.missing_note = ""
+                else:
+                    existing.missing_reason = record.reason
+                    existing.missing_note = record.note
+                self.session.frame.missing.pop(record.vertebra, None)
+                self.session.frame.vertebrae[record.vertebra] = existing
+
+            if not self._save_frame_mutation("保存可见性", update_visibility):
                 return
             self.selected = record.vertebra
             self.vertebra = record.vertebra
@@ -1447,11 +1479,16 @@ class Controller:
             self.clear_missing(vertebra)
             return
         self.checkpoint("清除可见性标记")
-        existing.position_status = "measured"
-        existing.direction_status = "measured"
-        existing.missing_reason = None
-        existing.missing_note = ""
-        if not self._persist(lambda: self.session.add_measurement(existing), "清除可见性"):
+
+        def clear_flags() -> None:
+            existing.position_status = "measured"
+            existing.direction_status = "measured"
+            existing.missing_reason = None
+            existing.missing_note = ""
+            self.session.frame.missing.pop(vertebra, None)
+            self.session.frame.vertebrae[vertebra] = existing
+
+        if not self._save_frame_mutation("清除可见性", clear_flags):
             return
         self.selected = vertebra
         self._push()
@@ -1515,11 +1552,12 @@ class Controller:
                     self.window.show_message("该椎体方向缺失，无法反转；请先清除方向缺失")
                     return
                 self.checkpoint("反转方向")
-                measurement.sign *= -1
-                if not self._persist(
-                    lambda: self.session.add_measurement(measurement), "保存方向"
-                ):
+
+                def flip_sign() -> None:
                     measurement.sign *= -1
+                    self.session.frame.vertebrae[measurement.vertebra] = measurement
+
+                if not self._save_frame_mutation("保存方向", flip_sign):
                     return
                 self._push()
                 self.window.refresh_panels()

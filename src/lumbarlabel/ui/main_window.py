@@ -846,7 +846,9 @@ class MainWindow(QMainWindow):
         if controller is None:
             return
         controller.onion_contours = []
-        if self.onion_enabled:
+        if self.onion_enabled and (
+            self.session is None or self.session.active_repeat is None
+        ):
             previous = self.previous_frame()
             if previous is not None:
                 controller.onion_contours = [
