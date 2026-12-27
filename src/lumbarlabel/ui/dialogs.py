@@ -31,6 +31,13 @@ REASONS = [
     ("其他", "other"),
 ]
 STATUS = [("已测量", "measured"), ("缺失", "missing"), ("未尝试", "not_attempted")]
+QC_KIND_LABELS = {
+    "angle_jump": "角度跳变",
+    "centroid_shift": "质心位移",
+    "lambda_jump": "λ跳变",
+    "sign_flip": "sign 翻转",
+    "low_edge_score": "边缘贴合低",
+}
 
 
 class MissingDialog(QDialog):
@@ -300,14 +307,14 @@ class QCDialog(QDialog):
                 issue.series,
                 issue.frame,
                 issue.vertebra,
-                issue.kind,
+                QC_KIND_LABELS.get(issue.kind, issue.kind),
                 f"{issue.value:.2f}",
                 issue.reference,
                 issue.message,
             ]
             for column, value in enumerate(values):
                 self.table.setItem(row, column, QTableWidgetItem(str(value)))
-        self.table.doubleClicked.connect(self.accept)
+        self.table.doubleClicked.connect(self._on_double_clicked)
         layout.addWidget(self.table, 1)
         buttons = QDialogButtonBox()
         jump = buttons.addButton("跳到帧", QDialogButtonBox.AcceptRole)
@@ -316,6 +323,12 @@ class QCDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def _on_double_clicked(self, index) -> None:
+        row = index.row() if index is not None and index.isValid() else -1
+        if 0 <= row < len(self._issues):
+            self.table.setCurrentCell(row, 0)
+            self.accept()
 
     def selected_issue(self) -> QCIssue | None:
         row = self.table.currentRow()
@@ -329,7 +342,7 @@ class RepeatAggregateDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("盲标跨帧汇总")
         self.setModal(True)
-        self.resize(760, 430)
+        self.resize(1040, 430)
         summary = result.get("summary", {})
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 12)
@@ -345,40 +358,68 @@ class RepeatAggregateDialog(QDialog):
             f"副本 {summary.get('repeats', 0)}",
             f"配对 {summary.get('pairs', 0)}",
         ]
-        if distance.get("mean") is not None:
-            parts.append(f"质心 {distance['mean']:.2f} ± {distance.get('std') or 0:.2f} px")
-        if angle.get("mean") is not None:
-            parts.append(f"角度 {angle['mean']:.2f} ± {angle.get('std') or 0:.2f}°")
-        if ratio.get("mean") is not None:
-            parts.append(f"面积比 {ratio['mean']:.3f}")
+        def summary_text(label: str, stats: dict, unit: str, digits: int) -> str | None:
+            if stats.get("mean") is None:
+                return None
+            text = (
+                f"{label} {stats['mean']:.{digits}f} ± "
+                f"{stats.get('std') or 0:.{digits}f}{unit}"
+            )
+            if stats.get("max") is not None:
+                text += f"（最大 {stats['max']:.{digits}f}）"
+            return text
+
+        for label, stats, unit, digits in (
+            ("质心", distance, " px", 2),
+            ("角度", angle, "°", 2),
+            ("面积比", ratio, "", 3),
+        ):
+            text = summary_text(label, stats, unit, digits)
+            if text is not None:
+                parts.append(text)
         if summary.get("missing_in_repeat"):
             parts.append(f"重复缺失 {summary['missing_in_repeat']}")
         note = QLabel(" · ".join(parts))
         note.setWordWrap(True)
         note.setStyleSheet("color:#93a4bf; font-size:11px;")
         layout.addWidget(note)
-        table = QTableWidget(0, 6)
+        table = QTableWidget(0, 11)
         table.setHorizontalHeaderLabels(
-            ["椎体", "配对", "质心均值 px", "质心 SD", "角度均值 °", "面积比"]
+            [
+                "椎体", "配对",
+                "质心均值 px", "质心 SD", "质心最大 px",
+                "角度均值 °", "角度 SD", "角度最大 °",
+                "面积比均值", "面积比 SD", "面积比最大",
+            ]
         )
         table.verticalHeader().setVisible(False)
         table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         table.setSelectionMode(QAbstractItemView.NoSelection)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table = table
+
+        def fmt(stats: dict, key: str, digits: int) -> str:
+            value = stats.get(key)
+            return "—" if value is None else f"{value:.{digits}f}"
+
         for vertebra, item in result.get("by_vertebra", {}).items():
-            d = item["distance"]
-            a = item["angle"]
-            r = item["area_ratio"]
+            d = item.get("distance", {})
+            a = item.get("angle", {})
+            r = item.get("area_ratio", {})
             row = table.rowCount()
             table.insertRow(row)
             values = [
                 vertebra,
-                str(item["pairs"]),
-                "—" if d["mean"] is None else f"{d['mean']:.2f}",
-                "—" if d["std"] is None else f"{d['std']:.2f}",
-                "—" if a["mean"] is None else f"{a['mean']:.2f}",
-                "—" if r["mean"] is None else f"{r['mean']:.3f}",
+                str(item.get("pairs", 0)),
+                fmt(d, "mean", 2),
+                fmt(d, "std", 2),
+                fmt(d, "max", 2),
+                fmt(a, "mean", 2),
+                fmt(a, "std", 2),
+                fmt(a, "max", 2),
+                fmt(r, "mean", 3),
+                fmt(r, "std", 3),
+                fmt(r, "max", 3),
             ]
             for column, value in enumerate(values):
                 cell = QTableWidgetItem(value)
@@ -421,9 +462,12 @@ class RepeatCompareDialog(QDialog):
         note.setStyleSheet("color:#93a4bf; font-size:11px;")
         layout.addWidget(note)
 
-        table = QTableWidget(0, 7)
+        table = QTableWidget(0, 8)
         table.setHorizontalHeaderLabels(
-            ["椎体", "状态", "质心距离 px", "角度差 °", "面积比", "原始角度", "重复角度"]
+            [
+                "椎体", "状态", "sign 一致",
+                "质心距离 px", "角度差 °", "面积比", "原始角度", "重复角度",
+            ]
         )
         table.verticalHeader().setVisible(False)
         table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -434,12 +478,23 @@ class RepeatCompareDialog(QDialog):
             "missing_in_repeat": "重复缺失",
             "missing_in_primary": "原始缺失",
         }
+
+        def sign_label(row: dict) -> str:
+            sign_match = row.get("sign_match")
+            if sign_match is not None:
+                return "一致" if bool(sign_match) else "不一致"
+            sign_mismatch = row.get("sign_mismatch")
+            if sign_mismatch is not None:
+                return "不一致" if bool(sign_mismatch) else "一致"
+            return "—"
+
         rows = result.get("rows", [])
         table.setRowCount(len(rows))
         for row_index, row in enumerate(rows):
             values = [
                 row.get("vertebra", ""),
                 status_labels.get(row.get("status"), row.get("status", "")),
+                sign_label(row),
                 "—" if row.get("distance_px") is None else f"{row['distance_px']:.2f}",
                 "—" if row.get("angle_diff_deg") is None else f"{row['angle_diff_deg']:.2f}",
                 "—" if row.get("area_ratio") is None else f"{row['area_ratio']:.3f}",
@@ -448,7 +503,7 @@ class RepeatCompareDialog(QDialog):
             ]
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
-                if column in (2, 3, 4, 5, 6):
+                if column in (2, 3, 4, 5, 6, 7):
                     item.setTextAlignment(Qt.AlignCenter)
                 table.setItem(row_index, column, item)
         layout.addWidget(table, 1)

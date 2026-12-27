@@ -16,6 +16,7 @@ from ..core import geometry
 from ..core.guidance import edge_score, suggest_translation
 from ..core.models import FrameAnnotation, Measurement, MissingRecord, Template, Transform
 from ..core.repeatability import compare_frames
+from ..core.store import classify_series
 from .canvas import CanvasState, Preview, handle_positions
 
 
@@ -134,11 +135,12 @@ class Controller:
     def set_vertebra(self, vertebra: str, select_measurement: bool = True) -> None:
         if vertebra not in VERTEBRAE:
             return
-        if (
-            vertebra != self.vertebra
-            and self.has_unsaved_template
-            and not self._guard_unsaved_template()
-        ):
+        if self.mode is not Mode.IDLE:
+            if vertebra != self.vertebra:
+                if self.has_unsaved_template:
+                    self._guard_unsaved_template()
+                else:
+                    self.window.show_message("请先完成或取消当前操作，再切换椎体")
             return
         self.vertebra = vertebra
         if (
@@ -150,22 +152,33 @@ class Controller:
         self._push()
         self.window.refresh_panels()
 
+    def _compute_onion(self) -> None:
+        self.onion_contours = []
+        if self.session is None or self.session.active_repeat is not None:
+            return
+        if not getattr(self.window, "onion_enabled", False):
+            return
+        previous = self.window.previous_frame()
+        if previous is not None:
+            self.onion_contours = [
+                np.asarray(measurement.contour, dtype=float)
+                for measurement in previous.vertebrae.values()
+            ]
+
     def refresh(self, clear_history: bool = True) -> None:
         """Reload widgets after a frame change (measurements come from session)."""
         self.selected = None
-        self.onion_contours = []
-        if getattr(self.window, "onion_enabled", False):
-            previous = self.window.previous_frame()
-            if previous is not None:
-                self.onion_contours = [
-                    np.asarray(measurement.contour, dtype=float)
-                    for measurement in previous.vertebrae.values()
-                ]
+        self._compute_onion()
         if clear_history:
             self._undo.clear()
             self._redo.clear()
         self._push()
         self.window.refresh_panels()
+
+    def update_onion(self) -> None:
+        """Recompute onion-skin contours without touching selection or history."""
+        self._compute_onion()
+        self._push()
 
     # ------------------------------------------------------------------
     # state -> canvas
@@ -374,11 +387,11 @@ class Controller:
     def start_contour(self) -> None:
         if not self._ready():
             return
-        if not self._guard_unsaved_template():
+        if not self._require_idle("创建模板"):
             return
         rel = self.session.store.rel(self.session.image_path)
         series = rel.split("/", 1)[0] if "/" in rel else "images"
-        if series != "high_dose" and self.session.template(self.vertebra) is None:
+        if classify_series(series) != "high_dose" and self.session.template(self.vertebra) is None:
             self.window.show_message(
                 "提示：模板通常在高剂量参考帧创建；当前不是高剂量序列，仍可继续"
             )
@@ -770,6 +783,16 @@ class Controller:
             return False
 
     # ------------------------------------------------------------------
+    def _fill_edge_scores(self, measurements: list[Measurement]) -> None:
+        pending = [item for item in measurements if item.edge_score is None]
+        if not pending:
+            return
+        gray = self.window.image_gray()
+        if gray is None:
+            return
+        for item in pending:
+            item.edge_score = edge_score(gray, item.contour)
+
     def _save_draft_template(self) -> None:
         if self.draft is None or self.session is None:
             return
@@ -783,6 +806,7 @@ class Controller:
             saved, Transform(cx=float(saved.centroid[0]), cy=float(saved.centroid[1]), lam=1.0, phi_deg=0.0)
         )
         measurement.sign = int(saved.endplate.sign)
+        self._fill_edge_scores([measurement])
         if not self._persist(lambda: self.session.add_measurement(measurement), "保存源帧标注"):
             return
         self.selected = saved.vertebra
@@ -800,7 +824,7 @@ class Controller:
     def apply_template(self) -> None:
         if not self._ready():
             return
-        if not self._guard_unsaved_template():
+        if not self._require_idle("应用模板"):
             return
         tpl = self.session.template(self.vertebra)
         if tpl is None:
@@ -831,7 +855,7 @@ class Controller:
     def start_repeat(self, repeat_id: str = "R2") -> None:
         if not self._ready():
             return
-        if not self._guard_unsaved_template():
+        if not self._require_idle("进入盲标"):
             return
         width, height = self.view.image_size
         self.session.open_repeat(self.session.image_path, repeat_id, width, height)
@@ -849,8 +873,15 @@ class Controller:
         path = self.session.image_path
         if path is None:
             return
+        if self.mode is not Mode.IDLE:
+            if self.has_unsaved_template and not self.window.confirm(
+                "放弃模板", "模板尚未保存，确定放弃当前模板并退出盲标？"
+            ):
+                return
+            self.reset()
         width, height = self.view.image_size
         self.session.open_image(path, width, height)
+        self.reset()
         self.refresh()
         self.window.update_repeat_badge()
         self.window.show_message("已退出盲标，回到原始标注")
@@ -873,8 +904,7 @@ class Controller:
     def batch_apply(self, vertebra: str, count: int) -> None:
         if not self._ready():
             return
-        if self.mode is not Mode.IDLE:
-            self.window.show_message("请先完成或取消当前操作，再做批量应用")
+        if not self._require_idle("批量应用"):
             return
         if self.session.active_repeat is not None:
             self.window.show_message("盲标模式下不能批量应用，请先退出盲标")
@@ -896,18 +926,6 @@ class Controller:
             if frame.height <= 0:
                 frame.height = height
             target_frames.append((image, frame))
-        anchor_index = None
-        anchor = None
-        for index, (image, frame) in enumerate(target_frames):
-            existing = frame.vertebrae.get(vertebra)
-            if (
-                existing is not None
-                and existing.review_state == "confirmed"
-                and existing.transform is not None
-            ):
-                anchor_index = index
-                anchor = Transform.from_dict(existing.transform.to_dict())
-                break
         seed = None
         current = self.session.measurement(vertebra)
         if current is not None and current.transform is not None:
@@ -918,22 +936,14 @@ class Controller:
                 seed = Transform.from_dict(previous.transform.to_dict())
         if seed is None:
             seed = Transform(cx=width * 0.5, cy=height * 0.5, lam=1.0, phi_deg=0.0)
+        seed_pos = -1
         created = skipped = failed = 0
-        limit = anchor_index if anchor_index is not None else len(target_frames)
-        for index, (image, frame) in enumerate(target_frames):
-            if index >= limit:
-                break
-            existing = frame.vertebrae.get(vertebra)
-            if existing is not None or vertebra in frame.missing:
-                skipped += 1
-                if existing is not None and existing.transform is not None:
-                    seed = Transform.from_dict(existing.transform.to_dict())
-                continue
-            if anchor is not None and anchor_index is not None:
-                step = float(index + 1) / float(anchor_index + 1)
-                placement = seed.interpolate(anchor, step)
-            else:
-                placement = Transform.from_dict(seed.to_dict())
+        anchors: list[int] = []
+        pending = []
+        aborted = False
+
+        def write_draft(image, frame, placement) -> bool:
+            nonlocal created, failed
             measurement = Measurement.from_template(tpl, placement)
             measurement.review_state = "draft"
             frame.vertebrae[vertebra] = measurement
@@ -942,17 +952,49 @@ class Controller:
             except OSError as exc:
                 failed += 1
                 self.window.show_message(f"批量写盘失败：{exc}")
-                break
+                return False
             created += 1
-            if anchor is None and measurement.transform is not None:
-                seed = Transform.from_dict(measurement.transform.to_dict())
+            return True
+
+        for index, (image, frame) in enumerate(target_frames):
+            existing = frame.vertebrae.get(vertebra)
+            if existing is not None or vertebra in frame.missing:
+                skipped += 1
+                if (
+                    existing is not None
+                    and existing.review_state == "confirmed"
+                    and existing.transform is not None
+                ):
+                    anchor_transform = Transform.from_dict(existing.transform.to_dict())
+                    span = float(index - seed_pos)
+                    for pindex, pimage, pframe in pending:
+                        step = float(pindex - seed_pos) / span
+                        placement = seed.interpolate(anchor_transform, step)
+                        if not write_draft(pimage, pframe, placement):
+                            aborted = True
+                            break
+                    pending = []
+                    if aborted:
+                        break
+                    anchors.append(index)
+                    seed = anchor_transform
+                    seed_pos = index
+                continue
+            pending.append((index, image, frame))
+
+        if not aborted:
+            for _pindex, pimage, pframe in pending:
+                placement = Transform.from_dict(seed.to_dict())
+                if not write_draft(pimage, pframe, placement):
+                    break
+
         self.window.refresh_tree_marks()
         self.window.refresh_panels()
-        where = (
-            f"，插值到锚点 {targets[anchor_index].name}"
-            if anchor_index is not None and anchor is not None
-            else ""
-        )
+        if anchors:
+            names = "、".join(targets[index].name for index in anchors)
+            where = f"，插值锚点 {names}"
+        else:
+            where = "，无锚点（沿用起点）"
         self.window.show_message(
             f"{vertebra} 批量草稿：生成 {created}，跳过 {skipped}，失败 {failed}{where}"
         )
@@ -960,7 +1002,7 @@ class Controller:
     def carry_previous_frame(self) -> None:
         if not self._ready():
             return
-        if not self._guard_unsaved_template():
+        if not self._require_idle("沿用上一帧"):
             return
         if self.session.active_repeat is not None:
             self.window.show_message("盲标模式下不能整帧沿用，请先退出盲标")
@@ -1001,6 +1043,8 @@ class Controller:
         )
 
     def confirm_frame(self) -> None:
+        if not self._require_idle("确认整帧"):
+            return
         if self.session is None:
             return
         drafts = [
@@ -1012,6 +1056,7 @@ class Controller:
             self.window.show_message("当前帧没有待确认的草稿")
             return
         self.checkpoint("确认整帧")
+        self._fill_edge_scores(list(self.session.frame.vertebrae.values()))
         for measurement in drafts:
             measurement.review_state = "confirmed"
         if not self._persist(lambda: self.session.save_frame(), "确认整帧"):
@@ -1022,6 +1067,8 @@ class Controller:
         self.window.show_message(f"已确认当前帧 {len(drafts)} 个草稿")
 
     def confirm_selected(self) -> None:
+        if not self._require_idle("确认标注"):
+            return
         if self.session is None or self.selected is None:
             self.window.show_message("请选择一个已标注椎体")
             return
@@ -1033,6 +1080,7 @@ class Controller:
             self.window.show_message("该标注已经是确认状态")
             return
         self.checkpoint("确认草稿")
+        self._fill_edge_scores([measurement])
         measurement.review_state = "confirmed"
         if not self._persist(lambda: self.session.add_measurement(measurement), "确认标注"):
             return
@@ -1057,7 +1105,7 @@ class Controller:
     def edit_template(self) -> None:
         if not self._ready():
             return
-        if not self._guard_unsaved_template():
+        if not self._require_idle("编辑模板"):
             return
         tpl = self.session.template(self.vertebra)
         if tpl is None:
@@ -1163,10 +1211,11 @@ class Controller:
         if self.session is None:
             return None
         try:
-            start = VERTEBRAE.index(after) + 1
+            start = (VERTEBRAE.index(after) + 1) % len(VERTEBRAE)
         except ValueError:
             start = 0
-        for level in VERTEBRAE[start:]:
+        order = VERTEBRAE[start:] + VERTEBRAE[:start]
+        for level in order:
             if (
                 self.session.template(level) is not None
                 and level not in self.session.frame.vertebrae
@@ -1206,16 +1255,17 @@ class Controller:
             and previous.sign != measurement.sign
         )
         next_level = self._next_template_vertebra(measurement.vertebra)
+        if sign_warning:
+            self.window.show_message(
+                f"{measurement.vertebra} 已保存；方向与上一帧相反，已保留选中，"
+                "按 F 反转（或确认无误后继续）"
+            )
+            return
         if next_level is not None:
             self.vertebra = next_level
             self.selected = None
             self._push()
             self.window.refresh_panels()
-        if sign_warning:
-            self.window.show_message(
-                f"{measurement.vertebra} 方向与上一帧相反；如有必要按 F 反转"
-            )
-        elif next_level is not None:
             self.window.show_message(
                 f"{measurement.vertebra} 已保存；已切换到 {next_level}，按 T 应用模板"
             )
@@ -1226,7 +1276,7 @@ class Controller:
             )
 
     def edit_selected(self) -> None:
-        if not self._guard_unsaved_template():
+        if not self._require_idle("编辑标注"):
             return
         if self.session is None or self.selected is None:
             self.window.show_message("请先在右侧列表或画布上选择一个已标注椎体")
@@ -1238,10 +1288,22 @@ class Controller:
             else:
                 self.window.show_message("当前帧没有该椎体的标注")
             return
-        tpl = self.session.template(measurement.vertebra)
+        tpl = next(
+            (
+                candidate
+                for candidate in self.session.template_variants_for(measurement.vertebra)
+                if candidate.version == measurement.template_version
+            ),
+            None,
+        )
+        fallback_warning = False
         if tpl is None:
-            self.window.show_message("缺少对应模板，无法重新编辑")
-            return
+            tpl = self.session.template(measurement.vertebra)
+            if tpl is None:
+                self.window.show_message("缺少对应模板，无法重新编辑")
+                return
+            fallback_warning = True
+            self.window.show_message("原模板版本不可用，将使用当前模板")
         if measurement.transform is not None:
             transform = Transform.from_dict(measurement.transform.to_dict())
         else:
@@ -1256,7 +1318,10 @@ class Controller:
         self.edit_vertebra = measurement.vertebra
         self.vertebra = measurement.vertebra
         self.mode = Mode.TRANSFORM
-        self.window.show_hint("编辑中：拖动/旋转/缩放，回车保存，Esc 取消")
+        hint = "编辑中：拖动/旋转/缩放，回车保存，Esc 取消"
+        if fallback_warning:
+            hint += "；原模板版本不可用，将使用当前模板"
+        self.window.show_hint(hint)
         self._push()
         self.window.refresh_panels()
 
@@ -1411,7 +1476,7 @@ class Controller:
         self.window.show_message(f"{target} 缺失标记已清除")
 
     def delete_selected(self) -> None:
-        if not self._guard_unsaved_template():
+        if not self._require_idle("删除标注"):
             return
         if self.session is None or self.selected is None:
             self.window.show_message("没有选中的椎体标注")
@@ -1480,6 +1545,15 @@ class Controller:
             self.window.show_message("请先打开一个对象和图像")
             return False
         return True
+
+    def _require_idle(self, action: str) -> bool:
+        if self.mode is Mode.IDLE:
+            return True
+        if self.has_unsaved_template:
+            self._guard_unsaved_template()
+        else:
+            self.window.show_message(f"请先完成或取消当前操作，再{action}")
+        return False
 
     def on_press(self, pos: QPointF, button, modifiers=Qt.NoModifier) -> bool:
         if not self._ready():
