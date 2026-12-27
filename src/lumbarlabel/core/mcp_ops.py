@@ -493,7 +493,7 @@ def render_template_atlas(
     template_source: str | None = None,
     max_size: int = 1100,
     grid: bool = False,
-    denoise: bool = False,
+    denoise: bool = True,
     output_path: str | None = None,
     data_root: str | None = None,
 ) -> dict:
@@ -655,7 +655,7 @@ def render_grid(
     cols: int = 4,
     max_size: int = 900,
     enhance: bool = True,
-    denoise: bool = False,
+    denoise: bool = True,
     invert: bool | None = None,
     output_path: str | None = None,
     title: str = "",
@@ -1263,7 +1263,7 @@ def render_frame(
     show_existing: bool = True,
     grid: bool = True,
     enhance: bool = True,
-    denoise: bool = False,
+    denoise: bool = True,
     invert: bool | None = None,
     crop_bbox: Sequence[float] | None = None,
     zoom: float | None = None,
@@ -2083,7 +2083,7 @@ def render_vertebra(
     max_size: int = 768,
     grid: bool = True,
     enhance: bool = True,
-    denoise: bool = False,
+    denoise: bool = True,
     invert: bool | None = None,
     output_path: str | None = None,
     data_root: str | None = None,
@@ -2448,7 +2448,19 @@ D. endplate_angle_deg 也可与 cx/cy/lam 组合代替 phi_deg，表示目标上
 步骤 8：确实看不到/出视野/遮挡/模糊/终板不可见/模板失败时用 mark_missing(...) 并给出 reason，
         不要强行保存错误标注；缺失记录同样是 draft，需人工确认。
 
-4. 安全与诚实原则
+4. 解剖判读要点（侧位腰椎）
+- 椎体是位于前方(anterior)的较大矩形骨块，上下由终板分隔；椎体后方(posterior)依次是椎弓根、
+  椎间孔（常呈暗椭圆/圆形）、关节突与棘突。不要把椎间孔/椎弓根/棘突/横突或软组织当成椎体主体。
+- 先找大结构定位：骶骨/髂嵴在下方，髂腰肌/肋骨/横膈在上方；从 S1 或已知腰椎计数，确保 L1–L5
+  相邻、大小相近、质心沿脊柱平滑排列，而不是竖直叠在错误软组织带上。
+- 每个椎体的上/下终板方向不同，终板倾角沿腰椎平滑变化（通常 L1 较正/向上，L5 常明显负倾/向下）；
+  不要把五个椎体都设为同一个 phi_deg，也不要默认所有椎体都与模板同角度。
+- 可调用 render_template_atlas(subject, template_version=1) 查看高剂量源图上的 L1–S1 形状/角度/顺序参考；
+  注意源图与目标帧的视野、体位可能不同，只用来理解解剖形态与层级，不要照搬坐标/lam。
+- 低剂量图噪声大时可使用 denoise=True（当前默认）或交换 denoise=False 核对细节；如果整图仍看不清，
+  用 render_grid 逐级定位大结构，不要根据局部噪声纹理猜椎体位置。
+
+5. 安全与诚实原则
 - 不要盲猜；看不清、遮挡、低置信或模板不匹配时明确报告 unsure/无法确定，不要强行保存。
 - 不要假设整段腰椎的终板角相同：每个椎体的终板方向都要单独观察和调整。
 - 区分椎体主体与后方附件/椎间孔/背景软组织；轮廓应贴合椎体主体，不要把椎弓根或暗区当成主体。

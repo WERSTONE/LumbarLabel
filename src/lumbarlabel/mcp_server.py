@@ -74,16 +74,22 @@ RECOMMENDED VISUAL WORKFLOW (every frame)
 4. If using track_from_previous, inspect trusted/low_confidence/untracked/warnings: low_confidence or
    trusted=false candidates are only hints and must be visually checked/adjusted; untracked vertebrae must be
    annotated visually or re-anchored, never saved blindly.
-5. Inspect the rendered image carefully against the checklist: contour sits on the target vertebra (not a
+5. ANATOMY: vertebral bodies are the large roughly rectangular blocks ANTERIOR to the posterior elements
+   (pedicles, dark oval foramina, facets, spinous processes). Do not place contours on foramina/posterior
+   elements/soft tissue. Identify the sacrum/iliac crest and count levels; adjacent vertebrae should be
+   similar in size and form a smooth chain. Each level has its own endplate angle (typically L1 more
+   horizontal/upward, L5 clearly tilted the other way) — do not use one phi for all levels. Use
+   render_template_atlas(subject, template_version=1) as a shape/order reference (not coordinates).
+6. Inspect the rendered image carefully against the checklist: contour sits on the target vertebra (not a
    neighboring vertebra/soft tissue); anterior/posterior/superior/inferior edges follow the cortex; centroid is
    inside the vertebral body; size is consistent with adjacent vertebrae; endplate direction/arrow is reasonable.
-6. Refine with adjust_candidate (small dx/dy/scale_factor/rotate_deg) or a corrected bbox, then render again.
+7. Refine with adjust_candidate (small dx/dy/scale_factor/rotate_deg) or a corrected bbox, then render again.
    Every iteration must include a fresh look at the new image; do not guess blindly or reuse stale conclusions.
-7. When the contour fits, call save_drafts(...) (or save_draft) to write drafts (review_state="draft",
+8. When the contour fits, call save_drafts(...) (or save_draft) to write drafts (review_state="draft",
    source="llm"). A human confirms in the desktop app (F5 reloads external MCP writes).
-8. For vertebrae truly not visible/out of view/occluded/blurred/endplate_not_visible/template_fail, call
+9. For vertebrae truly not visible/out of view/occluded/blurred/endplate_not_visible/template_fail, call
    mark_missing(...) with an appropriate reason; do not force-save a bad annotation.
-9. If uncertain or unable to see clearly after refinement, report unsure/low confidence instead of saving.
+10. If uncertain or unable to see clearly after refinement, report unsure/low confidence instead of saving.
 
 SAFETY RULES
 - Do not blindly guess. Look at the latest rendered image before every save.
@@ -195,7 +201,7 @@ def render_frame(
     show_existing: bool = True,
     grid: bool = True,
     enhance: bool = True,
-    denoise: bool = False,
+    denoise: bool = True,
     invert: bool | None = None,
     crop_bbox: list[float] | None = None,
     zoom: float | None = None,
@@ -241,7 +247,7 @@ def render_template_atlas(
     template_source: str | None = None,
     max_size: int = 1100,
     grid: bool = False,
-    denoise: bool = False,
+    denoise: bool = True,
 ) -> Any:
     """Render all selected templates on their source image (or a preview contact sheet).
 
@@ -268,7 +274,7 @@ def render_grid(
     rows: int = 4,
     cols: int = 4,
     max_size: int = 900,
-    denoise: bool = False,
+    denoise: bool = True,
     title: str = "",
 ) -> Any:
     """Render a coarse-to-fine labeled grid over the frame or a sub-region.
@@ -304,7 +310,7 @@ def render_vertebra(
     zoom: float = 3.0,
     grid_step: float = 25.0,
     show_existing: bool = True,
-    denoise: bool = False,
+    denoise: bool = True,
 ) -> Any:
     """Render a single-vertebra visual workbench (template preview + zoomed local crop with candidate/centroid/direction/grid/params and existing status). candidate accepts standard params or bbox+endplate_angle_deg; returns image + metadata (path, view_bbox, resolved candidate, template info)."""
     meta = mcp_ops.render_vertebra(
