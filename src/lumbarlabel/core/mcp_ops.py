@@ -24,6 +24,7 @@ from .imaging import (
     load_tracking_image,
     render_annotation_png,
     render_template_png,
+    render_vertebra_workspace,
 )
 from .models import (
     FrameAnnotation,
@@ -478,6 +479,270 @@ def _normalize_sign(sign, default: int, *, context: str = "") -> int:
     return value
 
 
+def candidate_from_bbox(
+    bbox: Sequence[float],
+    template: Template,
+    endplate_angle_deg: float | None = None,
+    *,
+    context: str = "",
+) -> dict:
+    """Resolve an image-space bounding box into standard template parameters.
+
+    Parameters
+    ----------
+    bbox:
+        ``[x0, y0, x1, y1]`` in original image pixels (x right, y down),
+        the approximate axis-aligned outer box of the target vertebral body.
+        ``x1 > x0`` and ``y1 > y0`` are required.
+    template:
+        Template whose contour and endplate angle define the transform.
+    endplate_angle_deg:
+        Optional target upper-endplate line direction in degrees, with the
+        same undirected-line convention as ``template.endplate.angle_deg``.
+        It may be any finite angle and is wrapped internally.  When omitted,
+        the target rotation ``phi_deg`` defaults to 0.
+
+    Formula
+    -------
+    * ``cx = (x0 + x1) / 2``, ``cy = (y0 + y1) / 2``.
+    * ``phi_deg = geometry.wrap_deg(endplate_angle_deg - template.endplate.angle_deg)``
+      when ``endplate_angle_deg`` is given, otherwise ``0``.
+    * Rotate the template contour around its centroid by ``phi_deg`` (no
+      scale) and take the width/height ``(tw, th)`` of its axis-aligned
+      bounding box.  Let the target box be ``w = x1 - x0``, ``h = y1 - y0``.
+      The least-squares fit minimizing ``(lam*tw - w)^2 + (lam*th - h)^2``
+      is::
+
+          lam = (w*tw + h*th) / (tw**2 + th**2)
+
+      The result is finally passed through the same validation/clamping
+      (finite numbers, ``lam`` clipped to ``[0.15, 8.0]``) as explicit
+      ``cx/cy/lam/phi_deg`` candidates.
+    """
+    prefix = f"{context + ': ' if context else ''}"
+    if isinstance(bbox, (str, bytes)):
+        raise ValueError(f"{prefix}bbox must be a list of 4 numbers [x0, y0, x1, y1]")
+    try:
+        values = list(bbox)
+    except TypeError as exc:
+        raise ValueError(
+            f"{prefix}bbox must be a list of 4 numbers [x0, y0, x1, y1]"
+        ) from exc
+    if len(values) != 4:
+        raise ValueError(
+            f"{prefix}bbox must contain 4 numbers [x0, y0, x1, y1], got {len(values)}"
+        )
+    x0, y0, x1, y1 = (
+        _finite_number(v, name, context)
+        for v, name in zip(values, ("bbox x0", "bbox y0", "bbox x1", "bbox y1"))
+    )
+    width = x1 - x0
+    height = y1 - y0
+    if width <= 0 or height <= 0:
+        raise ValueError(
+            f"{prefix}bbox must satisfy x1 > x0 and y1 > y0; got {values}"
+        )
+
+    angle = None
+    if endplate_angle_deg is not None:
+        angle = _finite_number(
+            endplate_angle_deg, "endplate_angle_deg", context
+        )
+        phi = geometry.wrap_deg(angle - float(template.endplate.angle_deg))
+    else:
+        phi = 0.0
+
+    local = geometry.similarity_apply(
+        template.contour_array(),
+        template.centroid_array(),
+        (0.0, 0.0),
+        1.0,
+        phi,
+    )
+    low = local.min(axis=0)
+    high = local.max(axis=0)
+    tw = float(high[0] - low[0])
+    th = float(high[1] - low[1])
+    if tw <= 1e-9 or th <= 1e-9:
+        raise ValueError(f"{prefix}template has degenerate bounding box")
+    lam_raw = (width * tw + height * th) / (tw * tw + th * th)
+    cx = 0.5 * (x0 + x1)
+    cy = 0.5 * (y0 + y1)
+    cx_f, cy_f, lam_f, phi_f = _normalize_transform(
+        cx, cy, lam_raw, phi, context=context
+    )
+    return {
+        "cx": cx_f,
+        "cy": cy_f,
+        "lam": lam_f,
+        "phi_deg": phi_f,
+        "bbox": [x0, y0, x1, y1],
+        "endplate_angle_deg": angle,
+        "lam_raw": float(lam_raw),
+        "lam_clamped": bool(abs(lam_f - lam_raw) > 1e-9),
+        "input_mode": "bbox",
+    }
+
+
+def _resolve_candidate(
+    candidate: dict,
+    template: Template,
+    *,
+    context: str = "",
+) -> dict:
+    """Validate one candidate and resolve it to canonical transform params.
+
+    Accepts either ``{cx, cy, lam, phi_deg}`` (``endplate_angle_deg`` may
+    replace ``phi_deg``) or ``{bbox, optional endplate_angle_deg}``.  Mixing
+    both input styles is rejected to avoid silently ignoring a field.
+    """
+    if not isinstance(candidate, dict):
+        raise ValueError(f"{context + ': ' if context else ''}candidate must be an object")
+    prefix = f"{context + ': ' if context else ''}"
+    has_bbox = candidate.get("bbox") is not None
+    present = [
+        key
+        for key in ("cx", "cy", "lam", "phi_deg")
+        if candidate.get(key) is not None
+    ]
+    angle = candidate.get("endplate_angle_deg")
+    if has_bbox:
+        if present:
+            raise ValueError(
+                f"{prefix}provide either bbox (+ optional endplate_angle_deg) "
+                f"or cx/cy/lam/phi_deg, not both (got {', '.join(present)} with bbox)"
+            )
+        resolved = candidate_from_bbox(
+            candidate["bbox"], template, angle, context=context
+        )
+    else:
+        if angle is not None and candidate.get("phi_deg") is not None:
+            raise ValueError(
+                f"{prefix}provide either phi_deg or endplate_angle_deg, not both"
+            )
+        for key in ("cx", "cy", "lam"):
+            if candidate.get(key) is None:
+                raise ValueError(
+                    f"{prefix}missing field {key!r} (provide bbox or cx/cy/lam/phi_deg)"
+                )
+        phi_value = candidate.get("phi_deg")
+        if phi_value is None:
+            if angle is None:
+                raise ValueError(
+                    f"{prefix}missing field 'phi_deg' "
+                    "(provide bbox, phi_deg, or endplate_angle_deg)"
+                )
+            angle_f = _finite_number(angle, "endplate_angle_deg", context)
+            phi_value = geometry.wrap_deg(
+                angle_f - float(template.endplate.angle_deg)
+            )
+        cx, cy, lam, phi = _normalize_transform(
+            candidate["cx"],
+            candidate["cy"],
+            candidate["lam"],
+            phi_value,
+            context=context,
+        )
+        resolved = {
+            "cx": cx,
+            "cy": cy,
+            "lam": lam,
+            "phi_deg": phi,
+            "bbox": None,
+            "endplate_angle_deg": (
+                _finite_number(angle, "endplate_angle_deg", context)
+                if angle is not None
+                else None
+            ),
+            "lam_raw": lam,
+            "lam_clamped": False,
+            "input_mode": "transform",
+        }
+    resolved["sign"] = _normalize_sign(
+        candidate.get("sign"), template.endplate.sign, context=context
+    )
+    resolved["vertebra"] = template.vertebra
+    resolved["template_version"] = int(template.version)
+    resolved["template_source"] = template.source_image
+    return resolved
+
+
+def adjust_candidate(
+    candidate: dict,
+    dx: float = 0.0,
+    dy: float = 0.0,
+    scale_factor: float = 1.0,
+    rotate_deg: float = 0.0,
+) -> dict:
+    """Apply relative adjustments to a standard candidate (pure, no I/O).
+
+    ``cx += dx``, ``cy += dy``, ``lam = clip(lam * scale_factor, 0.15, 8.0)``
+    and ``phi_deg = wrap_deg(phi_deg + rotate_deg)``.  Template selection and
+    sign fields from the input are preserved so the result can be fed
+    directly back into ``render_frame`` / ``render_vertebra`` / ``save_drafts``.
+    The returned ``deltas`` dict reports both requested and actual changes,
+    including whether ``lam`` was clamped.
+    """
+    if not isinstance(candidate, dict):
+        raise ValueError("candidate must be an object")
+    vertebra = str(candidate.get("vertebra", ""))
+    if vertebra not in VERTEBRAE:
+        raise ValueError(f"invalid vertebra: {vertebra!r}")
+    for key in ("cx", "cy", "lam", "phi_deg"):
+        if candidate.get(key) is None:
+            raise ValueError(f"candidate missing field {key!r}")
+    cx, cy, lam, phi = _normalize_transform(
+        candidate["cx"],
+        candidate["cy"],
+        candidate["lam"],
+        candidate["phi_deg"],
+        context="candidate",
+    )
+    dx_f = _finite_number(dx, "dx")
+    dy_f = _finite_number(dy, "dy")
+    scale_f = _finite_number(scale_factor, "scale_factor")
+    if scale_f <= 0:
+        raise ValueError("scale_factor must be > 0")
+    rotate_f = _finite_number(rotate_deg, "rotate_deg")
+    new_cx = cx + dx_f
+    new_cy = cy + dy_f
+    lam_unclamped = lam * scale_f
+    lam_clamped = not (0.15 <= lam_unclamped <= 8.0)
+    new_lam = max(0.15, min(8.0, lam_unclamped))
+    new_phi = geometry.wrap_deg(phi + rotate_f)
+    result: dict[str, Any] = {
+        "vertebra": vertebra,
+        "cx": round(float(new_cx), 4),
+        "cy": round(float(new_cy), 4),
+        "lam": round(float(new_lam), 6),
+        "phi_deg": round(float(new_phi), 4),
+        "deltas": {
+            "dx": dx_f,
+            "dy": dy_f,
+            "scale_factor": scale_f,
+            "rotate_deg": rotate_f,
+            "cx_before": round(float(cx), 4),
+            "cy_before": round(float(cy), 4),
+            "lam_before": round(float(lam), 6),
+            "phi_deg_before": round(float(phi), 4),
+            "lam_effective_scale": round(float(new_lam / lam), 6),
+            "phi_delta_effective": round(
+                float((new_phi - phi + 180.0) % 360.0 - 180.0), 4
+            ),
+            "lam_clamped": bool(lam_clamped),
+        },
+    }
+    if "sign" in candidate and candidate.get("sign") is not None:
+        result["sign"] = _normalize_sign(candidate.get("sign"), 1, context="candidate")
+    for key in ("template_version", "template_source"):
+        if key in candidate:
+            result[key] = candidate[key]
+    for key in ("color", "label", "detail", "width"):
+        if key in candidate:
+            result[key] = candidate[key]
+    return result
+
+
 def _conflict_for(annotation: FrameAnnotation, vertebra: str) -> str | None:
     measurement = annotation.vertebrae.get(vertebra)
     if measurement is not None and measurement.review_state == "confirmed":
@@ -572,6 +837,7 @@ def render_frame(
             )
 
     candidate_overlays: list[OverlayShape] = []
+    candidate_meta: list[dict] = []
     if candidates is not None:
         if isinstance(candidates, dict):
             candidates = [candidates]
@@ -581,27 +847,19 @@ def render_frame(
             vertebra = str(candidate.get("vertebra", ""))
             if vertebra not in VERTEBRAE:
                 raise ValueError(f"candidate {index} has invalid vertebra: {vertebra!r}")
-            for key in ("cx", "cy", "lam", "phi_deg"):
-                if key not in candidate:
-                    raise ValueError(f"candidate {index} missing field {key!r}")
             template = _pick_template(
                 session,
                 vertebra,
                 candidate.get("template_version"),
                 candidate.get("template_source"),
             )
-            cx, cy, lam, phi = _normalize_transform(
-                candidate["cx"],
-                candidate["cy"],
-                candidate["lam"],
-                candidate["phi_deg"],
-                context=f"candidate {index} ({vertebra})",
-            )
-            sign = _normalize_sign(
-                candidate.get("sign"),
-                template.endplate.sign,
-                context=f"candidate {index} ({vertebra})",
-            )
+            ctx = f"candidate {index} ({vertebra})"
+            resolved = _resolve_candidate(candidate, template, context=ctx)
+            cx = resolved["cx"]
+            cy = resolved["cy"]
+            lam = resolved["lam"]
+            phi = resolved["phi_deg"]
+            sign = resolved["sign"]
             contour = geometry.similarity_apply(
                 template.contour_array(),
                 template.centroid_array(),
@@ -633,6 +891,33 @@ def render_frame(
                     source="",
                     template_version=int(template.version),
                 )
+            )
+            low = contour.min(axis=0)
+            high = contour.max(axis=0)
+            candidate_meta.append(
+                {
+                    "vertebra": vertebra,
+                    "label": str(candidate.get("label", vertebra)),
+                    "cx": round(float(cx), 4),
+                    "cy": round(float(cy), 4),
+                    "lam": round(float(lam), 6),
+                    "phi_deg": round(float(phi), 4),
+                    "angle_deg": round(float(angle), 4),
+                    "sign": int(sign),
+                    "bbox": resolved["bbox"],
+                    "endplate_angle_deg": resolved["endplate_angle_deg"],
+                    "contour_bbox": [
+                        round(float(low[0]), 3),
+                        round(float(low[1]), 3),
+                        round(float(high[0]), 3),
+                        round(float(high[1]), 3),
+                    ],
+                    "input_mode": resolved["input_mode"],
+                    "lam_clamped": bool(resolved["lam_clamped"]),
+                    "template_version": int(template.version),
+                    "template_source": template.source_image,
+                    "color": color,
+                }
             )
     overlays.extend(candidate_overlays)
 
@@ -686,6 +971,7 @@ def render_frame(
             "frame_stem": image_path.stem,
             "frame_status": frame_status(annotation),
             "crop_source": crop_source,
+            "candidates": candidate_meta,
             "missing": {
                 level: record.to_dict() for level, record in annotation.missing.items()
             },
@@ -708,8 +994,11 @@ def _draft_measurement(
     source: str,
     gray: np.ndarray,
     context: str = "",
+    template: Template | None = None,
 ) -> Measurement:
-    template = _pick_template(session, vertebra, template_version, template_source)
+    template = template or _pick_template(
+        session, vertebra, template_version, template_source
+    )
     cx_f, cy_f, lam_f, phi_f = _normalize_transform(
         cx, cy, lam, phi_deg, context=context or vertebra
     )
@@ -768,34 +1057,57 @@ def save_draft(
     series: str,
     frame: str,
     vertebra: str,
-    cx: float,
-    cy: float,
-    lam: float,
-    phi_deg: float,
+    cx: float | None = None,
+    cy: float | None = None,
+    lam: float | None = None,
+    phi_deg: float | None = None,
     *,
     sign: int | None = None,
     template_version: int | None = None,
     template_source: str | None = None,
+    bbox: Sequence[float] | None = None,
+    endplate_angle_deg: float | None = None,
     source: str = "llm",
     overwrite_confirmed: bool = False,
     data_root: str | None = None,
 ) -> dict:
-    result = save_drafts(
-        subject,
-        series,
-        frame,
-        [
+    candidate: dict[str, Any] = {
+        "vertebra": vertebra,
+        "sign": sign,
+        "template_version": template_version,
+        "template_source": template_source,
+    }
+    if bbox is not None:
+        candidate["bbox"] = bbox
+        if endplate_angle_deg is not None:
+            candidate["endplate_angle_deg"] = endplate_angle_deg
+        # Keep conflicting explicit fields so the shared resolver rejects
+        # mixed bbox + transform input instead of silently ignoring them.
+        for key, value in (
+            ("cx", cx),
+            ("cy", cy),
+            ("lam", lam),
+            ("phi_deg", phi_deg),
+        ):
+            if value is not None:
+                candidate[key] = value
+    else:
+        candidate.update(
             {
-                "vertebra": vertebra,
                 "cx": cx,
                 "cy": cy,
                 "lam": lam,
                 "phi_deg": phi_deg,
-                "sign": sign,
-                "template_version": template_version,
-                "template_source": template_source,
             }
-        ],
+        )
+        if endplate_angle_deg is not None and phi_deg is None:
+            candidate["endplate_angle_deg"] = endplate_angle_deg
+            candidate.pop("phi_deg", None)
+    result = save_drafts(
+        subject,
+        series,
+        frame,
+        [candidate],
         source=source,
         overwrite_confirmed=overwrite_confirmed,
         data_root=data_root,
@@ -837,35 +1149,46 @@ def save_drafts(
         if vertebra in seen:
             raise ValueError(f"duplicate candidate for vertebra {vertebra}")
         seen.add(vertebra)
-        for key in ("cx", "cy", "lam", "phi_deg"):
-            if key not in candidate:
-                raise ValueError(f"candidate {index} missing field {key!r}")
         normalized.append(candidate)
     _raise_on_conflicts(annotation, list(seen), overwrite_confirmed)
-    gray = load_gray(image_path)
-
-    prepared: list[tuple[str, Measurement]] = []
+    # Resolve and validate every candidate before any write happens.
+    resolved_candidates: list[tuple[str, Template, dict]] = []
     for index, candidate in enumerate(normalized):
         vertebra = str(candidate["vertebra"])
+        template = _pick_template(
+            session,
+            vertebra,
+            candidate.get("template_version"),
+            candidate.get("template_source"),
+        )
+        resolved = _resolve_candidate(
+            candidate, template, context=f"candidate {index} ({vertebra})"
+        )
+        resolved_candidates.append((vertebra, template, resolved))
+    gray = load_gray(image_path)
+
+    prepared: list[tuple[str, Measurement, dict]] = []
+    for index, (vertebra, template, resolved) in enumerate(resolved_candidates):
         measurement = _draft_measurement(
             session,
             vertebra,
-            candidate["cx"],
-            candidate["cy"],
-            candidate["lam"],
-            candidate["phi_deg"],
-            sign=candidate.get("sign"),
-            template_version=candidate.get("template_version"),
-            template_source=candidate.get("template_source"),
+            resolved["cx"],
+            resolved["cy"],
+            resolved["lam"],
+            resolved["phi_deg"],
+            sign=resolved["sign"],
+            template_version=resolved["template_version"],
+            template_source=resolved["template_source"],
             source=str(source),
             gray=gray,
             context=f"candidate {index} ({vertebra})",
+            template=template,
         )
-        prepared.append((vertebra, measurement))
+        prepared.append((vertebra, measurement, resolved))
 
     snapshot = annotation.to_dict()
     try:
-        for vertebra, measurement in prepared:
+        for vertebra, measurement, _resolved in prepared:
             annotation.missing.pop(vertebra, None)
             annotation.vertebrae[vertebra] = measurement
         session.save_frame()
@@ -873,10 +1196,18 @@ def save_drafts(
         session.frame = FrameAnnotation.from_dict(snapshot)
         raise
     status = frame_status(session.frame)
-    results = [
-        _draft_result(root, entry, image_path, vertebra, measurement, status)
-        for vertebra, measurement in prepared
-    ]
+    results = []
+    for vertebra, measurement, resolved in prepared:
+        row = _draft_result(root, entry, image_path, vertebra, measurement, status)
+        row.update(
+            {
+                "bbox": resolved["bbox"],
+                "endplate_angle_deg": resolved["endplate_angle_deg"],
+                "input_mode": resolved["input_mode"],
+                "lam_clamped": bool(resolved["lam_clamped"]),
+            }
+        )
+        results.append(row)
     return {
         "ok": True,
         "subject": root.name,
@@ -1225,6 +1556,381 @@ def track_from_previous(
             else f"no trackable vertebrae (check anchors/untracked within {max_lookback} frames)"
         ),
     }
+
+
+def render_vertebra(
+    subject: str,
+    series: str,
+    frame: str,
+    vertebra: str,
+    *,
+    candidate: dict | None = None,
+    template_version: int | None = None,
+    template_source: str | None = None,
+    zoom: float = 3.0,
+    grid_step: float = 25.0,
+    show_existing: bool = True,
+    max_size: int = 1200,
+    grid: bool = True,
+    enhance: bool = True,
+    invert: bool | None = None,
+    output_path: str | None = None,
+    data_root: str | None = None,
+) -> dict:
+    """Render a single-vertebra visual workbench image for VLM refinement.
+
+    The workspace combines a template contour preview on the left with a
+    zoomed local crop of the target vertebra on the right.  The crop is the
+    candidate contour bounding box padded by 25% of its width/height on each
+    side (clamped to image bounds).  Overlays include the candidate contour,
+    centroid, direction arrow, original-pixel grid and optional existing
+    annotations; header text echoes the resolved parameters and existing
+    annotation status.  ``candidate`` accepts either standard
+    ``cx/cy/lam/phi_deg`` fields or ``bbox`` (+ optional
+    ``endplate_angle_deg``).  When omitted, an existing annotation's
+    transform is used as the starting candidate.
+    """
+    if vertebra not in VERTEBRAE:
+        raise ValueError(f"unknown vertebra: {vertebra}")
+    zoom_f = _finite_number(zoom, "zoom")
+    if zoom_f <= 0:
+        raise ValueError("zoom must be > 0")
+    step_f = _finite_number(grid_step, "grid_step")
+    if step_f <= 0:
+        raise ValueError("grid_step must be > 0")
+    root = resolve_subject(subject, data_root)
+    entry = _resolve_series(root, series)
+    image_path = _resolve_frame(entry, frame)
+    session = Session(root)
+    with Image.open(image_path) as im:
+        width, height = im.size
+    annotation = session.open_image(image_path, width, height)
+
+    existing_measurement = annotation.vertebrae.get(vertebra)
+    existing_missing = annotation.missing.get(vertebra)
+    if candidate is not None and not isinstance(candidate, dict):
+        raise ValueError("candidate must be an object")
+
+    cand = dict(candidate) if candidate is not None else None
+    if cand is not None:
+        cand_vertebra = str(cand.get("vertebra", vertebra))
+        if cand_vertebra != vertebra:
+            raise ValueError(
+                f"candidate vertebra {cand_vertebra!r} does not match requested {vertebra!r}"
+            )
+        cand["vertebra"] = vertebra
+        if template_version is None and cand.get("template_version") is not None:
+            template_version = cand.get("template_version")
+        if template_source is None and cand.get("template_source") is not None:
+            template_source = cand.get("template_source")
+    elif existing_measurement is not None:
+        if existing_measurement.transform is None:
+            raise ValueError(
+                f"{vertebra}: existing annotation has no transform; provide a candidate"
+            )
+        if template_version is None:
+            template_version = existing_measurement.template_version
+        if template_source is None:
+            template_source = existing_measurement.template_source or None
+        transform = existing_measurement.transform
+        cand = {
+            "vertebra": vertebra,
+            "cx": transform.cx,
+            "cy": transform.cy,
+            "lam": transform.lam,
+            "phi_deg": transform.phi_deg,
+            "sign": existing_measurement.sign,
+        }
+    else:
+        raise ValueError(
+            f"{vertebra}: no candidate provided and no existing annotation; "
+            "pass candidate with bbox or cx/cy/lam/phi_deg"
+        )
+
+    template = _pick_template(
+        session, vertebra, template_version, template_source
+    )
+    resolved = _resolve_candidate(
+        cand, template, context=f"candidate ({vertebra})"
+    )
+    cx = resolved["cx"]
+    cy = resolved["cy"]
+    lam = resolved["lam"]
+    phi = resolved["phi_deg"]
+    sign = resolved["sign"]
+    contour = geometry.similarity_apply(
+        template.contour_array(),
+        template.centroid_array(),
+        (cx, cy),
+        lam,
+        phi,
+    )
+    angle = geometry.wrap_deg(float(template.endplate.angle_deg) + phi)
+    area = float(template.area_px2) * lam * lam
+
+    overlays: list[OverlayShape] = []
+    if show_existing:
+        for level, measurement in annotation.vertebrae.items():
+            is_draft = measurement.review_state != "confirmed"
+            is_ai = str(measurement.source).lower().startswith("llm")
+            detail = (
+                f"lam={measurement.transform.lam:.3f}"
+                if measurement.transform is not None
+                else ""
+            )
+            direction_missing = measurement.direction_status != "measured"
+            if direction_missing:
+                detail = (detail + " dir-missing").strip()
+            if is_draft:
+                detail = (detail + " draft").strip()
+            if is_ai:
+                detail = (detail + " ai").strip()
+            overlays.append(
+                OverlayShape(
+                    label=level,
+                    contour=np.asarray(measurement.contour, dtype=float),
+                    centroid=(
+                        float(measurement.centroid[0]),
+                        float(measurement.centroid[1]),
+                    ),
+                    angle_deg=float(measurement.angle_deg),
+                    sign=int(measurement.sign),
+                    color="#eab308" if is_draft else OVERLAY_EXISTING_COLOR,
+                    detail=detail,
+                    width=2.0,
+                    dashed=is_draft,
+                    draw_arrow=not direction_missing,
+                    review_state=measurement.review_state,
+                    source=measurement.source,
+                    template_version=int(measurement.template_version),
+                )
+            )
+
+    candidate_detail = cand.get("detail")
+    if candidate_detail is None:
+        candidate_detail = f"lam={lam:.3f} phi={phi:+.1f}"
+    overlays.append(
+        OverlayShape(
+            label=str(cand.get("label", vertebra)),
+            contour=contour,
+            centroid=(cx, cy),
+            angle_deg=float(angle),
+            sign=sign,
+            color=str(cand.get("color", OVERLAY_CANDIDATE_COLORS[0])),
+            detail=str(candidate_detail),
+            width=float(cand.get("width", 2.4)),
+            review_state="candidate",
+            source="",
+            template_version=int(template.version),
+        )
+    )
+
+    low = contour.min(axis=0)
+    high = contour.max(axis=0)
+    span_x = max(float(high[0] - low[0]), 8.0)
+    span_y = max(float(high[1] - low[1]), 8.0)
+    pad_x = 0.25 * span_x
+    pad_y = 0.25 * span_y
+    view_bbox = [
+        max(0.0, float(low[0]) - pad_x),
+        max(0.0, float(low[1]) - pad_y),
+        min(float(width), float(high[0]) + pad_x),
+        min(float(height), float(high[1]) + pad_y),
+    ]
+    if view_bbox[2] - view_bbox[0] < 4.0 or view_bbox[3] - view_bbox[1] < 4.0:
+        raise ValueError(
+            f"{vertebra}: candidate contour lies outside image bounds; "
+            "cannot build a local workspace view"
+        )
+
+    if existing_measurement is not None:
+        existing_text = (
+            f"existing={existing_measurement.review_state} "
+            f"source={existing_measurement.source} "
+            f"area={existing_measurement.area_px2:.0f} "
+            f"angle={existing_measurement.angle_deg:+.1f}deg"
+        )
+    elif existing_missing is not None:
+        existing_text = (
+            f"existing=missing({existing_missing.review_state}) "
+            f"reason={existing_missing.reason}"
+        )
+    else:
+        existing_text = "existing=none"
+
+    header_lines = [
+        f"{vertebra} workspace | frame {image_path.name} | {existing_text}",
+        (
+            f"candidate: cx={cx:.1f} cy={cy:.1f} lam={lam:.4f} "
+            f"phi={phi:+.2f}deg sign={sign} | angle={angle:+.2f}deg "
+            f"area={area:.0f}px2"
+        ),
+        (
+            f"template: v{template.version} src={template.source_image} "
+            f"angle={template.endplate.angle_deg:+.2f}deg "
+            f"area={template.area_px2:.0f}px2 sign={template.endplate.sign}"
+        ),
+    ]
+    if resolved["bbox"] is not None:
+        bbox_text = ",".join(f"{v:.1f}" for v in resolved["bbox"])
+        header_lines.append(
+            f"bbox=[{bbox_text}] endplate_angle_deg={resolved['endplate_angle_deg']}"
+        )
+
+    workspace = render_vertebra_workspace(
+        image_path,
+        overlays,
+        template_contour=template.contour_array(),
+        template_centroid=template.centroid_array(),
+        template_angle_deg=float(template.endplate.angle_deg),
+        template_sign=int(template.endplate.sign),
+        template_label=vertebra,
+        template_detail=(
+            f"v{template.version} area={template.area_px2:.0f} "
+            f"angle={template.endplate.angle_deg:+.1f}"
+        ),
+        crop_bbox=view_bbox,
+        zoom=zoom_f,
+        grid=grid,
+        grid_step=step_f,
+        max_size=max_size,
+        enhance=enhance,
+        invert=invert,
+        output_path=output_path,
+        header_lines=header_lines,
+    )
+    workspace.update(
+        {
+            "subject": root.name,
+            "series": entry.name,
+            "frame": image_path.name,
+            "frame_stem": image_path.stem,
+            "frame_status": frame_status(annotation),
+            "vertebra": vertebra,
+            "zoom": zoom_f,
+            "grid_step": step_f,
+            "candidate": {
+                "vertebra": vertebra,
+                "cx": round(float(cx), 4),
+                "cy": round(float(cy), 4),
+                "lam": round(float(lam), 6),
+                "phi_deg": round(float(phi), 4),
+                "angle_deg": round(float(angle), 4),
+                "sign": int(sign),
+                "area_px2": round(float(area), 3),
+                "bbox": resolved["bbox"],
+                "endplate_angle_deg": resolved["endplate_angle_deg"],
+                "contour_bbox": [
+                    round(float(low[0]), 3),
+                    round(float(low[1]), 3),
+                    round(float(high[0]), 3),
+                    round(float(high[1]), 3),
+                ],
+                "input_mode": resolved["input_mode"],
+                "lam_clamped": bool(resolved["lam_clamped"]),
+                "template_version": int(template.version),
+                "template_source": template.source_image,
+            },
+            "template": {
+                "version": int(template.version),
+                "source_image": template.source_image,
+                "angle_deg": round(float(template.endplate.angle_deg), 4),
+                "sign": int(template.endplate.sign),
+                "area_px2": round(float(template.area_px2), 3),
+                "linear_size_px": round(float(template.linear_size_px), 3),
+            },
+            "existing": (
+                _measurement_summary(existing_measurement)
+                if existing_measurement is not None
+                else (
+                    {"missing": existing_missing.to_dict()}
+                    if existing_missing is not None
+                    else None
+                )
+            ),
+            "missing": {
+                level: record.to_dict()
+                for level, record in annotation.missing.items()
+            },
+        }
+    )
+    return workspace
+
+
+ANNOTATION_GUIDE = """LumbarLabel 视觉标注指南 / VLM visual annotation guide
+============================================================
+
+1. 坐标与模板语义
+- 所有坐标都是原图像素：x 向右增大，y 向下增大；角度单位为度。
+- 模板轮廓有固定质心与上终板角度 template.endplate.angle_deg（无向直线角，wrap 到 [-90, 90]）。
+- 测量变换：p' = (cx, cy) + lam * R(phi_deg) * (p - template.centroid)。
+  cx/cy 是目标椎体中心（模板质心落点），lam 是相对模板的线性缩放，phi_deg 是相对模板的旋转。
+- 目标终板角 = wrap(template.endplate.angle_deg + phi_deg)。sign (+1/-1) 只决定方向箭头朝向。
+- 已有标注：绿色实线 = confirmed；黄色虚线 = draft；候选（candidate）为彩色实线。
+  缺失记录写在图片顶部 notes 与返回元数据 missing 中。
+
+2. 两种候选输入方式
+A. 标准参数：{vertebra, cx, cy, lam, phi_deg, sign?, template_version?, template_source?}
+B. 视觉地标/框：{vertebra, bbox:[x0,y0,x1,y1], endplate_angle_deg?, sign?, template_version?, template_source?}
+   - bbox 是目标椎体在原图中的近似外接框 [左, 上, 右, 下]，要求 x1>x0, y1>y0。
+   - 系统自动计算 cx=(x0+x1)/2, cy=(y0+y1)/2；
+     phi_deg=wrap(endplate_angle_deg - template.endplate.angle_deg)（省略 endplate_angle_deg 时 phi_deg=0）；
+     将模板按 phi_deg 旋转后取外接框尺寸 (tw,th)，再按最小二乘
+     lam=(w*tw + h*th)/(tw*tw + th*th) 拟合目标宽高 w=x1-x0, h=y1-y0，
+     并统一钳位到 [0.15, 8.0]。bbox 与 cx/cy/lam/phi_deg 不要混用。
+- 拿到候选后优先用 adjust_candidate(candidate, dx, dy, scale_factor, rotate_deg) 做相对微调：
+  cx+=dx, cy+=dy, lam=clip(lam*scale_factor, 0.15, 8.0), phi=wrap(phi+rotate_deg)。
+  返回调整后的标准候选与 deltas（含 lam_clamped），不会写盘。
+
+3. 推荐视觉工作流
+步骤 1：get_frame_context(subject, series, frame) 获取图像尺寸、已有标注/缺失、模板列表与邻近已标注帧。
+步骤 2：list_templates(subject, vertebra) / render_template(subject, vertebra) 确认模板变体、角度、面积、
+        bbox 与 version/source；不要凭空猜模板版本。
+步骤 3：首选 render_vertebra(subject, series, frame, vertebra, candidate=..., zoom=3, grid_step=25)
+        获取单椎体工作台：左侧模板轮廓，右侧局部高倍裁剪 + 候选轮廓/质心/方向箭头/原图坐标网格 +
+        参数与已有标注状态。也可用 render_frame(..., candidates=..., auto_crop=True) 看整帧或
+        render_frame(crop_bbox=..., zoom=...) 看局部。
+步骤 4：提出候选：可以用 bbox + endplate_angle_deg 直接表达看到的位置与终板方向，
+        也可以给 cx/cy/lam/phi_deg。若使用 track_from_previous，先看 trusted/low_confidence/untracked：
+        - trusted=true 且低风险：仍需 render 后逐项核对；
+        - low_confidence=true 或 trusted=false：视为可疑，必须视觉核对/调整；
+        - untracked 中的椎体不能直接保存，必须视觉标注或更换锚点帧重试。
+步骤 5：每一轮都必须重新看图（new render）再判断，禁止盲猜或凭空复用上一轮结论。
+        逐项核对清单：
+        [ ] 候选轮廓是否完整落在目标椎体上，无偏移到相邻椎体/软组织；
+        [ ] 前缘、后缘、上终板、下终板是否与骨皮质边缘贴合；
+        [ ] 质心十字是否位于椎体内部合理中心；
+        [ ] 面积/长宽与上下相邻椎体大小是否协调（lam 是否过大/过小）；
+        [ ] 终板方向角/方向箭头是否与上终板走向一致（sign 是否反向）；
+        [ ] 四角是否贴合（避免只对齐中心但旋转/尺度错误）。
+步骤 6：不满足则用 adjust_candidate 做小步微调（如 dx/dy ±2~10px、scale_factor 0.95~1.05、
+        rotate_deg ±2~5）或修正 bbox，然后重新 render_vertebra/render_frame，
+        重复直到满足验收标准。
+步骤 7：验收通过后 save_drafts(...)（或单椎体 save_draft），写入的永远是 draft/source=llm；
+        保存后由桌面端人工确认。除非用户明确要求，不要传 overwrite_confirmed=True；
+        默认拒绝覆盖已确认标注是安全保护。
+步骤 8：确实看不到/出视野/遮挡/模糊/终板不可见/模板失败时用 mark_missing(...) 并给出 reason，
+        不要强行保存错误标注；缺失记录同样是 draft，需人工确认。
+
+4. 安全与诚实原则
+- 不要盲猜；看不清、遮挡、低置信或模板不匹配时明确报告 unsure/无法确定，不要强行保存。
+- 每次保存前必须基于最新一轮叠加图核对；未看过图不要调用 save_drafts。
+- 保留 template_version/template_source；多模板或旧数据版本冲突时显式选择并说明。
+- 只通过 MCP 写入草稿，不自动确认；桌面端 F5 可刷新外部写入。
+- 坐标/角度必须有限数，lam>0；bbox 必须四数且 x1>x0, y1>y0；非法输入应修正而不是绕过。
+
+5. 工具速查
+- 观察：get_frame_context, list_templates, render_template, render_frame, render_vertebra
+- 候选计算：candidate_from_bbox（由 bbox 反推参数）, adjust_candidate（相对微调）
+- 跟踪：track_from_previous（返回 trusted/low_confidence/untracked，不写盘）
+- 写入：save_drafts / save_draft（仅 draft）, mark_missing（缺失草稿）
+- 质检：get_qc_issues
+"""
+
+
+def get_annotation_guide() -> str:
+    """Return the complete visual annotation guide/checklist as plain text."""
+    return ANNOTATION_GUIDE
 
 
 def get_qc_issues(

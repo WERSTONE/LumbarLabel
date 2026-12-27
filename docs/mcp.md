@@ -51,14 +51,19 @@ D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.mcp_server
 | `list_templates` | 列出某椎体的全部模板变体（版本、来源、角度、面积、质心、bbox） |
 | `get_frame_context` | 当前帧尺寸、已有标注/缺失、全部模板摘要、之前最近若干已标注帧 |
 | `render_template` | 渲染单个模板轮廓预览 |
-| `render_frame` | 渲染增强后的帧（自动反相+对比度增强+CLAHE可选+坐标网格），叠加已有标注和候选模板位置，支持 crop/zoom |
-| `save_draft` | 把单个候选参数保存为**草稿**（`review_state="draft"`、`source="llm"`）；默认拒绝覆盖已确认记录 |
-| `save_drafts` | 批量保存多个候选，一次事务只写一次 JSON；重复椎体/已确认冲突会报错；不自动确认 |
+| `render_frame` | 渲染增强后的帧（自动反相+对比度增强+CLAHE可选+坐标网格），叠加已有标注和候选模板位置，支持 crop/zoom、候选 bbox 自动反推参数 |
+| `render_vertebra` | **单椎体视觉工作台**：左侧模板轮廓预览，右侧局部高倍裁剪（候选轮廓 25% padding）+ 候选/质心/方向箭头/原图坐标网格 + 当前参数与已有标注状态；返回单张合成图 + 元数据 |
+| `adjust_candidate` | 对标准候选做相对微调：`dx/dy/scale_factor/rotate_deg`，返回调整后的候选与 deltas（不写盘） |
+| `get_annotation_guide` | 返回完整可读的视觉标注 system prompt/checklist（纯文本），任何客户端可主动获取 |
+| `save_draft` | 把单个候选参数保存为**草稿**（`review_state="draft"`、`source="llm"`）；支持 `cx/cy/lam/phi_deg` 或 `bbox`；默认拒绝覆盖已确认记录 |
+| `save_drafts` | 批量保存多个候选，一次事务只写一次 JSON；候选同样支持 bbox；重复椎体/已确认冲突会报错；不自动确认 |
 | `mark_missing` | 标记某椎体缺失/出视野（带原因与备注）；写入 `review_state="draft"`、`source="llm"`；默认拒绝覆盖已确认记录 |
 | `track_from_previous` | 从最近的前/后已标注帧做局部相似变换跟踪，返回候选与 NCC 置信度（不写盘） |
 | `get_qc_issues` | 扫描可疑标注 |
 
-### render_frame 的候选参数
+### 候选参数（标准参数或视觉 bbox 二选一）
+
+标准参数：
 
 ```json
 {
@@ -72,13 +77,67 @@ D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.mcp_server
 }
 ```
 
-- 坐标是原图像素：x 向右，y 向下
-- `lam` 相对模板的线性缩放；`phi_deg` 相对模板的旋转角
+视觉地标/框（适合 VLM 直接框选，不需要心算 cx/cy/lam/phi）：
+
+```json
+{
+  "vertebra": "L3",
+  "bbox": [210, 490, 330, 590],
+  "endplate_angle_deg": 11.6,
+  "sign": -1,
+  "template_version": 1
+}
+```
+
+bbox 自动反推公式（`candidate_from_bbox` / `_resolve_candidate` 统一实现）：
+
+- `cx = (x0 + x1) / 2`，`cy = (y0 + y1) / 2`
+- `phi_deg = wrap_deg(endplate_angle_deg - template.endplate.angle_deg)`；省略 `endplate_angle_deg` 时 `phi_deg = 0`
+- 将模板轮廓绕自身质心旋转 `phi_deg` 后取轴对齐外接框宽高 `(tw, th)`，目标框宽高 `w = x1 - x0, h = y1 - y0`，
+  按最小二乘拟合 `lam = (w*tw + h*th) / (tw**2 + th**2)`，并统一钳位到 `[0.15, 8.0]`
+- `bbox` 需要 4 个有限数且 `x1 > x0, y1 > y0`；不要和 `cx/cy/lam/phi_deg` 混在同一个候选里
+- 解析后的 `cx/cy/lam/phi_deg` 与输入 `bbox`、`input_mode`、`lam_clamped` 会回显在
+  `render_frame` 的 `meta["candidates"]`、`save_drafts` 的 `results[*]` 与 `render_vertebra` 的 `meta["candidate"]` 中；
+  渲染与保存均使用解析后的最终参数
+
+通用说明：
+
+- 坐标是原图像素：x 向右，y 向下；角度单位为度
+- `lam` 相对模板的线性缩放；`phi_deg` 相对模板的旋转角；目标终板角 = `wrap(template.angle_deg + phi_deg)`
 - `sign` 可选，默认使用模板方向；`template_version` / `template_source` 可选，默认当前激活模板
+- 已有标注：confirmed 绿色实线，draft 黄色虚线，候选为彩色实线；缺失记录写在图片顶部 notes 与返回元数据 `missing`
 - `auto_crop=True` 只根据**候选**模板轮廓自动裁剪并放大（没有候选时才回退到已有标注）
 - 无论是否裁剪/缩放，最终输出尺寸都被 `max_size` 上限限制
-- 已确认标注为绿色实线，草稿为黄色虚线；缺失记录会写在图片顶部提示和返回元数据的 `missing` 字段中
-- 返回 **图片 + JSON 元数据**（`path`、`view_bbox`、`scale`、`grid_step`、`crop_source` 等）
+- 返回 **图片 + JSON 元数据**（`path`、`view_bbox`、`scale`、`grid_step`、`crop_source`、`candidates` 等）
+
+### adjust_candidate 相对微调
+
+```json
+adjust_candidate(
+  candidate={"vertebra": "L3", "cx": 262.6, "cy": 535.8, "lam": 0.351, "phi_deg": 11.6},
+  dx=4, dy=-2, scale_factor=1.03, rotate_deg=-2
+)
+```
+
+- `cx += dx`、`cy += dy`、`lam = clip(lam * scale_factor, 0.15, 8.0)`、`phi_deg = wrap_deg(phi_deg + rotate_deg)`
+- 保留 `template_version` / `template_source` / `sign`，不写盘
+- 返回调整后的标准候选 + `deltas`（包含前后值、实际缩放、`phi_delta_effective`、`lam_clamped`）
+
+### render_vertebra 单椎体视觉工作台
+
+```json
+render_vertebra(
+  subject="0001", series="低剂量X线序列", frame="f0233.jpg", vertebra="L3",
+  candidate={"bbox": [210, 490, 330, 590], "endplate_angle_deg": 11.6},
+  zoom=3, grid_step=25, show_existing=True
+)
+```
+
+- 适合 VLM 精调：左侧模板轮廓预览（版本/角度/面积），右侧该椎体局部高倍裁剪 + 候选轮廓/质心/方向箭头/原图坐标网格
+- 裁剪框基于候选轮廓外接框四周各加 25% padding（钳位到图像边界）
+- 顶部/图内文字显示当前 `cx/cy/lam/phi`、计算终板角/面积、模板信息与已有标注状态
+- 返回单张合成图（最大边不超过 1200px）+ 元数据：`path`、`view_bbox`、`candidate`（解析后的最终参数与 bbox）、`template`、`existing`、`overlays` 等
+- 不传 `candidate` 时会尝试使用该椎体已有标注的 transform 作为起点；两者都没有则报错
 
 ## 推荐视觉标注流程
 
@@ -94,17 +153,54 @@ D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.mcp_server
 5. 对整组候选调用 `save_drafts(subject, series, frame, candidates=[...])`
 6. 回到桌面端人工确认（草稿 -> confirmed）
 
-### B. 首次标注 / 跟踪失效（视觉从零估计）
+### B. 首次标注 / 跟踪失效 / 需要 VLM 直接视觉标注
 
-1. `list_templates(subject)` 或 `get_frame_context(subject, series, frame)`，确认模板变体和图像大小
-2. `render_frame(..., show_existing=False, grid=True)` 查看增强后的整帧
-3. 对每个椎体给出一组初始 `(cx, cy, lam, phi_deg)`
-4. `render_frame(..., candidates=[...], crop_bbox=[x0,y0,x1,y1], zoom=2~3, grid_step=25)` 查看局部放大叠加图
-   或 `auto_crop=True` 自动裁剪
-5. 根据叠加图迭代调整参数（通常 2–3 轮）
-6. 对确认的椎体调用 `save_drafts(...)` / `save_draft(...)`
-7. 无法看到的椎体调用 `mark_missing(...)`
-8. 回到桌面端人工确认
+1. `get_frame_context(subject, series, frame)` + `list_templates(subject)` / `render_template(...)`
+   确认图像大小、模板变体（version/source/角度/面积/bbox）和已有标注
+2. 需要整帧概览时 `render_frame(..., show_existing=False, grid=True)`；需要局部精调时用
+   `render_vertebra(..., vertebra=..., candidate=..., zoom=3, grid_step=25)` 单椎体工作台
+3. 用 `bbox: [x0,y0,x1,y1]` + 可选 `endplate_angle_deg` 表达目标椎体，或直接用 `cx/cy/lam/phi_deg`
+4. 看图逐项核对：轮廓落在椎体上、前/后/上/下缘贴合、质心在椎体内、与相邻椎体大小协调、终板方向合理
+5. 不满足时用 `adjust_candidate(candidate, dx=..., dy=..., scale_factor=..., rotate_deg=...)`
+   小步微调（或修正 bbox），**每一轮都重新 render 并重新看图**，通常 2–3 轮
+6. 验收通过后 `save_drafts(...)` / `save_draft(...)`（始终是 draft）
+7. 无法看到/遮挡/模糊/终板不可见时 `mark_missing(...)`；不确定时报告 unsure，不要强行保存
+8. 回到桌面端人工确认（F5 刷新外部写入）
+
+### 使用 `track_from_previous` 时
+
+- 读取返回的 `trusted` / `low_confidence` / `untracked` / `warnings`
+- `low_confidence=true` 或 `trusted=false` 只是提示，必须视觉核对/调整后才能保存
+- `untracked` 中的椎体不能直接保存，必须视觉标注或换锚点帧重试
+- 即使 `trusted=true`，保存前也要 render 看图核对
+
+## 推荐的 System Prompt 示例（可直接复制给 Claude / GPT / Qwen-VL 等）
+
+```text
+你是 LumbarLabel 的视觉标注助手，通过 MCP 工具在腰椎 X 光片上标注椎体轮廓。
+
+坐标与变换：
+- 坐标均为原图像素，x 向右、y 向下；角度单位为度。
+- 测量变换 p' = (cx, cy) + lam * R(phi_deg) * (p - template.centroid)；
+  cx/cy 是目标椎体中心，lam 是相对模板的线性缩放，phi_deg 是相对模板的旋转；
+  目标终板角 = wrap(template.endplate.angle_deg + phi_deg)，sign 只影响方向箭头朝向。
+- 可用标准候选 {vertebra, cx, cy, lam, phi_deg}，也可用视觉框
+  {vertebra, bbox:[x0,y0,x1,y1], endplate_angle_deg}（由工具自动反推标准参数，二者不要混用）。
+- 相对微调优先用 adjust_candidate(candidate, dx, dy, scale_factor, rotate_deg)。
+
+工作流程：
+1. 先调用 get_annotation_guide，再 get_frame_context / list_templates / render_template 确认上下文和模板。
+2. 用 render_frame 看整帧或 render_vertebra 看单椎体高倍工作台（推荐），根据看到的结构提出 bbox 或参数候选。
+3. 每一轮都必须重新查看最新渲染图，逐项核对：轮廓是否落在目标椎体上；前/后/上/下缘是否贴合骨皮质；
+   质心是否在椎体内；与相邻椎体大小是否协调；终板方向/箭头是否合理。
+4. 不满足用 adjust_candidate 小步微调并重新 render，直到满足验收标准。
+5. 验收后 save_drafts / save_draft 保存草稿（永远只是 draft），由桌面端人工确认。
+6. 看不到/遮挡/模糊/终板不可见/模板失败用 mark_missing 并给出原因；看不清或低置信时明确报告 unsure，不要强行保存。
+7. 除非用户明确要求，不要传 overwrite_confirmed=True；不要盲猜，不要凭空复用上一轮结论。
+8. 使用 track_from_previous 时检查 trusted / low_confidence / untracked，可疑项必须视觉核对，untracked 必须视觉标注。
+```
+
+`mcp_server.py` 里的 `instructions` 已内置上述要点，`get_annotation_guide` 工具返回完整版 checklist。
 
 
 ## 跟踪可靠性与分段策略（实测结论）

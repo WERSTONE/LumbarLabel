@@ -25,32 +25,57 @@ def _image(path: str):
     return Image(path=path)
 
 
-instructions = """LumbarLabel annotation tools.
+instructions = """LumbarLabel visual annotation tools for multimodal models.
 
-Subjects are resolved inside LUMBARLABEL_DATA_ROOT; pass a subject folder name or a path inside that root.
+COORDINATES AND TRANSFORM
+- All coordinates are original-image pixels: x increases to the right, y increases downward; angles are degrees.
+- A measurement maps the template contour by p' = (cx, cy) + lam * R(phi_deg) * (p - template.centroid).
+  cx/cy are the target vertebral-body center (template centroid landing point), lam is linear scale relative
+  to the template, phi_deg is rotation relative to the template. target endplate angle = wrap(template angle + phi_deg).
+  sign (+1/-1) only flips the direction arrow.
+- Existing annotations render green solid = confirmed, yellow dashed = draft; candidates are colored solid lines.
+  Missing records appear in image notes and returned metadata.
 
-Workflow A (recommended when nearby annotations exist):
-1. get_frame_context(message) to inspect image size, existing annotations, missing records, templates.
-2. track_from_previous(subject, series, frame) returns per-vertebra candidates plus confidence/min_confidence/trusted/untracked/warnings (no write). Prefer confirmed anchors; long motion spans should be re-anchored every 20-30 frames or at posture changes.
-3. render_frame(candidates=..., auto_crop=True, grid=True) to inspect the proposals visually.
-4. Adjust low_confidence/trusted=false or visually misplaced vertebrae; any vertebra reported in untracked must be annotated visually (or re-anchored from another frame).
-5. save_drafts(...) to write all accepted candidates as drafts in one transaction.
-6. mark_missing(...) for vertebrae that are truly not visible.
-7. A human must confirm drafts in the desktop app (F5 reloads external MCP writes).
+TWO CANDIDATE INPUT MODES
+A. Standard parameters: {vertebra, cx, cy, lam, phi_deg, optional sign/template_version/template_source}.
+B. Visual box: {vertebra, bbox:[x0,y0,x1,y1], optional endplate_angle_deg, sign/template_version/template_source}.
+   bbox is the approximate target outer box in original pixels (x1>x0, y1>y0). The server derives
+   cx/cy from the box center, phi_deg = wrap(endplate_angle_deg - template.endplate.angle_deg) (0 if omitted),
+   and fits lam from the rotated template bounding box dimensions vs the target box width/height with
+   least squares, clamped to [0.15, 8.0]. Do not mix bbox and cx/cy/lam/phi_deg in one candidate.
+- After any candidate exists, prefer adjust_candidate(candidate, dx, dy, scale_factor, rotate_deg) for relative
+  refinement: cx+=dx, cy+=dy, lam=clip(lam*scale_factor, 0.15, 8.0), phi=wrap(phi+rotate_deg). It returns an
+  adjusted standard candidate plus deltas (no write). Do not make the model recompute all numbers by hand.
 
-Workflow B (no nearby annotation / tracking failed):
-1. list_templates / render_template to learn template shape and variants (template_version + template_source).
-2. render_frame(grid=True, show_existing=False) for an enhanced overview.
-3. Propose (cx, cy, lam, phi_deg, optional sign) for each vertebra; render_frame with candidates and crop_bbox/zoom or auto_crop=True.
-4. Iterate visual feedback until the contour matches the vertebra, then save_draft/save_drafts.
-5. mark_missing for vertebrae outside view/not visible.
+RECOMMENDED VISUAL WORKFLOW (every frame)
+1. get_frame_context(subject, series, frame) to read image size, existing annotations/missing records,
+   templates, and nearby annotated frames.
+2. list_templates / render_template to learn template shape, angle, area, bbox and (version, source).
+   Never guess template versions; select explicit template_version/template_source when variants exist.
+3. render_frame(...) for full-frame/auto-crop overview, or preferably render_vertebra(subject, series, frame,
+   vertebra, candidate=..., zoom=3, grid_step=25) for a single-vertebra visual workbench: template preview on
+   the left, high-magnification local crop with candidate contour/centroid/direction arrow/original-pixel grid
+   and current params + existing status on the right/top. Use bbox+endplate_angle_deg or cx/cy/lam/phi_deg.
+4. If using track_from_previous, inspect trusted/low_confidence/untracked/warnings: low_confidence or
+   trusted=false candidates are only hints and must be visually checked/adjusted; untracked vertebrae must be
+   annotated visually or re-anchored, never saved blindly.
+5. Inspect the rendered image carefully against the checklist: contour sits on the target vertebra (not a
+   neighboring vertebra/soft tissue); anterior/posterior/superior/inferior edges follow the cortex; centroid is
+   inside the vertebral body; size is consistent with adjacent vertebrae; endplate direction/arrow is reasonable.
+6. Refine with adjust_candidate (small dx/dy/scale_factor/rotate_deg) or a corrected bbox, then render again.
+   Every iteration must include a fresh look at the new image; do not guess blindly or reuse stale conclusions.
+7. When the contour fits, call save_drafts(...) (or save_draft) to write drafts (review_state="draft",
+   source="llm"). A human confirms in the desktop app (F5 reloads external MCP writes).
+8. For vertebrae truly not visible/out of view/occluded/blurred/endplate_not_visible/template_fail, call
+   mark_missing(...) with an appropriate reason; do not force-save a bad annotation.
+9. If uncertain or unable to see clearly after refinement, report unsure/low confidence instead of saving.
 
-Rules:
-- Coordinates are original image pixels: x right, y down. lam is linear scale relative to the template; phi_deg is rotation relative to template.
-- Existing confirmed annotations are never overwritten by default; pass overwrite_confirmed=True only when explicitly intended.
-- Missing records written through MCP are drafts too (source=llm); they need confirmation in the desktop app.
-- All existing annotations are rendered green (confirmed) or dashed yellow (draft); missing records are listed in the image notes and metadata.
-- Do not guess template versions: use list_templates / get_frame_context to see (version, source_image, area, angle).
+SAFETY RULES
+- Do not blindly guess. Look at the latest rendered image before every save.
+- Unless the user explicitly requests it, never pass overwrite_confirmed=True; confirmed annotations are protected.
+- All MCP writes are drafts only; missing records are drafts too and need desktop confirmation.
+- Keep template_version/template_source when selected; invalid numbers (non-finite, lam<=0, bad bbox) must be fixed.
+- Call get_annotation_guide() for the complete visual annotation system prompt/checklist at any time.
 """
 server = MCPServer("lumbarlabel", instructions=instructions)
 
@@ -85,6 +110,30 @@ def list_frames(
 def list_templates(subject: str, vertebra: str | None = None) -> dict:
     """List template variants (version, source image, angle, area, centroid, bbox, active flag)."""
     return mcp_ops.list_templates(subject, vertebra)
+
+
+@server.tool()
+def get_annotation_guide() -> str:
+    """Return the full visual annotation guide/checklist (plain text) for any MCP client/model."""
+    return mcp_ops.get_annotation_guide()
+
+
+@server.tool()
+def adjust_candidate(
+    candidate: dict,
+    dx: float = 0.0,
+    dy: float = 0.0,
+    scale_factor: float = 1.0,
+    rotate_deg: float = 0.0,
+) -> dict:
+    """Relatively adjust a standard candidate without writing: cx+=dx, cy+=dy, lam*=scale_factor (clamped 0.15..8), phi_deg+=rotate_deg (wrapped). Returns adjusted candidate + deltas."""
+    return mcp_ops.adjust_candidate(
+        candidate,
+        dx=dx,
+        dy=dy,
+        scale_factor=scale_factor,
+        rotate_deg=rotate_deg,
+    )
 
 
 @server.tool()
@@ -131,10 +180,13 @@ def render_frame(
 ) -> Any:
     """Render enhanced frame with optional grid, existing annotations, and candidate template placements.
 
-    Each candidate is a dict: {vertebra, cx, cy, lam, phi_deg, optional sign/template_version/template_source/color/detail}.
+    Each candidate is a dict: {vertebra, cx, cy, lam, phi_deg, optional sign/template_version/template_source/color/detail}
+    or {vertebra, bbox:[x0,y0,x1,y1], optional endplate_angle_deg, sign, template_version, template_source}.
+    bbox candidates are resolved to cx/cy/lam/phi_deg automatically and echoed in metadata["candidates"].
     Use crop_bbox=[x0,y0,x1,y1] in original pixels or auto_crop=True (crops around candidates only)
     for a zoomed inspection. Output is capped by max_size. Existence/draft/confirmed states are
-    distinguished in the rendered image and returned metadata.
+    distinguished in the rendered image and returned metadata. Prefer render_vertebra for single-vertebra
+    high-magnification visual workbench inspection.
     """
     meta = mcp_ops.render_frame(
         subject,
@@ -156,21 +208,52 @@ def render_frame(
 
 
 @server.tool()
+def render_vertebra(
+    subject: str,
+    series: str,
+    frame: str,
+    vertebra: str,
+    candidate: dict | None = None,
+    template_version: int | None = None,
+    template_source: str | None = None,
+    zoom: float = 3.0,
+    grid_step: float = 25.0,
+    show_existing: bool = True,
+) -> Any:
+    """Render a single-vertebra visual workbench (template preview + zoomed local crop with candidate/centroid/direction/grid/params and existing status). candidate accepts standard params or bbox+endplate_angle_deg; returns image + metadata (path, view_bbox, resolved candidate, template info)."""
+    meta = mcp_ops.render_vertebra(
+        subject,
+        series,
+        frame,
+        vertebra,
+        candidate=candidate,
+        template_version=template_version,
+        template_source=template_source,
+        zoom=zoom,
+        grid_step=grid_step,
+        show_existing=show_existing,
+    )
+    return [_image(meta["path"]), meta]
+
+
+@server.tool()
 def save_draft(
     subject: str,
     series: str,
     frame: str,
     vertebra: str,
-    cx: float,
-    cy: float,
-    lam: float,
-    phi_deg: float,
+    cx: float | None = None,
+    cy: float | None = None,
+    lam: float | None = None,
+    phi_deg: float | None = None,
     sign: int | None = None,
     template_version: int | None = None,
     template_source: str | None = None,
+    bbox: list[float] | None = None,
+    endplate_angle_deg: float | None = None,
     overwrite_confirmed: bool = False,
 ) -> dict:
-    """Save one candidate as an LLM draft (source=llm, review_state=draft); confirmed records are protected."""
+    """Save one candidate as an LLM draft (source=llm, review_state=draft); confirmed records are protected. Accepts either cx/cy/lam/phi_deg or bbox (+ optional endplate_angle_deg)."""
     return mcp_ops.save_draft(
         subject,
         series,
@@ -183,6 +266,8 @@ def save_draft(
         sign=sign,
         template_version=template_version,
         template_source=template_source,
+        bbox=bbox,
+        endplate_angle_deg=endplate_angle_deg,
         source="llm",
         overwrite_confirmed=overwrite_confirmed,
     )
@@ -196,7 +281,7 @@ def save_drafts(
     candidates: list[dict],
     overwrite_confirmed: bool = False,
 ) -> dict:
-    """Save several candidates to a frame as LLM drafts atomically; duplicate vertebrae/confirmed conflicts are rejected."""
+    """Save several candidates to a frame as LLM drafts atomically; each candidate accepts standard params or bbox+endplate_angle_deg; duplicate vertebrae/confirmed conflicts are rejected."""
     return mcp_ops.save_drafts(
         subject,
         series,

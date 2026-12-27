@@ -1,0 +1,407 @@
+from pathlib import Path
+import math
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from lumbarlabel.core import geometry, mcp_ops
+from lumbarlabel.core.models import Template
+from lumbarlabel.core.session import Session
+from lumbarlabel.core.store import scan_subject
+
+
+@pytest.fixture(autouse=True)
+def _tmp_data_root(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("LUMBARLABEL_DATA_ROOT", str(tmp_path))
+    monkeypatch.delenv("LUMBARLABEL_ALLOW_ANY_PATH", raising=False)
+
+
+def _make_subject(tmp_path: Path, width: int = 240, height: int = 200) -> Path:
+    root = tmp_path / "S01"
+    high = root / "高剂量X线"
+    low = root / "低剂量X线序列"
+    high.mkdir(parents=True)
+    low.mkdir(parents=True)
+    Image.fromarray(np.full((height, width), 25, dtype=np.uint8), mode="L").save(
+        high / "R01.jpg"
+    )
+    yy, xx = np.mgrid[0:height, 0:width]
+    pattern = (
+        120 + 50 * np.sin(xx / 9.0) * np.cos(yy / 7.0)
+    ).astype(np.uint8)
+    Image.fromarray(pattern, mode="L").save(low / "f0001.jpg")
+    Image.fromarray(pattern, mode="L").save(low / "f0002.jpg")
+    return root
+
+
+def _save_template(
+    root: Path,
+    vertebra: str = "L3",
+    source: str = "高剂量X线/R01.jpg",
+    version: int = 1,
+) -> Template:
+    session = Session(root)
+    template = Template.build(
+        vertebra,
+        [[20, 20], [70, 20], [70, 80], [20, 80]],
+        [0, 1],
+        source,
+        sign=-1,
+    )
+    template.version = version
+    session.templates[vertebra] = template
+    session.template_variants.setdefault(vertebra, []).append(template)
+    session._persist_templates()
+    return template
+
+
+def test_candidate_from_bbox_unrotated_and_rotated():
+    root_template = Template.build(
+        "L3", [[20, 20], [70, 20], [70, 80], [20, 80]], [0, 1], "R01.jpg", sign=-1
+    )
+    # Template bbox is 50 x 60.  Target box is exactly 2x -> lam == 2.
+    res = mcp_ops.candidate_from_bbox([80, 40, 180, 160], root_template)
+    assert res["cx"] == pytest.approx(130.0)
+    assert res["cy"] == pytest.approx(100.0)
+    assert res["lam"] == pytest.approx(2.0)
+    assert res["phi_deg"] == pytest.approx(0.0)
+    assert res["bbox"] == [80.0, 40.0, 180.0, 160.0]
+    assert res["lam_clamped"] is False
+
+    phi = geometry.wrap_deg(30.0 - root_template.endplate.angle_deg)
+    local = geometry.similarity_apply(
+        root_template.contour_array(),
+        root_template.centroid_array(),
+        (0.0, 0.0),
+        1.0,
+        phi,
+    )
+    low = local.min(axis=0)
+    high = local.max(axis=0)
+    tw, th = float(high[0] - low[0]), float(high[1] - low[1])
+    # Scale rotated template bbox by 2 -> least-squares lam must recover 2.
+    target = [
+        50.0 - tw,
+        40.0 - th,
+        50.0 + tw,
+        40.0 + th,
+    ]
+    shifted = mcp_ops.candidate_from_bbox(
+        target, root_template, endplate_angle_deg=30.0
+    )
+    assert shifted["phi_deg"] == pytest.approx(30.0)
+    assert shifted["lam"] == pytest.approx(2.0, rel=1e-6)
+    assert shifted["cx"] == pytest.approx(50.0)
+    assert shifted["cy"] == pytest.approx(40.0)
+
+    # Non-uniform box uses least-squares width/height fit, then clamps lam.
+    res_nonuniform = mcp_ops.candidate_from_bbox([0, 0, 75, 150], root_template)
+    expected = (75 * 50 + 150 * 60) / (50**2 + 60**2)
+    assert res_nonuniform["lam"] == pytest.approx(expected)
+    huge = mcp_ops.candidate_from_bbox([0, 0, 2000, 2000], root_template)
+    assert huge["lam"] == pytest.approx(8.0)
+    assert huge["lam_clamped"] is True
+
+
+def test_bbox_candidates_render_and_save_with_resolved_metadata(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    _save_template(root)
+    bbox_candidate = {
+        "vertebra": "L3",
+        "bbox": [70, 50, 170, 170],
+        "endplate_angle_deg": 0.0,
+        "template_version": 1,
+    }
+    out = tmp_path / "bbox_render.png"
+    meta = mcp_ops.render_frame(
+        str(root),
+        "low_dose",
+        "f0001",
+        candidates=[bbox_candidate],
+        show_existing=False,
+        grid=False,
+        output_path=str(out),
+    )
+    assert out.exists()
+    assert meta["overlays"][0]["label"] == "L3"
+    meta_candidate = meta["candidates"][0]
+    assert meta_candidate["cx"] == pytest.approx(120.0)
+    assert meta_candidate["cy"] == pytest.approx(110.0)
+    assert meta_candidate["lam"] == pytest.approx(2.0)
+    assert meta_candidate["phi_deg"] == pytest.approx(0.0)
+    assert meta_candidate["bbox"] == [70.0, 50.0, 170.0, 170.0]
+    assert meta_candidate["input_mode"] == "bbox"
+
+    batch = mcp_ops.save_drafts(
+        str(root), "low_dose", "f0001", [bbox_candidate]
+    )
+    assert batch["saved"] == 1
+    row = batch["results"][0]
+    assert row["cx"] == pytest.approx(120.0)
+    assert row["cy"] == pytest.approx(110.0)
+    assert row["lam"] == pytest.approx(2.0)
+    assert row["phi_deg"] == pytest.approx(0.0)
+    assert row["bbox"] == [70.0, 50.0, 170.0, 170.0]
+    assert row["input_mode"] == "bbox"
+    assert row["review_state"] == "draft"
+
+    # save_draft also accepts bbox directly.
+    single = mcp_ops.save_draft(
+        str(root),
+        "low_dose",
+        "f0002",
+        "L3",
+        bbox=[70, 50, 170, 170],
+    )
+    assert single["cx"] == pytest.approx(120.0)
+    assert single["lam"] == pytest.approx(2.0)
+
+    # Persisted measurement already has the resolved transform parameters.
+    store = Session(root).store
+    image = next(s for s in scan_subject(root) if s.kind == "low_dose").images[1]
+    frame = store.load_frame(image, 240, 200)
+    measurement = frame.vertebrae["L3"]
+    assert measurement.transform.cx == pytest.approx(120.0)
+    assert measurement.transform.cy == pytest.approx(110.0)
+    assert measurement.transform.lam == pytest.approx(2.0)
+
+
+def test_adjust_candidate_relative_tuning_and_validation():
+    candidate = {
+        "vertebra": "L3",
+        "cx": 100.0,
+        "cy": 80.0,
+        "lam": 0.5,
+        "phi_deg": 85.0,
+        "sign": -1,
+        "template_version": 2,
+        "template_source": "高剂量X线/R01.jpg",
+    }
+    adjusted = mcp_ops.adjust_candidate(
+        candidate, dx=5.0, dy=-3.0, scale_factor=1.2, rotate_deg=10.0
+    )
+    assert adjusted["vertebra"] == "L3"
+    assert adjusted["cx"] == pytest.approx(105.0)
+    assert adjusted["cy"] == pytest.approx(77.0)
+    assert adjusted["lam"] == pytest.approx(0.6)
+    assert adjusted["phi_deg"] == pytest.approx(-85.0)
+    assert adjusted["sign"] == -1
+    assert adjusted["template_version"] == 2
+    assert adjusted["template_source"] == "高剂量X线/R01.jpg"
+    assert adjusted["deltas"]["dx"] == 5.0
+    assert adjusted["deltas"]["lam_before"] == pytest.approx(0.5)
+    assert adjusted["deltas"]["lam_clamped"] is False
+
+    clamped = mcp_ops.adjust_candidate(candidate, scale_factor=100.0)
+    assert clamped["lam"] == pytest.approx(8.0)
+    assert clamped["deltas"]["lam_clamped"] is True
+    assert clamped["deltas"]["lam_effective_scale"] == pytest.approx(16.0)
+
+    with pytest.raises(ValueError, match="scale_factor"):
+        mcp_ops.adjust_candidate(candidate, scale_factor=0)
+    with pytest.raises(ValueError, match="finite"):
+        mcp_ops.adjust_candidate(candidate, dx=float("nan"))
+    with pytest.raises(ValueError, match="vertebra"):
+        mcp_ops.adjust_candidate({**candidate, "vertebra": "XX"})
+    with pytest.raises(ValueError, match="missing"):
+        mcp_ops.adjust_candidate({"vertebra": "L3", "cx": 1, "cy": 2, "lam": 0.5})
+
+
+def test_render_vertebra_workspace_image_and_metadata(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    _save_template(root)
+    out = tmp_path / "workspace.png"
+    meta = mcp_ops.render_vertebra(
+        str(root),
+        "low_dose",
+        "f0001",
+        "L3",
+        candidate={"bbox": [70, 50, 170, 170]},
+        zoom=3.0,
+        grid_step=25.0,
+        show_existing=True,
+        output_path=str(out),
+    )
+    assert out.exists()
+    assert meta["path"] == str(out)
+    assert meta["vertebra"] == "L3"
+    assert meta["frame"] == "f0001.jpg"
+    assert max(meta["render_size"]) <= 1200
+    with Image.open(out) as im:
+        assert max(im.size) <= 1200
+        assert im.size == tuple(meta["render_size"])
+    # Candidate contour is the 100x120 target box; view adds 25% padding.
+    x0, y0, x1, y1 = meta["view_bbox"]
+    assert x0 == pytest.approx(45.0)
+    assert y0 == pytest.approx(20.0)
+    assert x1 == pytest.approx(195.0)
+    assert y1 == pytest.approx(200.0)
+    assert meta["view_bbox"][2] - meta["view_bbox"][0] == pytest.approx(150.0)
+    assert meta["candidate"]["cx"] == pytest.approx(120.0)
+    assert meta["candidate"]["cy"] == pytest.approx(110.0)
+    assert meta["candidate"]["lam"] == pytest.approx(2.0)
+    assert meta["candidate"]["phi_deg"] == pytest.approx(0.0)
+    assert meta["candidate"]["bbox"] == [70.0, 50.0, 170.0, 170.0]
+    assert meta["template"]["version"] == 1
+    assert meta["template"]["angle_deg"] == pytest.approx(0.0)
+    assert meta["grid_step"] == pytest.approx(25.0)
+    assert meta["existing"] is None
+    assert any("candidate:" in line for line in meta["header_lines"])
+
+    # Existing annotation status is echoed and existing workspace can use its transform.
+    mcp_ops.save_draft(
+        str(root),
+        "low_dose",
+        "f0001",
+        "L3",
+        cx=120,
+        cy=110,
+        lam=2.0,
+        phi_deg=0.0,
+        template_version=1,
+    )
+    existing_meta = mcp_ops.render_vertebra(
+        str(root),
+        "low_dose",
+        "f0001",
+        "L3",
+        output_path=str(tmp_path / "workspace_existing.png"),
+    )
+    assert existing_meta["candidate"]["cx"] == pytest.approx(120.0)
+    assert existing_meta["existing"]["review_state"] == "draft"
+    assert any("existing=draft" in line for line in existing_meta["header_lines"])
+
+    with pytest.raises(ValueError):
+        mcp_ops.render_vertebra(
+            str(root), "low_dose", "f0002", "L4"
+        )
+    with pytest.raises(ValueError, match="zoom"):
+        mcp_ops.render_vertebra(
+            str(root),
+            "low_dose",
+            "f0001",
+            "L3",
+            candidate={"bbox": [70, 50, 170, 170]},
+            zoom=0,
+        )
+    with pytest.raises(ValueError, match="grid_step"):
+        mcp_ops.render_vertebra(
+            str(root),
+            "low_dose",
+            "f0001",
+            "L3",
+            candidate={"bbox": [70, 50, 170, 170]},
+            grid_step=0,
+        )
+
+
+def test_invalid_bbox_angle_and_candidate_errors_are_clear(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    _save_template(root)
+    bad_bboxes = [
+        [10, 10, 10, 50],
+        [10, 10, 50],
+        [10, 10, float("nan"), 50],
+        ["a", 0, 10, 10],
+    ]
+    for bad in bad_bboxes:
+        with pytest.raises(ValueError, match="bbox"):
+            mcp_ops.render_frame(
+                str(root),
+                "low_dose",
+                "f0001",
+                candidates=[{"vertebra": "L3", "bbox": bad}],
+                show_existing=False,
+            )
+        with pytest.raises(ValueError, match="bbox"):
+            mcp_ops.save_drafts(
+                str(root), "low_dose", "f0001", [{"vertebra": "L3", "bbox": bad}]
+            )
+    with pytest.raises(ValueError, match="endplate_angle_deg"):
+        mcp_ops.render_frame(
+            str(root),
+            "low_dose",
+            "f0001",
+            candidates=[
+                {
+                    "vertebra": "L3",
+                    "bbox": [70, 50, 170, 170],
+                    "endplate_angle_deg": float("inf"),
+                }
+            ],
+            show_existing=False,
+        )
+    with pytest.raises(ValueError, match="not both"):
+        mcp_ops.render_frame(
+            str(root),
+            "low_dose",
+            "f0001",
+            candidates=[
+                {
+                    "vertebra": "L3",
+                    "bbox": [70, 50, 170, 170],
+                    "cx": 120,
+                }
+            ],
+            show_existing=False,
+        )
+    with pytest.raises(ValueError, match="not both"):
+        mcp_ops.save_drafts(
+            str(root),
+            "low_dose",
+            "f0001",
+            [
+                {
+                    "vertebra": "L3",
+                    "bbox": [70, 50, 170, 170],
+                    "phi_deg": 10,
+                }
+            ],
+        )
+    with pytest.raises(ValueError):
+        mcp_ops.save_draft(
+            str(root),
+            "low_dose",
+            "f0001",
+            "L3",
+            bbox=[70, 50, 170, 170],
+            phi_deg=10,
+        )
+    # Nothing was written by any failed call.
+    session = Session(root)
+    image = next(s for s in scan_subject(root) if s.kind == "low_dose").images[0]
+    assert not session.store.frame_path(image).exists()
+
+
+def test_annotation_guide_and_new_mcp_tools_registered():
+    guide = mcp_ops.get_annotation_guide()
+    assert isinstance(guide, str) and len(guide) > 500
+    for keyword in (
+        "bbox",
+        "endplate_angle_deg",
+        "adjust_candidate",
+        "render_vertebra",
+        "save_drafts",
+        "mark_missing",
+        "overwrite_confirmed",
+        "trusted",
+        "low_confidence",
+        "untracked",
+    ):
+        assert keyword in guide
+
+    pytest.importorskip("mcp")
+    from lumbarlabel import mcp_server
+
+    tools = mcp_server.server._tool_manager.list_tools()
+    names = {tool.name for tool in tools}
+    assert {
+        "render_vertebra",
+        "adjust_candidate",
+        "get_annotation_guide",
+    } <= names
+    # The guide is also reachable through the registered server tool function.
+    assert mcp_server.get_annotation_guide() == guide
+    assert "adjust_candidate" in mcp_server.instructions
+    assert "bbox" in mcp_server.instructions

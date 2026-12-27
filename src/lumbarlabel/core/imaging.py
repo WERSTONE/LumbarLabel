@@ -439,6 +439,178 @@ def render_template_png(
         "sign": int(sign),
     }
 
+def _wrap_text_lines(
+    draw: ImageDraw.ImageDraw,
+    lines: Sequence[str],
+    font: ImageFont.ImageFont,
+    max_width: float,
+) -> list[str]:
+    wrapped: list[str] = []
+    for raw in lines:
+        text = str(raw)
+        if not text:
+            continue
+        if draw.textlength(text, font=font) <= max_width:
+            wrapped.append(text)
+            continue
+        current = ""
+        for char in text:
+            trial = current + char
+            if current and draw.textlength(trial, font=font) > max_width:
+                wrapped.append(current)
+                current = char
+            else:
+                current = trial
+        if current:
+            wrapped.append(current)
+    return wrapped
+
+
+def render_vertebra_workspace(
+    image_path: Path | str,
+    overlays: Iterable[OverlayShape],
+    *,
+    template_contour,
+    template_centroid,
+    template_angle_deg: float,
+    template_sign: int,
+    template_label: str = "",
+    template_detail: str = "",
+    crop_bbox: Sequence[float] | None = None,
+    zoom: float | None = None,
+    grid: bool = True,
+    grid_step: float | None = 25.0,
+    max_size: int = 1200,
+    enhance: bool = True,
+    invert: bool | None = None,
+    output_path: Path | str | None = None,
+    header_lines: Sequence[str] = (),
+) -> dict:
+    """Compose a single-vertebra visual workspace image.
+
+    The left sidebar shows the template contour preview; the right panel is
+    the zoomed local crop with overlays and original-pixel grid.  Header text
+    carries resolved parameters and existing-annotation status.  The final
+    composite is downscaled if needed so neither dimension exceeds
+    ``max_size``.
+    """
+    image_path = Path(image_path)
+    max_size = max(64, min(4096, int(max_size)))
+    if grid_step is not None:
+        step = float(grid_step)
+        if not math.isfinite(step) or step <= 0:
+            raise ValueError("grid_step must be a positive finite number")
+        grid_step = step
+    if zoom is not None:
+        zoom_f = float(zoom)
+        if not math.isfinite(zoom_f) or zoom_f <= 0:
+            raise ValueError("zoom must be a positive finite number")
+        zoom = zoom_f
+
+    pad = 12
+    gap = 12
+    sidebar_w = min(330, max(170, int(max_size * 0.27)))
+    main_budget = max(80, max_size - sidebar_w - 2 * pad - gap)
+    tpl_size = max(64, min(sidebar_w - 2 * pad, 300))
+    header_font = _font(14)
+
+    with tempfile.TemporaryDirectory(prefix="lumbarlabel_ws_") as temp_dir:
+        temp_path = Path(temp_dir)
+        main_meta = render_annotation_png(
+            image_path,
+            overlays,
+            grid=grid,
+            grid_step=grid_step,
+            crop_bbox=crop_bbox,
+            zoom=zoom,
+            max_size=main_budget,
+            enhance=enhance,
+            invert=invert,
+            output_path=temp_path / "main.png",
+            title="",
+        )
+        render_template_png(
+            template_contour,
+            template_centroid,
+            float(template_angle_deg),
+            int(template_sign),
+            label=template_label,
+            detail=template_detail,
+            output_path=temp_path / "template.png",
+            size=tpl_size,
+        )
+        with Image.open(temp_path / "main.png") as im:
+            main_img = im.convert("RGB")
+        with Image.open(temp_path / "template.png") as im:
+            tpl_img = im.convert("RGB")
+
+    measure_draw = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    wrapped = _wrap_text_lines(
+        measure_draw, header_lines, header_font, max(120, max_size - 2 * pad)
+    )
+    line_h = 19
+    header_h = (len(wrapped) * line_h + 8) if wrapped else 0
+    body_h = max(main_img.height, tpl_img.height)
+    canvas_w = pad * 2 + sidebar_w + gap + main_img.width
+    canvas_h = pad * 2 + header_h + body_h
+    canvas = Image.new("RGB", (max(1, canvas_w), max(1, canvas_h)), (11, 17, 24))
+    draw = ImageDraw.Draw(canvas)
+
+    y_cursor = float(pad)
+    for index, line in enumerate(wrapped):
+        color = (248, 250, 252) if index == 0 else (203, 213, 225)
+        draw.text((pad, y_cursor), line, fill=color, font=header_font)
+        y_cursor += line_h
+
+    body_top = pad + header_h
+    tpl_x = pad + max(0, (sidebar_w - tpl_img.width) // 2)
+    tpl_y = body_top + max(0, (body_h - tpl_img.height) // 2)
+    main_x = pad + sidebar_w + gap
+    main_y = body_top + max(0, (body_h - main_img.height) // 2)
+    draw.rectangle(
+        [pad, body_top, pad + sidebar_w, body_top + body_h],
+        outline=(51, 65, 85),
+        width=1,
+    )
+    draw.rectangle(
+        [main_x - 1, body_top, main_x + main_img.width, body_top + main_img.height + 1],
+        outline=(51, 65, 85),
+        width=1,
+    )
+    canvas.paste(tpl_img, (tpl_x, tpl_y))
+    canvas.paste(main_img, (main_x, main_y))
+
+    if max(canvas.size) > max_size:
+        scale = max_size / float(max(canvas.size))
+        canvas = canvas.resize(
+            (
+                max(1, int(round(canvas.width * scale))),
+                max(1, int(round(canvas.height * scale))),
+            ),
+            Image.Resampling.LANCZOS,
+        )
+
+    if output_path is None:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        output_path = preview_dir() / f"vertebra_{image_path.stem}_{stamp}.png"
+    else:
+        output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(output_path)
+    return {
+        "path": str(output_path),
+        "render_size": [int(canvas.width), int(canvas.height)],
+        "main_render_size": [int(main_img.width), int(main_img.height)],
+        "template_render_size": [int(tpl_img.width), int(tpl_img.height)],
+        "view_bbox": main_meta["view_bbox"],
+        "scale": float(main_meta["scale"]),
+        "grid_step": main_meta["grid_step"],
+        "inverted": bool(main_meta["inverted"]),
+        "overlays": main_meta["overlays"],
+        "header_lines": wrapped,
+    }
+
+
 def load_tracking_image(path: Path | str, *, enhance: bool = True) -> np.ndarray:
     """Load a normalized grayscale frame for tracking (uint8, 0..255)."""
     gray = load_gray(path)
