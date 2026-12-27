@@ -586,6 +586,10 @@ def render_template_atlas(
                 denoise=denoise,
                 output_path=output_path,
                 title=f"template atlas: {len(selected)} templates on {Path(source_rel).name}",
+                notes=[
+                    "ANTERIOR (vertebral bodies) on left; POSTERIOR elements/foramina on right (default orientation)",
+                    "Use this atlas for shape/angle/level order reference only; do not copy coordinates/lam to other frames",
+                ],
             )
             meta.update(
                 {
