@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 import math
 import tempfile
 from pathlib import Path
@@ -69,6 +70,153 @@ def load_gray(path: Path | str) -> np.ndarray:
         return np.asarray(image.convert("L"), dtype=np.float32)
 
 
+def _integer_shift(image: np.ndarray, dx: int, dy: int) -> np.ndarray:
+    """Shift image by integer pixels with edge replication (pure NumPy)."""
+    h, w = image.shape
+    out = np.empty_like(image)
+    if abs(dy) >= h or abs(dx) >= w:
+        return image.copy()
+    ys_src = np.clip(np.arange(h) - dy, 0, h - 1)
+    xs_src = np.clip(np.arange(w) - dx, 0, w - 1)
+    out = image[ys_src][:, xs_src]
+    return out
+
+
+def _phase_shift(ref: np.ndarray, moving: np.ndarray) -> tuple[int, int]:
+    """Estimate integer translation moving->ref via FFT phase correlation."""
+    a = np.asarray(ref, dtype=np.float32)
+    b = np.asarray(moving, dtype=np.float32)
+    if a.shape != b.shape:
+        return 0, 0
+    a = a - a.mean()
+    b = b - b.mean()
+    window = np.outer(np.hanning(a.shape[0]), np.hanning(a.shape[1])).astype(np.float32)
+    fa = np.fft.rfft2(a * window)
+    fb = np.fft.rfft2(b * window)
+    denom = np.abs(fa * np.conj(fb))
+    denom[denom < 1e-6] = 1.0
+    corr = np.fft.irfft2(fa * np.conj(fb) / denom, s=a.shape)
+    y, x = np.unravel_index(int(np.argmax(corr)), corr.shape)
+    h, w = a.shape
+    if y > h // 2:
+        y -= h
+    if x > w // 2:
+        x -= w
+    if abs(x) > w // 4 or abs(y) > h // 4:
+        return 0, 0
+    return int(-x), int(-y)
+
+
+@lru_cache(maxsize=8)
+def _temporal_average_cached(
+    items: tuple[tuple[str, int], ...], target_index: int, window: int
+) -> np.ndarray:
+    paths = [Path(item[0]) for item in items]
+    raw_target = load_gray(paths[target_index])
+    try:
+        import cv2
+
+        def prep(arr):
+            inv = 255.0 - arr if should_invert(arr) else arr
+            norm = cv2.normalize(inv, None, 0, 255, cv2.NORM_MINMAX)
+            return cv2.GaussianBlur(norm, (5, 5), 1.5).astype(np.uint8)
+    except Exception:
+        cv2 = None
+
+        def prep(arr):
+            inv = 255.0 - arr if should_invert(arr) else arr
+            lo, hi = np.percentile(inv, [1.0, 99.0])
+            scaled = (inv - lo) * (255.0 / max(hi - lo, 1.0))
+            img = Image.fromarray(np.clip(scaled, 0, 255).astype(np.uint8))
+            return np.asarray(img.filter(ImageFilter.GaussianBlur(1.5)), dtype=np.uint8)
+
+    ref_prep = prep(raw_target)
+    accumulated = raw_target.astype(np.float32)
+    count = 1
+    start = max(0, target_index - window)
+    end = min(len(paths), target_index + window + 1)
+    for index in range(start, end):
+        if index == target_index:
+            continue
+        try:
+            raw_moving = load_gray(paths[index])
+        except OSError:
+            continue
+        if raw_moving.shape != raw_target.shape:
+            continue
+        aligned = None
+        if cv2 is not None:
+            try:
+                moving_prep = prep(raw_moving)
+                warp = np.eye(2, 3, dtype=np.float32)
+                criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 60, 1e-4)
+                _, warp = cv2.findTransformECC(
+                    ref_prep,
+                    moving_prep,
+                    warp,
+                    cv2.MOTION_EUCLIDEAN,
+                    criteria,
+                    None,
+                    5,
+                )
+                aligned = cv2.warpAffine(
+                    raw_moving,
+                    warp,
+                    (raw_target.shape[1], raw_target.shape[0]),
+                    flags=cv2.INTER_LINEAR + cv2.WARP_INVERSE_MAP,
+                    borderMode=cv2.BORDER_REPLICATE,
+                )
+            except Exception:
+                aligned = None
+        if aligned is None:
+            dx, dy = _phase_shift(ref_prep, prep(raw_moving))
+            aligned = _integer_shift(raw_moving, dx, dy)
+        accumulated += aligned.astype(np.float32)
+        count += 1
+    return accumulated / float(max(count, 1))
+
+
+def temporal_average_gray(
+    paths: Sequence[Path | str], target_index: int, window: int
+) -> np.ndarray:
+    """Average nearby frames aligned to the target frame (image-only denoise)."""
+    if window <= 0 or target_index < 0 or target_index >= len(paths):
+        return load_gray(paths[target_index])
+    start = max(0, target_index - int(window))
+    end = min(len(paths), target_index + int(window) + 1)
+    items = []
+    for index in range(start, end):
+        path = Path(paths[index])
+        try:
+            mtime = path.stat().st_mtime_ns
+        except OSError:
+            mtime = 0
+        items.append((str(path), int(mtime)))
+    local_target = target_index - start
+    return _temporal_average_cached(tuple(items), local_target, int(window))
+
+
+def _source_gray(
+    image_path: Path | str,
+    *,
+    temporal_paths: Sequence[Path | str] | None = None,
+    temporal_index: int = -1,
+    temporal_window: int = 0,
+) -> np.ndarray:
+    if (
+        temporal_paths is not None
+        and temporal_window > 0
+        and 0 <= temporal_index < len(temporal_paths)
+    ):
+        try:
+            return temporal_average_gray(
+                temporal_paths, temporal_index, temporal_window
+            )
+        except Exception:
+            pass
+    return load_gray(image_path)
+
+
 def should_invert(gray: np.ndarray) -> bool:
     """Heuristic polarity detection.
 
@@ -108,7 +256,7 @@ def normalize_display(
     try:  # CLAHE greatly improves low-dose fluoroscopy when OpenCV is present
         import cv2
 
-        clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
+        clahe = cv2.createCLAHE(clipLimit=3.2, tileGridSize=(8, 8))
         arr = clahe.apply(arr)
     except Exception:
         pass
@@ -210,10 +358,18 @@ def render_annotation_png(
     output_path: Path | str | None = None,
     title: str = "",
     notes: Sequence[str] | None = None,
+    temporal_paths: Sequence[Path | str] | None = None,
+    temporal_index: int = -1,
+    temporal_window: int = 0,
 ) -> dict:
     """Render an enhanced frame with optional grid, contour overlays and notes."""
     image_path = Path(image_path)
-    gray = load_gray(image_path)
+    gray = _source_gray(
+        image_path,
+        temporal_paths=temporal_paths,
+        temporal_index=temporal_index,
+        temporal_window=temporal_window,
+    )
     height, width = gray.shape
     display, was_inverted = normalize_display(
         gray, invert=invert, enhance=enhance, denoise=denoise
@@ -505,6 +661,9 @@ def render_vertebra_workspace(
     invert: bool | None = None,
     output_path: Path | str | None = None,
     header_lines: Sequence[str] = (),
+    temporal_paths: Sequence[Path | str] | None = None,
+    temporal_index: int = -1,
+    temporal_window: int = 0,
 ) -> dict:
     """Compose a single-vertebra visual workspace image.
 
@@ -545,9 +704,13 @@ def render_vertebra_workspace(
             zoom=zoom,
             max_size=main_budget,
             enhance=enhance,
+            denoise=denoise,
             invert=invert,
             output_path=temp_path / "main.png",
             title="",
+            temporal_paths=temporal_paths,
+            temporal_index=temporal_index,
+            temporal_window=temporal_window,
         )
         render_template_png(
             template_contour,
@@ -643,6 +806,9 @@ def render_grid_png(
     invert: bool | None = None,
     output_path: Path | str | None = None,
     title: str = "",
+    temporal_paths: Sequence[Path | str] | None = None,
+    temporal_index: int = -1,
+    temporal_window: int = 0,
 ) -> dict:
     """Render a cropped region with a labeled coarse-to-fine grid.
 
@@ -658,7 +824,12 @@ def render_grid_png(
     if rows_i < 1 or rows_i > 12 or cols_i < 1 or cols_i > 12:
         raise ValueError("rows and cols must be between 1 and 12")
     image_path = Path(image_path)
-    gray = load_gray(image_path)
+    gray = _source_gray(
+        image_path,
+        temporal_paths=temporal_paths,
+        temporal_index=temporal_index,
+        temporal_window=temporal_window,
+    )
     height, width = gray.shape
     if bbox is None:
         x0, y0, x1, y1 = 0.0, 0.0, float(width), float(height)

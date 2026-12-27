@@ -202,6 +202,7 @@ def render_frame(
     grid: bool = True,
     enhance: bool = True,
     denoise: bool = True,
+    temporal_window: int | None = None,
     invert: bool | None = None,
     crop_bbox: list[float] | None = None,
     zoom: float | None = None,
@@ -229,6 +230,7 @@ def render_frame(
         grid=grid,
         enhance=enhance,
         denoise=denoise,
+        temporal_window=temporal_window,
         invert=invert,
         crop_bbox=crop_bbox,
         zoom=zoom,
@@ -275,6 +277,7 @@ def render_grid(
     cols: int = 4,
     max_size: int = 900,
     denoise: bool = True,
+    temporal_window: int | None = None,
     title: str = "",
 ) -> Any:
     """Render a coarse-to-fine labeled grid over the frame or a sub-region.
@@ -293,6 +296,7 @@ def render_grid(
         cols=cols,
         max_size=max_size,
         denoise=denoise,
+        temporal_window=temporal_window,
         title=title,
     )
     return [_image(meta["path"]), meta]
@@ -311,6 +315,7 @@ def render_vertebra(
     grid_step: float = 25.0,
     show_existing: bool = True,
     denoise: bool = True,
+    temporal_window: int | None = None,
 ) -> Any:
     """Render a single-vertebra visual workbench (template preview + zoomed local crop with candidate/centroid/direction/grid/params and existing status). candidate accepts standard params or bbox+endplate_angle_deg; returns image + metadata (path, view_bbox, resolved candidate, template info)."""
     meta = mcp_ops.render_vertebra(
@@ -325,6 +330,7 @@ def render_vertebra(
         grid_step=grid_step,
         show_existing=show_existing,
         denoise=denoise,
+        temporal_window=temporal_window,
     )
     return [_image(meta["path"]), meta]
 

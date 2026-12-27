@@ -65,3 +65,24 @@ def test_render_template_png_creates_preview(tmp_path: Path):
     )
     assert out.exists()
     assert meta["render_size"][0] > 0 and meta["render_size"][1] > 0
+
+
+def test_temporal_average_reduces_noise(tmp_path: Path):
+    import numpy as np
+
+    rng = np.random.default_rng(7)
+    base = np.full((64, 64), 100.0)
+    base[20:44, 20:44] = 180.0
+    paths = []
+    for index in range(5):
+        noisy = np.clip(base + rng.normal(0, 25, size=base.shape), 0, 255).astype(np.uint8)
+        path = tmp_path / f"f{index}.png"
+        Image.fromarray(noisy, mode="L").save(path)
+        paths.append(path)
+    target = np.asarray(Image.open(paths[2]), dtype=float)
+    averaged = imaging.temporal_average_gray(paths, 2, 2)
+    assert averaged.shape == base.shape
+    assert float(np.std(averaged - base)) < float(np.std(target - base))
+    # Cached second call returns same result
+    again = imaging.temporal_average_gray(paths, 2, 2)
+    assert np.allclose(averaged, again)

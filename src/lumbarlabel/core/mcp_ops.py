@@ -77,6 +77,12 @@ def resolve_subject(subject: str | Path, data_root: str | Path | None = None) ->
     return candidate
 
 
+def _resolve_temporal_window(entry, value: int | None) -> int:
+    if value is None:
+        return 8 if entry.kind == "low_dose" and entry.count > 1 else 0
+    return max(0, min(30, int(value)))
+
+
 def _resolve_series(root: Path, series: str):
     entries = scan_subject(root)
     for entry in entries:
@@ -660,6 +666,7 @@ def render_grid(
     max_size: int = 900,
     enhance: bool = True,
     denoise: bool = True,
+    temporal_window: int | None = None,
     invert: bool | None = None,
     output_path: str | None = None,
     title: str = "",
@@ -675,6 +682,8 @@ def render_grid(
     root = resolve_subject(subject, data_root)
     entry = _resolve_series(root, series)
     image_path = _resolve_frame(entry, frame)
+    temporal = _resolve_temporal_window(entry, temporal_window)
+    index = entry.images.index(image_path)
     meta = render_grid_png(
         image_path,
         bbox=bbox,
@@ -686,6 +695,9 @@ def render_grid(
         invert=invert,
         output_path=output_path,
         title=title,
+        temporal_paths=entry.images,
+        temporal_index=index,
+        temporal_window=temporal,
     )
     meta.update(
         {
@@ -693,6 +705,7 @@ def render_grid(
             "series": entry.name,
             "frame": image_path.name,
             "frame_stem": image_path.stem,
+            "temporal_window": temporal,
         }
     )
     return meta
@@ -1268,6 +1281,7 @@ def render_frame(
     grid: bool = True,
     enhance: bool = True,
     denoise: bool = True,
+    temporal_window: int | None = None,
     invert: bool | None = None,
     crop_bbox: Sequence[float] | None = None,
     zoom: float | None = None,
@@ -1460,6 +1474,8 @@ def render_frame(
                 state += " ai"
             missing_notes.append(f"missing {level}: {record.reason} [{state}]")
 
+    temporal = _resolve_temporal_window(entry, temporal_window)
+    image_index = entry.images.index(image_path)
     meta = render_annotation_png(
         image_path,
         overlays,
@@ -1474,6 +1490,9 @@ def render_frame(
         output_path=output_path,
         title=title,
         notes=missing_notes,
+        temporal_paths=entry.images,
+        temporal_index=image_index,
+        temporal_window=temporal,
     )
     meta.update(
         {
@@ -1483,6 +1502,7 @@ def render_frame(
             "frame_stem": image_path.stem,
             "frame_status": frame_status(annotation) if show_existing else "hidden",
             "crop_source": crop_source,
+            "temporal_window": temporal,
             "candidates": candidate_meta,
             "missing": (
                 {level: record.to_dict() for level, record in annotation.missing.items()}
@@ -2088,6 +2108,7 @@ def render_vertebra(
     grid: bool = True,
     enhance: bool = True,
     denoise: bool = True,
+    temporal_window: int | None = None,
     invert: bool | None = None,
     output_path: str | None = None,
     data_root: str | None = None,
@@ -2296,6 +2317,8 @@ def render_vertebra(
             f"bbox=[{bbox_text}] endplate_angle_deg={resolved['endplate_angle_deg']}"
         )
 
+    temporal = _resolve_temporal_window(entry, temporal_window)
+    image_index = entry.images.index(image_path)
     workspace = render_vertebra_workspace(
         image_path,
         overlays,
@@ -2318,6 +2341,9 @@ def render_vertebra(
         invert=invert,
         output_path=output_path,
         header_lines=header_lines,
+        temporal_paths=entry.images,
+        temporal_index=image_index,
+        temporal_window=temporal,
     )
     workspace.update(
         {
@@ -2329,6 +2355,7 @@ def render_vertebra(
             "vertebra": vertebra,
             "zoom": zoom_f,
             "grid_step": step_f,
+            "temporal_window": temporal,
             "candidate": {
                 "vertebra": vertebra,
                 "cx": round(float(cx), 4),
@@ -2461,7 +2488,10 @@ D. endplate_angle_deg 也可与 cx/cy/lam 组合代替 phi_deg，表示目标上
   不要把五个椎体都设为同一个 phi_deg，也不要默认所有椎体都与模板同角度。
 - 可调用 render_template_atlas(subject, template_version=1) 查看高剂量源图上的 L1–S1 形状/角度/顺序参考；
   注意源图与目标帧的视野、体位可能不同，只用来理解解剖形态与层级，不要照搬坐标/lam。
-- 低剂量图噪声大时可使用 denoise=True（当前默认）或交换 denoise=False 核对细节；如果整图仍看不清，
+- 低剂量动态序列默认使用多帧时域平均（temporal_window 自动=8：用相邻帧对齐后平均，仅图像、不读标注，
+  对盲测安全），显著降低噪声；首次加载某帧可能需数秒，后续有缓存。运动很快时可减小到 3–5；
+  想看原始单帧传 temporal_window=0；需要对比时把 temporal_window=8 与 0 的图都看一下。
+- denoise=True 当前默认；可交换 denoise=False 核对细节；如果整图仍看不清，
   用 render_grid 逐级定位大结构，不要根据局部噪声纹理猜椎体位置。
 
 5. 安全与诚实原则
@@ -2487,6 +2517,7 @@ D. endplate_angle_deg 也可与 cx/cy/lam 组合代替 phi_deg，表示目标上
 
 7. 工具速查
 - 观察：get_frame_context, list_templates, render_template, render_template_atlas, render_grid, render_frame, render_vertebra
+  （render_grid/render_frame/render_vertebra 都支持 temporal_window 时域平均与 denoise；低剂量默认时域平均=8）
 - 观察定位：render_grid（A1.. 粗/细网格逐级放大，返回每格原图 bbox）, render_frame, render_vertebra, render_template
 - 候选计算：candidate_from_bbox / candidate_from_quad（由 bbox/四角点反推参数）, adjust_candidate（相对微调）
 - 跟踪：track_from_previous（返回 trusted/low_confidence/untracked，不写盘）

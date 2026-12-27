@@ -282,3 +282,7 @@ render_vertebra(
 - 每个椎体的终板角度不同，通常 L1 较正、L5 明显负倾（屈曲/后伸时整体变化但各节趋势保持）；不要给所有椎体同一个 `phi_deg`。
 - `render_template_atlas(subject, template_version=1)` 可看高剂量源图上的 L1–S1 参考形态与相对角度（仅形态参考，不可照搬坐标/lam）。
 - 低剂量图像默认 `denoise=True`；如仍难辨认，使用整帧增强/粗网格定位大结构，再对单个椎体工作台精调，避免在噪声局部图上臆测。
+
+## 低剂量多帧时域平均
+
+`render_grid` / `render_frame` / `render_vertebra` 新增 `temporal_window` 参数：对低剂量序列默认自动使用 `temporal_window=8`（取目标帧前后各 8 帧，经 ECC/相位相关对齐后平均；只使用图像，不读取任何标注，因此盲测安全）。结果带缓存，首帧稍慢但后续快。运动较快时可用 3–5，查看原始帧可传 0；同时可用 `denoise=True/False` 对比。
