@@ -255,3 +255,12 @@ render_vertebra(
 - `edge_score` 参考均值 0.0660、预测均值 0.0668，几乎无区分度
 
 主要限制来自：无 bbox/quad 反推、参数随模板变体尺度变化（L3 active v3 与 v1 相差约 10 倍）、整帧/多候选标签遮挡、没有单椎体工作台、`phi_deg` 是相对角且未在图上说明、缺少验收 checklist。这些已在本轮工具中改进，完整报告见 `scripts/llm_visual_blind_eval.md`。
+
+## 由粗到细网格定位法（推荐用于直接视觉标注）
+
+1. `render_grid(subject, series, frame, rows=4, cols=4)`：整帧增强图 + 标有 `A1..` 的格子，元数据 `cells` 给出每格原图 bbox。
+2. 选包含目标椎体的格子，调用 `render_grid(bbox=cells[id].bbox, rows=4, cols=4)` 放大。
+3. 重复 2–4 级，直到 1–2 个格子（原图约 20–40 px）包住椎体/角点。
+4. 根据格子边界上的原图坐标刻度/格子 bbox 读出四角坐标（约 ±2–5 px），组成送 `quad`（顺序：上-前、上-后、下-后、下-前）。
+5. 把 `quad + template_version + template_source` 传给 `render_vertebra` 检查，用 `adjust_candidate(dx, dy, scale_factor, rotate_deg)` 微调并重新渲染。
+6. 仍看不清就继续细化网格或换裁剪，不要硬保存。

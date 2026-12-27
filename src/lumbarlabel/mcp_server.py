@@ -36,13 +36,21 @@ COORDINATES AND TRANSFORM
 - Existing annotations render green solid = confirmed, yellow dashed = draft; candidates are colored solid lines.
   Missing records appear in image notes and returned metadata.
 
-TWO CANDIDATE INPUT MODES
+CANDIDATE INPUT MODES (choose one per candidate; do not mix)
 A. Standard parameters: {vertebra, cx, cy, lam, phi_deg, optional sign/template_version/template_source}.
 B. Visual box: {vertebra, bbox:[x0,y0,x1,y1], optional endplate_angle_deg, sign/template_version/template_source}.
    bbox is the approximate target outer box in original pixels (x1>x0, y1>y0). The server derives
    cx/cy from the box center, phi_deg = wrap(endplate_angle_deg - template.endplate.angle_deg) (0 if omitted),
    and fits lam from the rotated template bounding box dimensions vs the target box width/height with
-   least squares, clamped to [0.15, 8.0]. Do not mix bbox and cx/cy/lam/phi_deg in one candidate.
+   least squares, clamped to [0.15, 8.0].
+C. Visual quad: {vertebra, quad:[[x,y] x4], optional endplate_angle_deg, sign/template_version/template_source}.
+   Corner order = [superior-anterior, superior-posterior, inferior-posterior, inferior-anterior].
+   Superior/inferior edges estimate endplate direction and lam is fitted to the endplate-aligned template box.
+   This is the recommended way to express a rough visual placement.
+D. endplate_angle_deg may be paired with cx/cy/lam instead of phi_deg (absolute target endplate angle).
+- If a vertebra has multiple template variants, you MUST pass template_version and template_source; the tool
+  raises an error listing available variants otherwise. Never reuse a lam value computed for a high-dose
+  template on a low-dose template (their areas/linear sizes differ greatly).
 - After any candidate exists, prefer adjust_candidate(candidate, dx, dy, scale_factor, rotate_deg) for relative
   refinement: cx+=dx, cy+=dy, lam=clip(lam*scale_factor, 0.15, 8.0), phi=wrap(phi+rotate_deg). It returns an
   adjusted standard candidate plus deltas (no write). Do not make the model recompute all numbers by hand.
@@ -52,10 +60,17 @@ RECOMMENDED VISUAL WORKFLOW (every frame)
    templates, and nearby annotated frames.
 2. list_templates / render_template to learn template shape, angle, area, bbox and (version, source).
    Never guess template versions; select explicit template_version/template_source when variants exist.
-3. render_frame(...) for full-frame/auto-crop overview, or preferably render_vertebra(subject, series, frame,
-   vertebra, candidate=..., zoom=3, grid_step=25) for a single-vertebra visual workbench: template preview on
-   the left, high-magnification local crop with candidate contour/centroid/direction arrow/original-pixel grid
-   and current params + existing status on the right/top. Use bbox+endplate_angle_deg or cx/cy/lam/phi_deg.
+3. COARSE-TO-FINE GRID LOCALISATION (recommended when starting from vision):
+   a) render_grid(subject, series, frame, rows=4, cols=4) returns an enhanced overview with labeled cells A1..
+      and each cell's original-pixel bbox in metadata.
+   b) Pick the cell containing the target vertebra; call render_grid(bbox=that cell's bbox, rows=4, cols=4)
+      to zoom. Repeat 2-4 levels until 1-2 cells (~20-40 original px) cover the vertebral body or a corner.
+   c) Read corner coordinates from the grid borders/labels and cell bboxes, then form a quad (4 corners) or bbox.
+      Do not guess absolute coordinates from a downscaled full frame.
+3b. render_vertebra(subject, series, frame, vertebra, candidate={quad/bbox/...}, zoom=3, grid_step=25) gives a
+   single-vertebra workbench: template preview on the left, high-magnification local crop with candidate
+   contour/centroid/direction arrow/original-pixel grid and current params/status on top. For fine checking set
+   grid_step=10-15. Use quad/bbox candidates or cx/cy/lam/phi_deg.
 4. If using track_from_previous, inspect trusted/low_confidence/untracked/warnings: low_confidence or
    trusted=false candidates are only hints and must be visually checked/adjusted; untracked vertebrae must be
    annotated visually or re-anchored, never saved blindly.
@@ -203,6 +218,37 @@ def render_frame(
         grid_step=grid_step,
         title=title,
         auto_crop=auto_crop,
+    )
+    return [_image(meta["path"]), meta]
+
+
+@server.tool()
+def render_grid(
+    subject: str,
+    series: str,
+    frame: str,
+    bbox: list[float] | None = None,
+    rows: int = 4,
+    cols: int = 4,
+    max_size: int = 900,
+    title: str = "",
+) -> Any:
+    """Render a coarse-to-fine labeled grid over the frame or a sub-region.
+
+    Cells are labeled A1.. and returned in metadata with original-image bboxes.
+    Recursively call render_grid(bbox=chosen_cell.bbox) to zoom in until a
+    single vertebral body or corner occupies a small grid area, then read
+    coordinates from the cell labels and propose quad/bbox/transform candidates.
+    """
+    meta = mcp_ops.render_grid(
+        subject,
+        series,
+        frame,
+        bbox=bbox,
+        rows=rows,
+        cols=cols,
+        max_size=max_size,
+        title=title,
     )
     return [_image(meta["path"]), meta]
 

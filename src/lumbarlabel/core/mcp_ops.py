@@ -23,6 +23,7 @@ from .imaging import (
     load_gray,
     load_tracking_image,
     render_annotation_png,
+    render_grid_png,
     render_template_png,
     render_vertebra_workspace,
 )
@@ -458,6 +459,58 @@ def get_frame_context(
         "next_annotated_frames": following,
         "templates": list_templates(str(root), data_root=str(root.parent))["templates"],
     }
+
+
+def render_grid(
+    subject: str,
+    series: str,
+    frame: str,
+    *,
+    bbox: Sequence[float] | None = None,
+    rows: int = 4,
+    cols: int = 4,
+    max_size: int = 900,
+    enhance: bool = True,
+    invert: bool | None = None,
+    output_path: str | None = None,
+    title: str = "",
+    data_root: str | None = None,
+) -> dict:
+    """Render a coarse-to-fine labeled grid over the whole frame or a sub-region.
+
+    Use the returned ``cells`` list (id -> original-image bbox) to pick a cell
+    and call render_grid again with ``bbox=cell['bbox']`` to zoom in.  Repeat
+    until the target landmark/vertebra fits one or a few cells, then use the
+    cell coordinate labels to propose bbox/quad/transform candidates.
+    """
+    root = resolve_subject(subject, data_root)
+    entry = _resolve_series(root, series)
+    image_path = _resolve_frame(entry, frame)
+    session = Session(root)
+    with Image.open(image_path) as im:
+        width, height = im.size
+    annotation = session.open_image(image_path, width, height)
+    meta = render_grid_png(
+        image_path,
+        bbox=bbox,
+        rows=rows,
+        cols=cols,
+        max_size=max_size,
+        enhance=enhance,
+        invert=invert,
+        output_path=output_path,
+        title=title,
+    )
+    meta.update(
+        {
+            "subject": root.name,
+            "series": entry.name,
+            "frame": image_path.name,
+            "frame_stem": image_path.stem,
+            "frame_status": frame_status(annotation),
+        }
+    )
+    return meta
 
 
 def render_template(
@@ -2156,10 +2209,17 @@ D. endplate_angle_deg 也可与 cx/cy/lam 组合代替 phi_deg，表示目标上
 步骤 1：get_frame_context(subject, series, frame) 获取图像尺寸、已有标注/缺失、模板列表与邻近已标注帧。
 步骤 2：list_templates(subject, vertebra) / render_template(subject, vertebra) 确认模板变体、角度、面积、
         bbox 与 version/source；不要凭空猜模板版本。
-步骤 3：首选 render_vertebra(subject, series, frame, vertebra, candidate=..., zoom=3, grid_step=25)
+步骤 3：定位优先使用“由粗到细网格”：
+        a) render_grid(subject, series, frame, rows=4, cols=4) 看全图带 A1/C3 标签的粗网格；
+        b) 选包含目标椎体的格子，调用 render_grid(bbox=该格 cells[id].bbox, rows=4, cols=4) 继续放大；
+        c) 重复 2–4 级，直到 1–2 个格子刚好包住椎体/目标角点（格子原图尺寸约 20–40 px）；
+        d) 利用格子边界上的原图坐标刻度读角点坐标（可估计到 ±2–5 px），得到四个角点后组成 quad；
+        e) 也可以用 render_grid 定位中心/上下终板两端点后再推 bbox。
+        注意：不要依赖一次猜测绝对坐标；每级都只选格子并重新看图，逐级缩小误差。
+步骤 3b：首选 render_vertebra(subject, series, frame, vertebra, candidate={quad/bbox/参数}, zoom=3, grid_step=25)
         获取单椎体工作台：左侧模板轮廓，右侧局部高倍裁剪 + 候选轮廓/质心/方向箭头/原图坐标网格 +
         参数与已有标注状态。也可用 render_frame(..., candidates=..., auto_crop=True) 看整帧或
-        render_frame(crop_bbox=..., zoom=...) 看局部。
+        render_frame(crop_bbox=..., zoom=...) 看局部。精调可把 grid_step 改为 10–15 看更细网格。
 步骤 4：提出候选：可以用 bbox + endplate_angle_deg 直接表达看到的位置与终板方向，
         也可以给 cx/cy/lam/phi_deg。若使用 track_from_previous，先看 trusted/low_confidence/untracked：
         - trusted=true 且低风险：仍需 render 后逐项核对；
@@ -2195,6 +2255,7 @@ D. endplate_angle_deg 也可与 cx/cy/lam 组合代替 phi_deg，表示目标上
 
 5. 工具速查
 - 观察：get_frame_context, list_templates, render_template, render_frame, render_vertebra
+- 观察定位：render_grid（A1.. 粗/细网格逐级放大，返回每格原图 bbox）, render_frame, render_vertebra, render_template
 - 候选计算：candidate_from_bbox / candidate_from_quad（由 bbox/四角点反推参数）, adjust_candidate（相对微调）
 - 跟踪：track_from_previous（返回 trusted/low_confidence/untracked，不写盘）
 - 写入：save_drafts / save_draft（仅 draft）, mark_missing（缺失草稿）

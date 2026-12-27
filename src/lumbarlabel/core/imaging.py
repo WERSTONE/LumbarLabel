@@ -265,29 +265,36 @@ def render_annotation_png(
         step = float(grid_step) if grid_step else _auto_grid_step(view_w, view_h)
         grid_color = (56, 189, 248, 80)
         grid_font = font_tick
+        label_every = max(1, int(math.ceil(36.0 / max(step * scale, 1e-6))))
         # Vertical lines
         gx = math.ceil(x0 / step) * step
+        tick_index = 0
         while gx <= x1 + 1e-6:
             cx = (gx - x0) * scale
             draw.line([(cx, 0), (cx, out_h)], fill=grid_color, width=1)
-            label = f"{gx:.0f}"
-            bbox = draw.textbbox((0, 0), label, font=grid_font)
-            tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-            if 0 <= cx <= out_w - tw - 4:
-                draw.rectangle([cx + 1, 1, cx + tw + 5, th + 5], fill=(8, 12, 18, 180))
-                draw.text((cx + 3, 2), label, fill=(186, 230, 253), font=grid_font)
+            if tick_index % label_every == 0:
+                label = f"{gx:.0f}"
+                bbox = draw.textbbox((0, 0), label, font=grid_font)
+                tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+                if 0 <= cx <= out_w - tw - 4:
+                    draw.rectangle([cx + 1, 1, cx + tw + 5, th + 5], fill=(8, 12, 18, 180))
+                    draw.text((cx + 3, 2), label, fill=(186, 230, 253), font=grid_font)
             gx += step
+            tick_index += 1
         gy = math.ceil(y0 / step) * step
+        tick_index = 0
         while gy <= y1 + 1e-6:
             cy = (gy - y0) * scale
             draw.line([(0, cy), (out_w, cy)], fill=grid_color, width=1)
-            label = f"{gy:.0f}"
-            bbox = draw.textbbox((0, 0), label, font=grid_font)
-            tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-            if 0 <= cy <= out_h - th - 4:
-                draw.rectangle([1, cy + 1, tw + 5, cy + th + 5], fill=(8, 12, 18, 180))
-                draw.text((3, cy + 2), label, fill=(186, 230, 253), font=grid_font)
+            if tick_index % label_every == 0:
+                label = f"{gy:.0f}"
+                bbox = draw.textbbox((0, 0), label, font=grid_font)
+                tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+                if 0 <= cy <= out_h - th - 4:
+                    draw.rectangle([1, cy + 1, tw + 5, cy + th + 5], fill=(8, 12, 18, 180))
+                    draw.text((3, cy + 2), label, fill=(186, 230, 253), font=grid_font)
             gy += step
+            tick_index += 1
 
     overlay_summaries = []
     for item in overlays:
@@ -610,6 +617,161 @@ def render_vertebra_workspace(
         "inverted": bool(main_meta["inverted"]),
         "overlays": main_meta["overlays"],
         "header_lines": wrapped,
+    }
+
+
+def render_grid_png(
+    image_path: Path | str,
+    *,
+    bbox: Sequence[float] | None = None,
+    rows: int = 4,
+    cols: int = 4,
+    max_size: int = 900,
+    enhance: bool = True,
+    invert: bool | None = None,
+    output_path: Path | str | None = None,
+    title: str = "",
+) -> dict:
+    """Render a cropped region with a labeled coarse-to-fine grid.
+
+    Cell ids are ``A1, A2, ...`` (row letter starting at A, column number
+    starting at 1).  The returned metadata includes each cell's original-image
+    bbox, so a model can pick a cell and call render_grid again with that bbox
+    to zoom in recursively.
+    """
+    if isinstance(rows, bool) or isinstance(cols, bool):
+        raise ValueError("rows and cols must be integers")
+    rows_i = int(rows)
+    cols_i = int(cols)
+    if rows_i < 1 or rows_i > 12 or cols_i < 1 or cols_i > 12:
+        raise ValueError("rows and cols must be between 1 and 12")
+    image_path = Path(image_path)
+    gray = load_gray(image_path)
+    height, width = gray.shape
+    if bbox is None:
+        x0, y0, x1, y1 = 0.0, 0.0, float(width), float(height)
+    else:
+        values = [float(v) for v in bbox]
+        if len(values) != 4 or not all(math.isfinite(v) for v in values):
+            raise ValueError("bbox must contain four finite numbers [x0,y0,x1,y1]")
+        x0, y0, x1, y1 = values
+        x0 = max(0.0, min(float(width), x0))
+        x1 = max(0.0, min(float(width), x1))
+        y0 = max(0.0, min(float(height), y0))
+        y1 = max(0.0, min(float(height), y1))
+        x0, y0, x1, y1 = (
+            float(int(round(x0))),
+            float(int(round(y0))),
+            float(int(round(x1))),
+            float(int(round(y1))),
+        )
+        if x1 <= x0 or y1 <= y0:
+            raise ValueError("bbox is empty after clamping to image bounds")
+    view_w, view_h = x1 - x0, y1 - y0
+    max_size = max(64, min(2048, int(max_size)))
+    scale = min(6.0, float(max_size) / max(view_w, view_h, 1.0))
+    scale = max(0.01, min(scale, float(max_size) / max(view_w, view_h, 1.0)))
+    out_w = max(1, min(max_size, int(round(view_w * scale))))
+    out_h = max(1, min(max_size, int(round(view_h * scale))))
+    display, was_inverted = normalize_display(gray, invert=invert, enhance=enhance)
+    crop = Image.fromarray(display, mode="L").crop((int(x0), int(y0), int(x1), int(y1)))
+    crop = crop.resize((out_w, out_h), Image.Resampling.LANCZOS)
+    canvas = crop.convert("RGB")
+    draw = ImageDraw.Draw(canvas, "RGBA")
+
+    def to_canvas_x(x: float) -> float:
+        return (x - x0) * scale
+
+    def to_canvas_y(y: float) -> float:
+        return (y - y0) * scale
+
+    line_color = (56, 189, 248, 120)
+    for col in range(cols_i + 1):
+        x = x0 + view_w * col / cols_i
+        px = to_canvas_x(x)
+        draw.line([(max(0, px), 0), (min(out_w, px), out_h)], fill=line_color, width=2 if col in (0, cols_i) else 1)
+    for row in range(rows_i + 1):
+        y = y0 + view_h * row / rows_i
+        py = to_canvas_y(y)
+        draw.line([(0, max(0, py)), (out_w, min(out_h, py))], fill=line_color, width=2 if row in (0, rows_i) else 1)
+
+    font_cell = _font(max(14, min(24, int(round(16 * max(scale, 1.0))))))
+    font_tick = _font(11)
+    cells = []
+    for row in range(rows_i):
+        for col in range(cols_i):
+            cell_id = f"{chr(ord('A') + row)}{col + 1}"
+            cell_bbox = [
+                round(x0 + view_w * col / cols_i, 3),
+                round(y0 + view_h * row / rows_i, 3),
+                round(x0 + view_w * (col + 1) / cols_i, 3),
+                round(y0 + view_h * (row + 1) / rows_i, 3),
+            ]
+            cx = (cell_bbox[0] + cell_bbox[2]) / 2.0 - x0
+            cy = (cell_bbox[1] + cell_bbox[3]) / 2.0 - y0
+            px, py = cx * scale, cy * scale
+            text_box = draw.textbbox((0, 0), cell_id, font=font_cell)
+            tw, th = text_box[2] - text_box[0], text_box[3] - text_box[1]
+            draw.rectangle(
+                [px - tw / 2 - 4, py - th / 2 - 3, px + tw / 2 + 4, py + th / 2 + 3],
+                fill=(8, 12, 18, 190),
+                outline=(56, 189, 248, 180),
+                width=1,
+            )
+            draw.text(
+                (px - tw / 2, py - th / 2 - 1),
+                cell_id,
+                fill=(248, 250, 252),
+                font=font_cell,
+            )
+            cells.append(
+                {
+                    "id": cell_id,
+                    "row": row,
+                    "col": col,
+                    "bbox": cell_bbox,
+                }
+            )
+    # Axis coordinate labels at top-left (cell boundary values)
+    for col in range(cols_i + 1):
+        x = x0 + view_w * col / cols_i
+        label = f"{x:.0f}"
+        box = draw.textbbox((0, 0), label, font=font_tick)
+        tw, th = box[2] - box[0], box[3] - box[1]
+        px = to_canvas_x(x)
+        if 0 <= px <= out_w - tw - 3:
+            draw.rectangle([px + 1, out_h - th - 5, px + tw + 4, out_h - 1], fill=(8, 12, 18, 170))
+            draw.text((px + 2, out_h - th - 4), label, fill=(186, 230, 253), font=font_tick)
+    for row in range(rows_i + 1):
+        y = y0 + view_h * row / rows_i
+        label = f"{y:.0f}"
+        box = draw.textbbox((0, 0), label, font=font_tick)
+        tw, th = box[2] - box[0], box[3] - box[1]
+        py = to_canvas_y(y)
+        if 0 <= py <= out_h - th - 3:
+            draw.rectangle([1, py + 1, tw + 5, py + th + 4], fill=(8, 12, 18, 170))
+            draw.text((3, py + 2), label, fill=(186, 230, 253), font=font_tick)
+    if title:
+        box = draw.textbbox((8, 6), title, font=font_tick)
+        draw.rectangle([box[0] - 3, box[1] - 2, box[2] + 3, box[3] + 2], fill=(8, 12, 18, 190))
+        draw.text((8, 6), title, fill=(248, 250, 252), font=font_tick)
+    if output_path is None:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        output_path = preview_dir() / f"grid_{image_path.stem}_{stamp}.png"
+    else:
+        output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(output_path)
+    return {
+        "path": str(output_path),
+        "image_size": [int(width), int(height)],
+        "view_bbox": [x0, y0, x1, y1],
+        "render_size": [out_w, out_h],
+        "scale": float(scale),
+        "rows": rows_i,
+        "cols": cols_i,
+        "cells": cells,
+        "inverted": bool(was_inverted),
     }
 
 

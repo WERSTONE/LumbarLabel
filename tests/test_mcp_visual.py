@@ -526,3 +526,51 @@ def test_candidate_unknown_keys_and_workspace_legend(tmp_path: Path):
     )
     assert any("legend:" in line for line in meta["header_lines"])
     assert max(meta["render_size"]) <= 768
+
+
+def test_render_grid_hierarchical_cells_and_zoom(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    out = tmp_path / "grid.png"
+    meta = mcp_ops.render_grid(
+        str(root),
+        "low_dose",
+        "f0001",
+        rows=4,
+        cols=4,
+        max_size=600,
+        output_path=str(out),
+        title="grid test",
+    )
+    assert out.exists()
+    assert max(meta["render_size"]) <= 600
+    assert meta["rows"] == 4 and meta["cols"] == 4
+    assert len(meta["cells"]) == 16
+    by_id = {cell["id"]: cell for cell in meta["cells"]}
+    assert set(by_id) >= {"A1", "D4"}
+    cell = by_id["B3"]
+    x0, y0, x1, y1 = cell["bbox"]
+    assert 0 <= x0 < x1 <= meta["image_size"][0]
+    assert 0 <= y0 < y1 <= meta["image_size"][1]
+    child = mcp_ops.render_grid(
+        str(root),
+        "low_dose",
+        "f0001",
+        bbox=[x0, y0, x1, y1],
+        rows=2,
+        cols=2,
+        max_size=500,
+    )
+    assert child["view_bbox"] == [x0, y0, x1, y1]
+    assert len(child["cells"]) == 4
+    cell_w = child["cells"][0]["bbox"]
+    assert cell_w[2] - cell_w[0] == pytest.approx((x1 - x0) / 2.0, abs=1e-3)
+    with pytest.raises(ValueError):
+        mcp_ops.render_grid(str(root), "low_dose", "f0001", rows=0)
+    with pytest.raises(ValueError):
+        mcp_ops.render_grid(str(root), "low_dose", "f0001", bbox=[10, 10, 5, 20])
+    # Tool is registered on the MCP server
+    pytest.importorskip("mcp")
+    from lumbarlabel import mcp_server
+
+    names = {tool.name for tool in mcp_server.server._tool_manager.list_tools()}
+    assert {"render_grid", "render_vertebra", "adjust_candidate"}.issubset(names)
