@@ -92,8 +92,15 @@ def track_similarity(
         return {"cx": pcx, "cy": pcy, "lam": plam, "phi_deg": pphi}, 0.0
     yy, xx = np.mgrid[y0:y1, x0:x1]
     dst_all = np.column_stack([xx.ravel(), yy.ravel()]).astype(np.float64)
-    dst_pts = dst_all[mask.ravel()]
-    next_vals = next_image[y0:y1, x0:x1].ravel()[mask.ravel()].astype(np.float32)
+    mask_indices = np.flatnonzero(mask.ravel())
+    # Deterministic spatial subsample: local NCC remains stable, evaluation is
+    # much faster for large vertebrae / full-sequence tracking.
+    max_samples = 420
+    if len(mask_indices) > max_samples:
+        stride = int(math.ceil(len(mask_indices) / max_samples))
+        mask_indices = mask_indices[::stride]
+    dst_pts = dst_all[mask_indices]
+    next_vals = next_image[y0:y1, x0:x1].ravel()[mask_indices].astype(np.float32)
     next_zero = next_vals - float(next_vals.mean())
     next_norm = float(np.sqrt(np.sum(next_zero * next_zero))) + 1e-6
 
