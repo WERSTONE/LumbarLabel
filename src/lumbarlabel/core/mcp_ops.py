@@ -386,6 +386,7 @@ def get_frame_context(
     *,
     data_root: str | None = None,
     previous_lookback: int = 20,
+    include_annotations: bool = True,
 ) -> dict:
     root = resolve_subject(subject, data_root)
     entry = _resolve_series(root, series)
@@ -393,6 +394,29 @@ def get_frame_context(
     session = Session(root)
     with Image.open(image_path) as im:
         width, height = im.size
+    if not include_annotations:
+        return {
+            "subject": root.name,
+            "subject_path": str(root),
+            "series": entry.name,
+            "kind": entry.kind,
+            "frame": image_path.name,
+            "frame_stem": image_path.stem,
+            "frame_index": entry.images.index(image_path) + 1,
+            "frame_count": entry.count,
+            "image_size": [int(width), int(height)],
+            "frame_status": "hidden",
+            "existing_hidden": True,
+            "required_vertebrae": list(VERTEBRAE),
+            "unrecorded": list(VERTEBRAE),
+            "annotations": {},
+            "missing": {},
+            "previous_annotated_frames": [],
+            "next_annotated_frames": [],
+            "templates": list_templates(
+                str(root), data_root=str(root.parent)
+            )["templates"],
+        }
     annotation = session.open_image(image_path, width, height)
     store = session.store
     index = entry.images.index(image_path)
@@ -471,6 +495,7 @@ def render_grid(
     cols: int = 4,
     max_size: int = 900,
     enhance: bool = True,
+    denoise: bool = False,
     invert: bool | None = None,
     output_path: str | None = None,
     title: str = "",
@@ -486,10 +511,6 @@ def render_grid(
     root = resolve_subject(subject, data_root)
     entry = _resolve_series(root, series)
     image_path = _resolve_frame(entry, frame)
-    session = Session(root)
-    with Image.open(image_path) as im:
-        width, height = im.size
-    annotation = session.open_image(image_path, width, height)
     meta = render_grid_png(
         image_path,
         bbox=bbox,
@@ -497,6 +518,7 @@ def render_grid(
         cols=cols,
         max_size=max_size,
         enhance=enhance,
+        denoise=denoise,
         invert=invert,
         output_path=output_path,
         title=title,
@@ -507,7 +529,6 @@ def render_grid(
             "series": entry.name,
             "frame": image_path.name,
             "frame_stem": image_path.stem,
-            "frame_status": frame_status(annotation),
         }
     )
     return meta
@@ -858,6 +879,17 @@ def _resolve_candidate(
         "max_step_scale_pct",
         "max_step_rot_deg",
         "lam_drift_ratio",
+        # read-only metadata accepted when passing previous outputs back in
+        "deltas",
+        "angle_deg",
+        "area_px2",
+        "contour_bbox",
+        "input_mode",
+        "lam_clamped",
+        "lam_raw",
+        "resolution",
+        "template",
+        "warnings",
     }
     unknown = sorted(k for k in candidate if k not in allowed_keys)
     if unknown:
@@ -1071,6 +1103,7 @@ def render_frame(
     show_existing: bool = True,
     grid: bool = True,
     enhance: bool = True,
+    denoise: bool = False,
     invert: bool | None = None,
     crop_bbox: Sequence[float] | None = None,
     zoom: float | None = None,
@@ -1256,11 +1289,12 @@ def render_frame(
             crop_source = "candidates" if candidate_overlays else "existing"
 
     missing_notes = []
-    for level, record in annotation.missing.items():
-        state = record.review_state
-        if str(record.source).lower().startswith("llm"):
-            state += " ai"
-        missing_notes.append(f"missing {level}: {record.reason} [{state}]")
+    if show_existing:
+        for level, record in annotation.missing.items():
+            state = record.review_state
+            if str(record.source).lower().startswith("llm"):
+                state += " ai"
+            missing_notes.append(f"missing {level}: {record.reason} [{state}]")
 
     meta = render_annotation_png(
         image_path,
@@ -1271,6 +1305,7 @@ def render_frame(
         zoom=zoom,
         max_size=max_size,
         enhance=enhance,
+        denoise=denoise,
         invert=invert,
         output_path=output_path,
         title=title,
@@ -1282,12 +1317,14 @@ def render_frame(
             "series": entry.name,
             "frame": image_path.name,
             "frame_stem": image_path.stem,
-            "frame_status": frame_status(annotation),
+            "frame_status": frame_status(annotation) if show_existing else "hidden",
             "crop_source": crop_source,
             "candidates": candidate_meta,
-            "missing": {
-                level: record.to_dict() for level, record in annotation.missing.items()
-            },
+            "missing": (
+                {level: record.to_dict() for level, record in annotation.missing.items()}
+                if show_existing
+                else {}
+            ),
         }
     )
     return meta
@@ -1886,6 +1923,7 @@ def render_vertebra(
     max_size: int = 768,
     grid: bool = True,
     enhance: bool = True,
+    denoise: bool = False,
     invert: bool | None = None,
     output_path: str | None = None,
     data_root: str | None = None,
@@ -1919,8 +1957,8 @@ def render_vertebra(
         width, height = im.size
     annotation = session.open_image(image_path, width, height)
 
-    existing_measurement = annotation.vertebrae.get(vertebra)
-    existing_missing = annotation.missing.get(vertebra)
+    existing_measurement = annotation.vertebrae.get(vertebra) if show_existing else None
+    existing_missing = annotation.missing.get(vertebra) if show_existing else None
     if candidate is not None and not isinstance(candidate, dict):
         raise ValueError("candidate must be an object")
 
@@ -2056,7 +2094,9 @@ def render_vertebra(
             "cannot build a local workspace view"
         )
 
-    if existing_measurement is not None:
+    if not show_existing:
+        existing_text = "existing=hidden"
+    elif existing_measurement is not None:
         existing_text = (
             f"existing={existing_measurement.review_state} "
             f"source={existing_measurement.source} "
@@ -2110,6 +2150,7 @@ def render_vertebra(
         grid_step=step_f,
         max_size=max_size,
         enhance=enhance,
+        denoise=denoise,
         invert=invert,
         output_path=output_path,
         header_lines=header_lines,
@@ -2120,7 +2161,7 @@ def render_vertebra(
             "series": entry.name,
             "frame": image_path.name,
             "frame_stem": image_path.stem,
-            "frame_status": frame_status(annotation),
+            "frame_status": frame_status(annotation) if show_existing else "hidden",
             "vertebra": vertebra,
             "zoom": zoom_f,
             "grid_step": step_f,
@@ -2165,10 +2206,15 @@ def render_vertebra(
                     else None
                 )
             ),
-            "missing": {
-                level: record.to_dict()
-                for level, record in annotation.missing.items()
-            },
+            "missing": (
+                {
+                    level: record.to_dict()
+                    for level, record in annotation.missing.items()
+                }
+                if show_existing
+                else {}
+            ),
+            "existing_hidden": not show_existing,
         }
     )
     return workspace
@@ -2253,7 +2299,12 @@ D. endplate_angle_deg 也可与 cx/cy/lam 组合代替 phi_deg，表示目标上
 - 只通过 MCP 写入草稿，不自动确认；桌面端 F5 可刷新外部写入。
 - 坐标/角度必须有限数，lam>0；bbox 必须四数且 x1>x0, y1>y0；非法输入应修正而不是绕过。
 
-5. 工具速查
+5. 盲测/防泄漏
+- 盲测时 get_frame_context 传 include_annotations=False；render_frame/render_vertebra 传 show_existing=False；
+  此时不会回显已有标注数值/缺失/状态，也不会用已有标注作为候选初值。
+- 低剂量图放大后噪声明显，可传 denoise=True 使用平滑+温和锐化视图；并可与原始增强视图对比。
+
+6. 工具速查
 - 观察：get_frame_context, list_templates, render_template, render_frame, render_vertebra
 - 观察定位：render_grid（A1.. 粗/细网格逐级放大，返回每格原图 bbox）, render_frame, render_vertebra, render_template
 - 候选计算：candidate_from_bbox / candidate_from_quad（由 bbox/四角点反推参数）, adjust_candidate（相对微调）

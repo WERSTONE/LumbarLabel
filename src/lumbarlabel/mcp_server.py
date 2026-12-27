@@ -157,10 +157,19 @@ def get_frame_context(
     series: str,
     frame: str,
     previous_lookback: int = 20,
+    include_annotations: bool = True,
 ) -> dict:
-    """Get image size, existing annotations/missing records, templates, and nearby annotated frames."""
+    """Get image size, existing annotations/missing records, templates, and nearby annotated frames.
+
+    Set include_annotations=False for blind visual annotation/evaluation: current
+    annotations, missing records, status and nearby annotated frames are hidden.
+    """
     return mcp_ops.get_frame_context(
-        subject, series, frame, previous_lookback=previous_lookback
+        subject,
+        series,
+        frame,
+        previous_lookback=previous_lookback,
+        include_annotations=include_annotations,
     )
 
 
@@ -185,6 +194,7 @@ def render_frame(
     show_existing: bool = True,
     grid: bool = True,
     enhance: bool = True,
+    denoise: bool = False,
     invert: bool | None = None,
     crop_bbox: list[float] | None = None,
     zoom: float | None = None,
@@ -211,6 +221,7 @@ def render_frame(
         show_existing=show_existing,
         grid=grid,
         enhance=enhance,
+        denoise=denoise,
         invert=invert,
         crop_bbox=crop_bbox,
         zoom=zoom,
@@ -231,6 +242,7 @@ def render_grid(
     rows: int = 4,
     cols: int = 4,
     max_size: int = 900,
+    denoise: bool = False,
     title: str = "",
 ) -> Any:
     """Render a coarse-to-fine labeled grid over the frame or a sub-region.
@@ -248,6 +260,7 @@ def render_grid(
         rows=rows,
         cols=cols,
         max_size=max_size,
+        denoise=denoise,
         title=title,
     )
     return [_image(meta["path"]), meta]
@@ -265,6 +278,7 @@ def render_vertebra(
     zoom: float = 3.0,
     grid_step: float = 25.0,
     show_existing: bool = True,
+    denoise: bool = False,
 ) -> Any:
     """Render a single-vertebra visual workbench (template preview + zoomed local crop with candidate/centroid/direction/grid/params and existing status). candidate accepts standard params or bbox+endplate_angle_deg; returns image + metadata (path, view_bbox, resolved candidate, template info)."""
     meta = mcp_ops.render_vertebra(
@@ -278,6 +292,7 @@ def render_vertebra(
         zoom=zoom,
         grid_step=grid_step,
         show_existing=show_existing,
+        denoise=denoise,
     )
     return [_image(meta["path"]), meta]
 

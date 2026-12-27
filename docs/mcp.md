@@ -264,3 +264,9 @@ render_vertebra(
 4. 根据格子边界上的原图坐标刻度/格子 bbox 读出四角坐标（约 ±2–5 px），组成送 `quad`（顺序：上-前、上-后、下-后、下-前）。
 5. 把 `quad + template_version + template_source` 传给 `render_vertebra` 检查，用 `adjust_candidate(dx, dy, scale_factor, rotate_deg)` 微调并重新渲染。
 6. 仍看不清就继续细化网格或换裁剪，不要硬保存。
+
+## 盲测/盲标与去噪
+
+- 盲测时请传 `get_frame_context(..., include_annotations=False)`，并调用 `render_frame(..., show_existing=False)` / `render_vertebra(..., show_existing=False)`；此时已有标注、缺失记录、状态与最近标注帧都会被隐藏，`render_vertebra` 不再回退使用已有标注。
+- 低剂量放大后噪声明显，可给 `render_grid` / `render_frame` / `render_vertebra` 传 `denoise=True`（高斯平滑 + 温和锐化），在精调时对比原始与去噪视图。
+- `render_grid` 返回格子集合 `cells`，可用选中格子的 `bbox` 递归调用 `render_grid` 放大；每级格子边界带原图坐标刻度。

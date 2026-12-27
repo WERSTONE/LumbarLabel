@@ -93,6 +93,7 @@ def normalize_display(
     gray: np.ndarray,
     invert: bool | None = None,
     enhance: bool = True,
+    denoise: bool = False,
 ) -> tuple[np.ndarray, bool]:
     arr = np.asarray(gray, dtype=np.float32)
     inv = should_invert(arr) if invert is None else bool(invert)
@@ -112,8 +113,14 @@ def normalize_display(
     except Exception:
         pass
     img = Image.fromarray(arr, mode="L")
+    if denoise:
+        img = img.filter(ImageFilter.GaussianBlur(radius=1.1))
     img = ImageEnhance.Contrast(img).enhance(1.25)
-    img = img.filter(ImageFilter.UnsharpMask(radius=2, percent=40, threshold=4))
+    img = img.filter(
+        ImageFilter.UnsharpMask(
+            radius=2, percent=24 if denoise else 40, threshold=4
+        )
+    )
     return np.asarray(img, dtype=np.uint8), inv
 
 
@@ -198,6 +205,7 @@ def render_annotation_png(
     zoom: float | None = None,
     max_size: int = 1200,
     enhance: bool = True,
+    denoise: bool = False,
     invert: bool | None = None,
     output_path: Path | str | None = None,
     title: str = "",
@@ -207,7 +215,9 @@ def render_annotation_png(
     image_path = Path(image_path)
     gray = load_gray(image_path)
     height, width = gray.shape
-    display, was_inverted = normalize_display(gray, invert=invert, enhance=enhance)
+    display, was_inverted = normalize_display(
+        gray, invert=invert, enhance=enhance, denoise=denoise
+    )
 
     max_size = max(32, min(4096, int(max_size)))
     if crop_bbox is not None:
@@ -491,6 +501,7 @@ def render_vertebra_workspace(
     grid_step: float | None = 25.0,
     max_size: int = 1200,
     enhance: bool = True,
+    denoise: bool = False,
     invert: bool | None = None,
     output_path: Path | str | None = None,
     header_lines: Sequence[str] = (),
@@ -628,6 +639,7 @@ def render_grid_png(
     cols: int = 4,
     max_size: int = 900,
     enhance: bool = True,
+    denoise: bool = False,
     invert: bool | None = None,
     output_path: Path | str | None = None,
     title: str = "",
@@ -673,7 +685,9 @@ def render_grid_png(
     scale = max(0.01, min(scale, float(max_size) / max(view_w, view_h, 1.0)))
     out_w = max(1, min(max_size, int(round(view_w * scale))))
     out_h = max(1, min(max_size, int(round(view_h * scale))))
-    display, was_inverted = normalize_display(gray, invert=invert, enhance=enhance)
+    display, was_inverted = normalize_display(
+        gray, invert=invert, enhance=enhance, denoise=denoise
+    )
     crop = Image.fromarray(display, mode="L").crop((int(x0), int(y0), int(x1), int(y1)))
     crop = crop.resize((out_w, out_h), Image.Resampling.LANCZOS)
     canvas = crop.convert("RGB")
