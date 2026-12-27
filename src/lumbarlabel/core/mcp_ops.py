@@ -1375,6 +1375,377 @@ def propose_chain_from_seed(
     }
 
 
+def propose_chain_from_seeds(
+    subject: str,
+    series: str,
+    frame: str,
+    seeds: Sequence[dict],
+    *,
+    template_version: int | None = None,
+    template_source: str | None = None,
+    data_root: str | None = None,
+) -> dict:
+    """Propose rough placements for all vertebrae from two or more seed candidates.
+
+    Fits a similarity transform from template source coordinates (seed
+    template centroids) to the seed target centroids and fits a linear
+    per-level rotation trend from the seed phi values. Only templates are read;
+    frame annotations are never accessed (blind-safe). Always verify/adjust the
+    proposals visually — posture changes are non-rigid and angles may differ.
+    """
+    if not seeds:
+        raise ValueError("seeds must not be empty")
+    root = resolve_subject(subject, data_root)
+    entry = _resolve_series(root, series)
+    image_path = _resolve_frame(entry, frame)
+    session = Session(root)
+    resolved_seeds: list[tuple[str, dict, Template]] = []
+    for index, seed in enumerate(seeds):
+        if not isinstance(seed, dict):
+            raise ValueError(f"seed {index} must be an object")
+        level = str(seed.get("vertebra", ""))
+        if level not in VERTEBRAE:
+            raise ValueError(f"seed {index} has invalid vertebra: {level!r}")
+        tpl = _pick_template(
+            session,
+            level,
+            seed.get("template_version", template_version),
+            seed.get("template_source", template_source),
+        )
+        resolved = _resolve_candidate(
+            seed, tpl, context=f"seed {index} ({level})"
+        )
+        resolved_seeds.append((level, resolved, tpl))
+    if not resolved_seeds:
+        raise ValueError("no usable seeds")
+    source_image = resolved_seeds[0][2].source_image
+    resolved_seeds = [
+        item for item in resolved_seeds if item[2].source_image == source_image
+    ]
+    if not resolved_seeds:
+        raise ValueError("seeds must share the same template source_image")
+
+    # Fit similarity mapping template source coordinates -> target coordinates.
+    source_pts = np.array([item[2].centroid for item in resolved_seeds], dtype=float)
+    target_pts = np.array(
+        [[item[1]["cx"], item[1]["cy"]] for item in resolved_seeds], dtype=float
+    )
+    if len(resolved_seeds) >= 2:
+        # Procrustes/least-squares similarity: dst = lam R src + t
+        src_c = source_pts.mean(axis=0)
+        dst_c = target_pts.mean(axis=0)
+        src_centered = source_pts - src_c
+        dst_centered = target_pts - dst_c
+        denominator = float(np.sum(src_centered * src_centered))
+        if denominator < 1e-9:
+            raise ValueError("seed template centroids are degenerate")
+        # complex / 2D similarity fit
+        a = float(
+            np.sum(
+                src_centered[:, 0] * dst_centered[:, 0]
+                + src_centered[:, 1] * dst_centered[:, 1]
+            )
+            / denominator
+        )
+        b = float(
+            np.sum(
+                src_centered[:, 0] * dst_centered[:, 1]
+                - src_centered[:, 1] * dst_centered[:, 0]
+            )
+            / denominator
+        )
+        fit_rot = np.array([[a, -b], [b, a]])
+
+        def map_center(point: Sequence[float]) -> list[float]:
+            delta = np.asarray(point, dtype=float) - src_c
+            mapped = fit_rot @ delta + dst_c
+            return [float(mapped[0]), float(mapped[1])]
+
+        scale_fit = math.hypot(a, b)
+    else:
+        level, resolved, template = resolved_seeds[0]
+        seed_c = np.asarray(template.centroid, dtype=float)
+        target_c = np.array([resolved["cx"], resolved["cy"]], dtype=float)
+        phi_rad = math.radians(float(resolved["phi_deg"]))
+        rot = np.array(
+            [
+                [math.cos(phi_rad), -math.sin(phi_rad)],
+                [math.sin(phi_rad), math.cos(phi_rad)],
+            ]
+        ) * float(resolved["lam"])
+
+        def map_center(point: Sequence[float]) -> list[float]:
+            mapped = rot @ (np.asarray(point, dtype=float) - seed_c) + target_c
+            return [float(mapped[0]), float(mapped[1])]
+
+        scale_fit = float(resolved["lam"])
+
+    # Linear trend for phi across vertebral levels from the seed rotations.
+    seed_levels = [VERTEBRAE.index(level) for level, _, _ in resolved_seeds]
+    seed_phis = [float(item[1]["phi_deg"]) for item in resolved_seeds]
+    if len(set(seed_levels)) >= 2:
+        coeffs = np.polyfit(np.array(seed_levels, float), np.array(seed_phis, float), 1)
+
+        def predict_phi(level: str) -> float:
+            level_index = VERTEBRAE.index(level)
+            return float(geometry.wrap_deg(coeffs[0] * level_index + coeffs[1]))
+    else:
+        constant_phi = float(sum(seed_phis) / len(seed_phis))
+
+        def predict_phi(level: str) -> float:
+            return constant_phi
+
+    candidates = []
+    skipped = []
+    seed_by_level = {level: resolved for level, resolved, _ in resolved_seeds}
+    for level in VERTEBRAE:
+        variants = session.template_variants_for(level)
+        same_source = [item for item in variants if item.source_image == source_image]
+        if not same_source:
+            skipped.append(level)
+            continue
+        template = next(
+            (item for item in same_source if item.version == resolved_seeds[0][2].version),
+            same_source[0],
+        )
+        if level in seed_by_level:
+            seed = seed_by_level[level]
+            candidates.append(
+                {
+                    "vertebra": level,
+                    "cx": round(float(seed["cx"]), 4),
+                    "cy": round(float(seed["cy"]), 4),
+                    "lam": round(float(seed["lam"]), 6),
+                    "phi_deg": round(float(seed["phi_deg"]), 4),
+                    "angle_deg": round(
+                        float(
+                            geometry.wrap_deg(
+                                template.endplate.angle_deg + seed["phi_deg"]
+                            )
+                        ),
+                        4,
+                    ),
+                    "sign": int(seed["sign"]),
+                    "template_version": int(template.version),
+                    "template_source": template.source_image,
+                    "input_mode": "chain_seed",
+                    "is_seed": True,
+                }
+            )
+            continue
+        center = map_center(template.centroid)
+        phi_deg = predict_phi(level)
+        candidates.append(
+            {
+                "vertebra": level,
+                "cx": round(center[0], 4),
+                "cy": round(center[1], 4),
+                "lam": round(float(scale_fit), 6),
+                "phi_deg": round(float(phi_deg), 4),
+                "angle_deg": round(
+                    float(
+                        geometry.wrap_deg(
+                            template.endplate.angle_deg + phi_deg
+                        )
+                    ),
+                    4,
+                ),
+                "sign": int(template.endplate.sign),
+                "template_version": int(template.version),
+                "template_source": template.source_image,
+                "input_mode": "chain_seeds",
+                "is_seed": False,
+            }
+        )
+    return {
+        "found": bool(candidates),
+        "subject": root.name,
+        "series": entry.name,
+        "frame": image_path.name,
+        "source_image": source_image,
+        "seeds": [level for level, _, _ in resolved_seeds],
+        "candidates": candidates,
+        "skipped": skipped,
+        "note": (
+            "proposed by fitting template atlas coordinates to >=2 seed placements and "
+            "a linear angle trend; posture is non-rigid — render and refine every vertebra"
+        ),
+    }
+
+
+def render_candidate_sweep(
+    subject: str,
+    series: str,
+    frame: str,
+    vertebra: str,
+    *,
+    candidate: dict,
+    angle_offsets: Sequence[float] = (-15.0, 0.0, 15.0),
+    scale_factors: Sequence[float] = (0.92, 1.0, 1.08),
+    temporal_window: int | None = None,
+    denoise: bool = True,
+    grid: bool = False,
+    grid_step: float | None = 25.0,
+    tile_size: int = 300,
+    max_size: int = 1100,
+    output_path: str | None = None,
+    data_root: str | None = None,
+) -> dict:
+    """Render a contact sheet of angle/scale variants of a candidate for visual selection.
+
+    Each tile uses the same crop/scale and shows one variant with its global
+    endplate angle and lam; choose the best tile id and use its candidate.
+    """
+    if vertebra not in VERTEBRAE:
+        raise ValueError(f"unknown vertebra: {vertebra}")
+    if not isinstance(candidate, dict):
+        raise ValueError("candidate must be an object")
+    if not angle_offsets or len(angle_offsets) * len(scale_factors) > 16:
+        raise ValueError("too many sweep variants (max 16)")
+    root = resolve_subject(subject, data_root)
+    entry = _resolve_series(root, series)
+    image_path = _resolve_frame(entry, frame)
+    session = Session(root)
+    with Image.open(image_path) as im:
+        width, height = im.size
+    cand = dict(candidate)
+    cand["vertebra"] = vertebra
+    template = _pick_template(
+        session,
+        vertebra,
+        cand.get("template_version"),
+        cand.get("template_source"),
+    )
+    base_resolved = _resolve_candidate(cand, template, context=f"candidate ({vertebra})")
+    base = {
+        "vertebra": vertebra,
+        "cx": base_resolved["cx"],
+        "cy": base_resolved["cy"],
+        "lam": base_resolved["lam"],
+        "phi_deg": base_resolved["phi_deg"],
+        "sign": base_resolved["sign"],
+        "template_version": int(template.version),
+        "template_source": template.source_image,
+    }
+    temporal = _resolve_temporal_window(entry, temporal_window)
+    image_index = entry.images.index(image_path)
+    variants = []
+    for angle_offset in angle_offsets:
+        for scale_factor in scale_factors:
+            adjusted = adjust_candidate(
+                base,
+                scale_factor=float(scale_factor),
+                rotate_deg=float(angle_offset),
+            )
+            variants.append((float(angle_offset), float(scale_factor), adjusted))
+    # Union bbox of all variants, same crop for every tile
+    contours = []
+    for _, _, variant in variants:
+        contours.append(
+            geometry.similarity_apply(
+                template.contour_array(),
+                template.centroid_array(),
+                (variant["cx"], variant["cy"]),
+                variant["lam"],
+                variant["phi_deg"],
+            )
+        )
+    all_pts = np.vstack(contours)
+    low = all_pts.min(axis=0)
+    high = all_pts.max(axis=0)
+    pad = max(8.0, 0.28 * max(float(high[0] - low[0]), float(high[1] - low[1])))
+    crop_bbox = [
+        max(0.0, float(low[0]) - pad),
+        max(0.0, float(low[1]) - pad),
+        min(float(width), float(high[0]) + pad),
+        min(float(height), float(high[1]) + pad),
+    ]
+    tiles_meta = []
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="lumbarlabel_sweep_") as temp_dir:
+        temp = Path(temp_dir)
+        cards = []
+        for index, (angle_offset, scale_factor, variant) in enumerate(variants):
+            contour_pts = geometry.similarity_apply(
+                template.contour_array(),
+                template.centroid_array(),
+                (variant["cx"], variant["cy"]),
+                variant["lam"],
+                variant["phi_deg"],
+            )
+            angle = geometry.wrap_deg(
+                float(template.endplate.angle_deg) + float(variant["phi_deg"])
+            )
+            overlay = OverlayShape(
+                label="",
+                contour=contour_pts,
+                centroid=(variant["cx"], variant["cy"]),
+                angle_deg=float(angle),
+                sign=int(variant["sign"]),
+                color="#f43f5e",
+                detail="",
+                width=2.6,
+            )
+            tile_path = temp / f"tile_{index}.png"
+            render_annotation_png(
+                image_path,
+                [overlay],
+                grid=grid,
+                grid_step=grid_step,
+                crop_bbox=crop_bbox,
+                max_size=tile_size,
+                enhance=True,
+                denoise=denoise,
+                output_path=tile_path,
+                temporal_paths=entry.images,
+                temporal_index=image_index,
+                temporal_window=temporal,
+            )
+            tile_id = f"T{index + 1}"
+            label = (
+                f"{tile_id} angle={angle:+.1f} lam={variant['lam']:.3f} "
+                f"dphi={angle_offset:+.1f} x{scale_factor:.2f}"
+            )
+            cards.append((str(tile_path), label))
+            tiles_meta.append(
+                {
+                    "tile_id": tile_id,
+                    "angle_deg": round(float(angle), 4),
+                    "angle_offset_deg": float(angle_offset),
+                    "scale_factor": float(scale_factor),
+                    "candidate": {
+                        "vertebra": vertebra,
+                        **variant,
+                    },
+                }
+            )
+        sheet = render_contact_sheet(
+            cards,
+            columns=min(len(scale_factors), len(variants)),
+            tile_size=tile_size,
+            max_size=max_size,
+            output_path=output_path,
+            title=f"{vertebra} candidate sweep (same crop)",
+        )
+    sheet.update(
+        {
+            "subject": root.name,
+            "series": entry.name,
+            "frame": image_path.name,
+            "vertebra": vertebra,
+            "tiles": tiles_meta,
+            "candidate": base,
+            "template": _template_details(
+                root, template, active=False
+            ),
+            "temporal_window": temporal,
+            "note": "choose the best-fitting tile_id, then feed its candidate back to render_vertebra/adjust_candidate",
+        }
+    )
+    return sheet
+
+
 def _conflict_for(annotation: FrameAnnotation, vertebra: str) -> str | None:
     measurement = annotation.vertebrae.get(vertebra)
     if measurement is not None and measurement.review_state == "confirmed":
@@ -2594,8 +2965,11 @@ D. endplate_angle_deg 也可与 cx/cy/lam 组合代替 phi_deg，表示目标上
 步骤 4：提出候选：可以用 bbox/quad（推荐 quad 直接描述四个角点）或 cx/cy/lam/phi_deg。
         如果已经确定了一个较可靠的椎体（如 L3），可调用 propose_chain_from_seed(该椎体的 candidate)
         一次性得到其他椎体的粗略初始位置（根据模板 atlas 的相对布局自动保持腰椎曲度/间距，盲标安全）；
-        注意目标帧的屈曲姿态会让各节段旋转/尺度与源图不同，必须逐个渲染并调整角度/边缘，
-        不可把 chain 结果直接当真值。
+        如果能确定 2 个较可靠椎体（例如 L3+L4 或 L2+L4），优先调用 propose_chain_from_seeds(seeds=[...])：
+        它会用两个以上种子拟合整体相似变换，并把种子的 phi 线性外推为各节段角度趋势，
+        通常比单种子更好地恢复曲度和角度渐变；无论哪种 chain，都必须逐个渲染核对调整，不能照抄。
+        当某椎体的角度/大小拿不准时，可用 render_candidate_sweep(vertebra, candidate, angle_offsets=[-15,0,15],
+        scale_factors=[0.92,1.0,1.08]) 生成同裁剪的候选拼图，直接选最贴合的 tile_id，再继续 adjust_candidate。
         若使用 track_from_previous，先看 trusted/low_confidence/untracked：
         - trusted=true 且低风险：仍需 render 后逐项核对；
         - low_confidence=true 或 trusted=false：视为可疑，必须视觉核对/调整；
@@ -2658,7 +3032,8 @@ D. endplate_angle_deg 也可与 cx/cy/lam 组合代替 phi_deg，表示目标上
   （render_grid/render_frame/render_vertebra 都支持 temporal_window 时域平均与 denoise；低剂量默认时域平均=8）
 - 观察定位：render_grid（A1.. 粗/细网格逐级放大，返回每格原图 bbox）, render_frame, render_vertebra, render_template
 - 候选计算：candidate_from_bbox / candidate_from_quad（由 bbox/四角点反推参数）, adjust_candidate（相对微调）
-- 链式初值：propose_chain_from_seed（从一个可靠椎体按模板 atlas 相对几何推出其余椎体粗位置）
+- 链式初值：propose_chain_from_seed / propose_chain_from_seeds（从 1 个或 2+ 可靠椎体按模板 atlas 相对几何拟合整条脊柱粗位置与角度趋势）
+- 候选对比：render_candidate_sweep（同裁剪角度/尺度候选拼图，返回每个 tile 的 candidate）
 - 跟踪：track_from_previous（返回 trusted/low_confidence/untracked，不写盘）
 - 写入：save_drafts / save_draft（仅 draft）, mark_missing（缺失草稿）
 - 质检：get_qc_issues

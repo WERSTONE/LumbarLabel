@@ -290,3 +290,9 @@ render_vertebra(
 ## 单椎体种子推导全链初始位置
 
 `propose_chain_from_seed(subject, series, frame, vertebra, candidate=...)`：如果某个椎体（例如 L3）已有较可靠候选，可利用模板 atlas 中同一源图上的相对位置，经该候选的相似变换推导其余椎体的粗略初始位置（保持脊柱曲度/间距，只读模板不读帧标注，盲测安全）。目标帧屈曲时各节段旋转/尺度仍与源图不同，必须逐个渲染核对调整，不能直接当真值。
+
+## 多种子链式初值与角度/尺度候选拼图
+
+- `propose_chain_from_seed`：一个可靠椎体按模板 atlas 相对几何生成整链粗位置。
+- `propose_chain_from_seeds`：2 个以上可靠椎体（如 L3+L4）拟合相似变换，并用种子 phi 线性外推各节段角度趋势（都只读模板、盲测安全）。任何链式结果都必须逐个渲染核对调整。
+- `render_candidate_sweep`：对同一候选按 `angle_offsets` 与 `scale_factors` 生成同裁剪的 contact sheet，每个 tile 标注 `angle/lam/dphi/scale` 并返回对应 `candidate`；模型选最佳 tile 后继续用 `adjust_candidate` 微调。适合解决逐节终板倾角和 λ 估计不确定问题。

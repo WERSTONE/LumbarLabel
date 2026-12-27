@@ -226,6 +226,49 @@ def render_template(
 
 
 @server.tool()
+def propose_chain_from_seeds(
+    subject: str,
+    series: str,
+    frame: str,
+    seeds: list[dict],
+) -> dict:
+    """Propose rough placements from >=2 seed candidate dicts using similarity fit + linear angle trend (blind-safe, no write)."""
+    return mcp_ops.propose_chain_from_seeds(subject, series, frame, seeds)
+
+
+@server.tool()
+def render_candidate_sweep(
+    subject: str,
+    series: str,
+    frame: str,
+    vertebra: str,
+    candidate: dict,
+    angle_offsets: list[float] | None = None,
+    scale_factors: list[float] | None = None,
+    temporal_window: int | None = None,
+    denoise: bool = True,
+    grid: bool = False,
+    tile_size: int = 300,
+) -> Any:
+    """Render a same-crop contact sheet of angle/scale variants for a candidate; returns image + tiles/candidates metadata."""
+    kwargs = {
+        "candidate": candidate,
+        "temporal_window": temporal_window,
+        "denoise": denoise,
+        "grid": grid,
+        "tile_size": tile_size,
+    }
+    if angle_offsets is not None:
+        kwargs["angle_offsets"] = angle_offsets
+    if scale_factors is not None:
+        kwargs["scale_factors"] = scale_factors
+    meta = mcp_ops.render_candidate_sweep(
+        subject, series, frame, vertebra, **kwargs
+    )
+    return [_image(meta["path"]), meta]
+
+
+@server.tool()
 def render_frame(
     subject: str,
     series: str,

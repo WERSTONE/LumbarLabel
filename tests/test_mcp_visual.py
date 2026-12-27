@@ -720,3 +720,78 @@ def test_propose_chain_from_seed_uses_template_relative_geometry(tmp_path: Path)
 
     names = {tool.name for tool in mcp_server.server._tool_manager.list_tools()}
     assert "propose_chain_from_seed" in names
+
+
+def test_propose_chain_from_seeds_and_candidate_sweep(tmp_path: Path):
+    from lumbarlabel.core.models import Template
+
+    root = _make_subject(tmp_path)
+    session = Session(root)
+    l3 = Template.build(
+        "L3", [[20, 60], [60, 60], [60, 100], [20, 100]], [0, 1], "高剂量X线/R01.jpg", sign=-1
+    )
+    l4 = Template.build(
+        "L4", [[20, 120], [60, 120], [60, 160], [20, 160]], [0, 1], "高剂量X线/R01.jpg", sign=-1
+    )
+    l5 = Template.build(
+        "L5", [[20, 180], [60, 180], [60, 220], [20, 220]], [0, 1], "高剂量X线/R01.jpg", sign=-1
+    )
+    for tpl in (l3, l4, l5):
+        session.save_template(tpl)
+    seeds = [
+        {
+            "vertebra": "L3",
+            "cx": 100,
+            "cy": 100,
+            "lam": 1.0,
+            "phi_deg": 0.0,
+            "template_version": l3.version,
+        },
+        {
+            "vertebra": "L4",
+            "cx": 100,
+            "cy": 160,
+            "lam": 1.0,
+            "phi_deg": 10.0,
+            "template_version": l4.version,
+        },
+    ]
+    chain = mcp_ops.propose_chain_from_seeds(str(root), "low_dose", "f0001", seeds)
+    by_vertebra = {item["vertebra"]: item for item in chain["candidates"]}
+    assert set(by_vertebra) == {"L3", "L4", "L5"}
+    assert by_vertebra["L3"]["is_seed"] is True
+    assert by_vertebra["L4"]["is_seed"] is True
+    # L5 template is 60 px below L4 in source coordinates -> predicted 60 px below in target
+    assert by_vertebra["L5"]["cx"] == pytest.approx(100.0, abs=1e-3)
+    assert by_vertebra["L5"]["cy"] == pytest.approx(220.0, abs=1e-3)
+    # Linear phi trend from L3=0 to L4=10 extrapolates L5=20
+    assert by_vertebra["L5"]["phi_deg"] == pytest.approx(20.0, abs=1e-3)
+
+    sweep = mcp_ops.render_candidate_sweep(
+        str(root),
+        "low_dose",
+        "f0001",
+        "L3",
+        candidate={
+            "vertebra": "L3",
+            "cx": 110,
+            "cy": 110,
+            "lam": 0.6,
+            "phi_deg": 5.0,
+            "template_version": l3.version,
+        },
+        angle_offsets=(-10, 0, 10),
+        scale_factors=(0.95, 1.05),
+    )
+    assert len(sweep["tiles"]) == 6
+    with Image.open(sweep["path"]) as im:
+        assert im.size == tuple(sweep["render_size"])
+    assert max(sweep["render_size"]) <= 1100
+    angles = {round(tile["angle_deg"], 1) for tile in sweep["tiles"]}
+    assert len(angles) == 3
+    assert all("candidate" in tile for tile in sweep["tiles"])
+    pytest.importorskip("mcp")
+    from lumbarlabel import mcp_server
+
+    names = {tool.name for tool in mcp_server.server._tool_manager.list_tools()}
+    assert {"propose_chain_from_seeds", "render_candidate_sweep"} <= names
