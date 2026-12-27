@@ -574,3 +574,73 @@ def test_render_grid_hierarchical_cells_and_zoom(tmp_path: Path):
 
     names = {tool.name for tool in mcp_server.server._tool_manager.list_tools()}
     assert {"render_grid", "render_vertebra", "adjust_candidate"}.issubset(names)
+
+
+def test_blind_redaction_hides_existing_annotations_and_status(tmp_path: Path):
+    from lumbarlabel.core.models import Measurement, Transform
+
+    root = _make_subject(tmp_path)
+    template = _save_template(root)
+    session = Session(root)
+    image = next(s for s in scan_subject(root) if s.kind == "low_dose").images[0]
+    session.open_image(image, 240, 200)
+    existing = Measurement.from_template(
+        template, Transform(cx=120, cy=100, lam=1.4, phi_deg=5)
+    )
+    existing.review_state = "confirmed"
+    session.add_measurement(existing)
+
+    hidden = mcp_ops.get_frame_context(
+        str(root), "low_dose", image.name, include_annotations=False
+    )
+    assert hidden["existing_hidden"] is True
+    assert hidden["frame_status"] == "hidden"
+    assert hidden["annotations"] == {}
+    assert hidden["missing"] == {}
+    assert hidden["unrecorded"] == ["L1", "L2", "L3", "L4", "L5", "S1"]
+    assert hidden["previous_annotated_frames"] == []
+    assert hidden["templates"]["L3"][0]["version"] == 1
+
+    rendered = mcp_ops.render_frame(
+        str(root),
+        "low_dose",
+        image.name,
+        show_existing=False,
+        candidates=[
+            {
+                "vertebra": "L3",
+                "quad": [[50, 40], [150, 40], [150, 140], [50, 140]],
+                "template_version": 1,
+            }
+        ],
+        auto_crop=True,
+    )
+    assert rendered["frame_status"] == "hidden"
+    assert rendered["missing"] == {}
+    assert rendered["notes"] == []
+    assert all(item["review_state"] != "confirmed" for item in rendered["overlays"])
+
+    workspace = mcp_ops.render_vertebra(
+        str(root),
+        "low_dose",
+        image.name,
+        "L3",
+        candidate={"bbox": [50, 40, 150, 140], "template_version": 1},
+        show_existing=False,
+        denoise=True,
+    )
+    assert workspace["frame_status"] == "hidden"
+    assert workspace["existing"] is None
+    assert workspace["missing"] == {}
+    assert "existing=hidden" in workspace["header_lines"][0]
+    assert any("legend:" in line for line in workspace["header_lines"])
+
+    with pytest.raises(ValueError):
+        mcp_ops.render_vertebra(
+            str(root),
+            "low_dose",
+            image.name,
+            "L3",
+            template_version=1,
+            show_existing=False,
+        )
