@@ -10,6 +10,12 @@ from lumbarlabel.core.session import Session
 from lumbarlabel.core.store import scan_subject
 
 
+@pytest.fixture(autouse=True)
+def _tmp_data_root(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("LUMBARLABEL_DATA_ROOT", str(tmp_path))
+    monkeypatch.delenv("LUMBARLABEL_ALLOW_ANY_PATH", raising=False)
+
+
 def _make_subject(tmp_path: Path) -> Path:
     root = tmp_path / "S01"
     high = root / "高剂量X线"

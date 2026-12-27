@@ -1715,13 +1715,29 @@ class MainWindow(QMainWindow):
             record = frame.missing.get(level)
             if record is not None:
                 missing_count += 1
+                missing_draft = record.review_state != "confirmed"
+                missing_ai = str(record.source).lower().startswith("llm")
+                if missing_draft:
+                    draft_count += 1
+                if missing_ai and missing_draft:
+                    ai_draft_count += 1
                 reason = reason_labels.get(record.reason, record.reason)
-                item = QTreeWidgetItem([level, "缺失", reason])
+                display_level = f"{level}·AI" if missing_ai else level
+                item = QTreeWidgetItem([display_level, "缺失", reason])
                 item.setData(0, Qt.UserRole, level)
                 item.setData(1, Qt.UserRole, "missing")
+                if missing_draft:
+                    if missing_ai:
+                        item.setToolTip(0, "AI 缺失草稿（由 MCP/LLM 生成，待人工确认）")
+                    else:
+                        item.setToolTip(0, "缺失草稿（待确认）")
+                elif missing_ai:
+                    item.setToolTip(0, "AI 缺失记录（已确认）")
                 item.setToolTip(1, record.note or reason)
                 for column in range(3):
                     item.setForeground(column, QColor(COLORS["muted"]))
+                if missing_draft:
+                    item.setForeground(0, QColor(COLORS["yellow"]))
                 if level == self.controller.selected:
                     item.setForeground(0, QColor(COLORS["yellow"]))
                 self.measurement_tree.addTopLevelItem(item)
@@ -1758,9 +1774,16 @@ class MainWindow(QMainWindow):
 
         has_template = self.session.template(vertebra) is not None
         selected_measurement = frame.vertebrae.get(self.controller.selected)
+        selected_missing = frame.missing.get(self.controller.selected)
         has_measurement = selected_measurement is not None
-        has_draft = has_measurement and selected_measurement.review_state != "confirmed"
-        has_selection = has_measurement or self.controller.selected in frame.missing
+        has_draft = (
+            (has_measurement and selected_measurement.review_state != "confirmed")
+            or (
+                selected_missing is not None
+                and selected_missing.review_state != "confirmed"
+            )
+        )
+        has_selection = has_measurement or selected_missing is not None
         self.btn_apply.setEnabled(has_template)
         self.btn_batch.setEnabled(
             has_template

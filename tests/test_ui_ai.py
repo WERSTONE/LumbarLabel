@@ -186,3 +186,40 @@ def test_main_window_reload_rejects_non_idle_and_blind_mode_uses_repeat(
         assert "L5" in window.session.frame.vertebrae
     finally:
         window.close()
+
+
+def test_ai_missing_draft_is_marked_and_accepted(tmp_path: Path, qapp):
+    from lumbarlabel.core.models import MissingRecord
+
+    root, image_path = _setup_subject(tmp_path)
+    session = Session(root)
+    session.open_image(image_path, 160, 120)
+    session.mark_missing(
+        MissingRecord(
+            vertebra="L4",
+            reason="occluded",
+            review_state="draft",
+            source="llm",
+            note="AI test",
+        )
+    )
+    window = _window(tmp_path)
+    try:
+        window.open_subject(root)
+        window.show()
+        qapp.processEvents()
+        item = _tree_item(window, "L4")
+        assert item is not None
+        assert item.text(0) == "L4·AI"
+        assert item.text(1) == "缺失"
+        assert "AI 缺失草稿" in item.toolTip(0)
+        assert "2 AI草稿" in window.measurement_chip.text()
+        window.btn_accept_ai.click()
+        qapp.processEvents()
+        assert window.btn_accept_ai.isHidden()
+        saved = Session(root).store.load_frame(image_path, 160, 120)
+        assert saved.missing["L4"].review_state == "confirmed"
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()

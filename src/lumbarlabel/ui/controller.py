@@ -1072,7 +1072,12 @@ class Controller:
             for measurement in self.session.frame.vertebrae.values()
             if measurement.review_state != "confirmed"
         ]
-        if not drafts:
+        draft_missing = [
+            record
+            for record in self.session.frame.missing.values()
+            if record.review_state != "confirmed"
+        ]
+        if not drafts and not draft_missing:
             self.window.show_message("当前帧没有待确认的草稿")
             return
         self.checkpoint("确认整帧")
@@ -1082,13 +1087,18 @@ class Controller:
             for measurement in self.session.frame.vertebrae.values():
                 if measurement.review_state != "confirmed":
                     measurement.review_state = "confirmed"
+            for record in self.session.frame.missing.values():
+                if record.review_state != "confirmed":
+                    record.review_state = "confirmed"
 
         if not self._save_frame_mutation("确认整帧", confirm_all):
             return
         self._push()
         self.window.refresh_tree_marks()
         self.window.refresh_panels()
-        self.window.show_message(f"已确认当前帧 {len(drafts)} 个草稿")
+        self.window.show_message(
+            f"已确认当前帧 {len(drafts) + len(draft_missing)} 个草稿"
+        )
 
     def confirm_ai_drafts(self) -> None:
         if not self._require_idle("接受 AI 草稿"):
@@ -1101,7 +1111,13 @@ class Controller:
             if measurement.review_state != "confirmed"
             and str(measurement.source).lower().startswith("llm")
         ]
-        if not ai_drafts:
+        ai_missing = [
+            record
+            for record in self.session.frame.missing.values()
+            if record.review_state != "confirmed"
+            and str(record.source).lower().startswith("llm")
+        ]
+        if not ai_drafts and not ai_missing:
             self.window.show_message("当前帧没有待确认的 AI 草稿")
             return
         self.checkpoint("接受 AI 草稿")
@@ -1110,13 +1126,17 @@ class Controller:
             self._fill_edge_scores(ai_drafts)
             for measurement in ai_drafts:
                 measurement.review_state = "confirmed"
+            for record in ai_missing:
+                record.review_state = "confirmed"
 
         if not self._save_frame_mutation("接受 AI 草稿", accept_ai):
             return
         self._push()
         self.window.refresh_tree_marks()
         self.window.refresh_panels()
-        self.window.show_message(f"已接受当前帧 {len(ai_drafts)} 个 AI 草稿")
+        self.window.show_message(
+            f"已接受当前帧 {len(ai_drafts) + len(ai_missing)} 个 AI 草稿"
+        )
 
     def confirm_selected(self) -> None:
         if not self._require_idle("确认标注"):
@@ -1125,26 +1145,34 @@ class Controller:
             self.window.show_message("请选择一个已标注椎体")
             return
         measurement = self.session.measurement(self.selected)
-        if measurement is None:
-            self.window.show_message("当前选中不是测量记录")
+        record = self.session.missing_record(self.selected)
+        if measurement is None and record is None:
+            self.window.show_message("当前选中不是测量或缺失记录")
             return
-        if measurement.review_state == "confirmed":
-            self.window.show_message("该标注已经是确认状态")
+        target = measurement if measurement is not None else record
+        assert target is not None
+        if target.review_state == "confirmed":
+            self.window.show_message("该记录已经是确认状态")
             return
         self.checkpoint("确认草稿")
 
         def confirm_one() -> None:
-            self._fill_edge_scores([measurement])
-            measurement.review_state = "confirmed"
-            self.session.frame.missing.pop(measurement.vertebra, None)
-            self.session.frame.vertebrae[measurement.vertebra] = measurement
+            if measurement is not None:
+                self._fill_edge_scores([measurement])
+                measurement.review_state = "confirmed"
+                self.session.frame.missing.pop(measurement.vertebra, None)
+                self.session.frame.vertebrae[measurement.vertebra] = measurement
+            else:
+                assert record is not None
+                record.review_state = "confirmed"
+                self.session.frame.missing[record.vertebra] = record
 
         if not self._save_frame_mutation("确认标注", confirm_one):
             return
         self._push()
         self.window.refresh_tree_marks()
         self.window.refresh_panels()
-        self.window.show_message(f"{measurement.vertebra} 已确认")
+        self.window.show_message(f"{self.selected} 已确认")
 
     def select_template(self, source_image: str) -> None:
         if self.session is None:
@@ -1351,14 +1379,29 @@ class Controller:
             else:
                 self.window.show_message("当前帧没有该椎体的标注")
             return
+        measurement_source = str(getattr(measurement, "template_source", "") or "")
         tpl = next(
             (
                 candidate
                 for candidate in self.session.template_variants_for(measurement.vertebra)
                 if candidate.version == measurement.template_version
+                and (
+                    not measurement_source
+                    or candidate.source_image.replace("\\", "/")
+                    == measurement_source.replace("\\", "/")
+                )
             ),
             None,
         )
+        if tpl is None and measurement_source:
+            tpl = next(
+                (
+                    candidate
+                    for candidate in self.session.template_variants_for(measurement.vertebra)
+                    if candidate.version == measurement.template_version
+                ),
+                None,
+            )
         fallback_warning = False
         if tpl is None:
             tpl = self.session.template(measurement.vertebra)

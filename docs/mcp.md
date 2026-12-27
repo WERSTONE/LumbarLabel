@@ -39,7 +39,7 @@ D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.mcp_server
 }
 ```
 
-`subject` 既可以传对象名（如 `0001`，从 `LUMBARLABEL_DATA_ROOT` 下解析），也可以直接传绝对路径。
+`subject` 可以传对象名（如 `0001`，从 `LUMBARLABEL_DATA_ROOT` 下解析），也可以传位于该根目录内的绝对路径。默认**不允许访问根目录外的路径**；如确需访问其他目录，可显式设置环境变量 `LUMBARLABEL_ALLOW_ANY_PATH=1`。
 
 ## 工具列表
 
@@ -52,9 +52,9 @@ D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.mcp_server
 | `get_frame_context` | 当前帧尺寸、已有标注/缺失、全部模板摘要、之前最近若干已标注帧 |
 | `render_template` | 渲染单个模板轮廓预览 |
 | `render_frame` | 渲染增强后的帧（自动反相+对比度增强+CLAHE可选+坐标网格），叠加已有标注和候选模板位置，支持 crop/zoom |
-| `save_draft` | 把单个候选参数保存为**草稿**（`review_state="draft"`、`source="llm"`） |
-| `save_drafts` | 批量保存多个候选，一次事务只写一次 JSON；不自动确认 |
-| `mark_missing` | 标记某椎体缺失/出视野（带原因与备注） |
+| `save_draft` | 把单个候选参数保存为**草稿**（`review_state="draft"`、`source="llm"`）；默认拒绝覆盖已确认记录 |
+| `save_drafts` | 批量保存多个候选，一次事务只写一次 JSON；重复椎体/已确认冲突会报错；不自动确认 |
+| `mark_missing` | 标记某椎体缺失/出视野（带原因与备注）；写入 `review_state="draft"`、`source="llm"`；默认拒绝覆盖已确认记录 |
 | `track_from_previous` | 从最近的前/后已标注帧做局部相似变换跟踪，返回候选与 NCC 置信度（不写盘） |
 | `get_qc_issues` | 扫描可疑标注 |
 
@@ -75,8 +75,10 @@ D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.mcp_server
 - 坐标是原图像素：x 向右，y 向下
 - `lam` 相对模板的线性缩放；`phi_deg` 相对模板的旋转角
 - `sign` 可选，默认使用模板方向；`template_version` / `template_source` 可选，默认当前激活模板
-- `auto_crop=True` 会根据候选中模板的轮廓自动裁剪并放大，适合单个/少量椎体的精调
-- 返回 **图片 + JSON 元数据**（`path`、`view_bbox`、`scale`、`grid_step` 等）
+- `auto_crop=True` 只根据**候选**模板轮廓自动裁剪并放大（没有候选时才回退到已有标注）
+- 无论是否裁剪/缩放，最终输出尺寸都被 `max_size` 上限限制
+- 已确认标注为绿色实线，草稿为黄色虚线；缺失记录会写在图片顶部提示和返回元数据的 `missing` 字段中
+- 返回 **图片 + JSON 元数据**（`path`、`view_bbox`、`scale`、`grid_step`、`crop_source` 等）
 
 ## 推荐视觉标注流程
 
@@ -109,3 +111,6 @@ D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.mcp_server
 - 宿主 LLM 必须支持图像输入；纯文本模型无法利用返回的图片，只能拿到 JSON 元数据
 - 工具返回的 MCP 图片内容会被客户端转成多模态输入；如果客户端不支持展示工具图片，仍可从元数据里的 `path` 打开本地渲染 PNG
 - 所有写操作只写草稿，沿用 `Session` 的事务/备份/回滚逻辑；不会自动确认标注
+- 缺失记录也支持草稿/确认状态；只有 `review_state="confirmed"` 的缺失/测量才算人工确认，AI 写入的缺失记录也必须人工确认
+- 默认拒绝静默覆盖已确认的人工标注；只有显式传 `overwrite_confirmed=True` 才会覆盖
+- 模板选择同时支持 `template_version` 和 `template_source`；模板版本在同一椎体内全局递增且唯一

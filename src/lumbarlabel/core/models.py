@@ -186,6 +186,7 @@ class Measurement:
     area_px2: float
     source: str = "template"
     template_version: int = 1
+    template_source: str = ""
     transform: Transform | None = None
     position_status: str = "measured"
     direction_status: str = "measured"
@@ -217,6 +218,7 @@ class Measurement:
             area_px2=area,
             source="template",
             template_version=int(template.version),
+            template_source=str(template.source_image),
             transform=transform,
             template_area_px2=float(template.area_px2),
             template_linear_size_px=float(template.linear_size_px),
@@ -259,6 +261,7 @@ class Measurement:
         data = {
             "source": self.source,
             "template_version": int(self.template_version),
+            "template_source": self.template_source,
             "contour": _xy(self.contour),
             "centroid": [float(self.centroid[0]), float(self.centroid[1])],
             "angle_deg": round(float(self.angle_deg), 6),
@@ -306,6 +309,7 @@ class Measurement:
             area_px2=float(data.get("area_px2", 0.0)),
             source=str(data.get("source", "template")),
             template_version=int(data.get("template_version", 1)),
+            template_source=str(data.get("template_source", "")),
             transform=Transform.from_dict(transform) if transform else None,
             position_status=str(data.get("position_status", "measured")),
             direction_status=str(data.get("direction_status", "measured")),
@@ -330,6 +334,8 @@ class MissingRecord:
     direction: str = "missing"
     note: str = ""
     anchor: list[float] | None = None
+    review_state: str = "confirmed"
+    source: str = "human"
 
     def to_dict(self) -> dict[str, Any]:
         data = {
@@ -337,6 +343,8 @@ class MissingRecord:
             "position": self.position,
             "direction": self.direction,
             "note": self.note,
+            "review_state": self.review_state,
+            "source": self.source,
         }
         if self.anchor is not None:
             data["anchor"] = [float(self.anchor[0]), float(self.anchor[1])]
@@ -352,6 +360,8 @@ class MissingRecord:
             direction=str(data.get("direction", "missing")),
             note=str(data.get("note", "")),
             anchor=[float(anchor[0]), float(anchor[1])] if anchor else None,
+            review_state=str(data.get("review_state", "confirmed")),
+            source=str(data.get("source", "human")),
         )
 
 
@@ -383,6 +393,12 @@ class FrameAnnotation:
                 "unrecorded": [v for v in VERTEBRAE if v not in recorded],
                 "draft": sum(
                     1 for m in self.vertebrae.values() if m.review_state == "draft"
+                )
+                + sum(
+                    1 for r in self.missing.values() if r.review_state == "draft"
+                ),
+                "draft_missing": sum(
+                    1 for r in self.missing.values() if r.review_state == "draft"
                 ),
                 "missing": len(self.missing),
             },
@@ -419,7 +435,9 @@ def frame_status(frame: FrameAnnotation) -> str:
     recorded = set(frame.vertebrae) | set(frame.missing)
     if not recorded:
         return "none"
-    if any(m.review_state == "draft" for m in frame.vertebrae.values()):
+    if any(m.review_state == "draft" for m in frame.vertebrae.values()) or any(
+        r.review_state == "draft" for r in frame.missing.values()
+    ):
         return "draft"
     if any(vertebra not in recorded for vertebra in VERTEBRAE):
         return "partial"

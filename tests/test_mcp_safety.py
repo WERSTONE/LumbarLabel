@@ -1,0 +1,357 @@
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from lumbarlabel.core import mcp_ops
+from lumbarlabel.core.models import (
+    Measurement,
+    MissingRecord,
+    Template,
+    Transform,
+    VERTEBRAE,
+    frame_status,
+)
+from lumbarlabel.core.session import Session
+from lumbarlabel.core.store import scan_subject
+
+
+@pytest.fixture(autouse=True)
+def _tmp_data_root(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("LUMBARLABEL_DATA_ROOT", str(tmp_path))
+    monkeypatch.delenv("LUMBARLABEL_ALLOW_ANY_PATH", raising=False)
+
+
+def _make_subject(tmp_path: Path, frames: int = 4) -> Path:
+    root = tmp_path / "S01"
+    high = root / "高剂量X线"
+    low = root / "低剂量X线序列"
+    high.mkdir(parents=True)
+    low.mkdir(parents=True)
+    Image.fromarray(np.full((120, 160), 25, dtype=np.uint8), mode="L").save(
+        high / "R01.jpg"
+    )
+    yy, xx = np.mgrid[0:120, 0:160]
+    pattern = (110 + 45 * np.sin(xx / 7.0) * np.cos(yy / 5.0)).astype(np.uint8)
+    for index in range(1, frames + 1):
+        Image.fromarray(pattern, mode="L").save(low / f"f{index:04d}.jpg")
+    return root
+
+
+def _save_template(root: Path, vertebra: str = "L3", source: str = "高剂量X线/R01.jpg"):
+    session = Session(root)
+    template = Template.build(
+        vertebra,
+        [[20, 20], [70, 20], [70, 80], [20, 80]],
+        [0, 1],
+        source,
+        sign=-1,
+    )
+    session.save_template(template)
+    return session, template
+
+
+def _confirmed_measurement(template: Template, cx: float = 80.0, cy: float = 60.0):
+    measurement = Measurement.from_template(
+        template, Transform(cx=cx, cy=cy, lam=0.5, phi_deg=0.0)
+    )
+    measurement.review_state = "confirmed"
+    return measurement
+
+
+def _low_images(root: Path):
+    return next(s for s in scan_subject(root) if s.kind == "low_dose").images
+
+
+def test_confirmed_annotations_protected_until_explicit_overwrite(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    session, template = _save_template(root)
+    image = _low_images(root)[0]
+    session.open_image(image, 160, 120)
+    session.add_measurement(_confirmed_measurement(template))
+
+    with pytest.raises(ValueError, match="confirmed"):
+        mcp_ops.save_draft(
+            str(root), "low_dose", image.name, "L3", 82, 62, 0.5, 0, template_version=1
+        )
+    with pytest.raises(ValueError, match="confirmed"):
+        mcp_ops.mark_missing(str(root), "low_dose", image.name, "L3")
+
+    saved = mcp_ops.save_draft(
+        str(root),
+        "low_dose",
+        image.name,
+        "L3",
+        82,
+        62,
+        0.5,
+        0,
+        template_version=1,
+        overwrite_confirmed=True,
+    )
+    assert saved["review_state"] == "draft"
+    assert saved["source"] == "llm"
+
+
+def test_mark_missing_from_mcp_is_draft_and_does_not_confirm_frame(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    image = _low_images(root)[0]
+    for vertebra in VERTEBRAE:
+        result = mcp_ops.mark_missing(
+            str(root), "low_dose", image.name, vertebra, reason="out_of_view"
+        )
+        assert result["review_state"] == "draft"
+        assert result["source"] == "llm"
+    session = Session(root)
+    frame = session.open_image(image, 160, 120)
+    assert frame_status(frame) == "draft"
+    assert all(record.review_state == "draft" for record in frame.missing.values())
+    assert frame.to_dict()["summary"]["draft"] == 6
+    # Human-created missing records default to confirmed and complete the frame.
+    confirm_test = _make_subject(tmp_path / "human")
+    human_image = _low_images(confirm_test)[0]
+    human_session = Session(confirm_test)
+    human_session.open_image(human_image, 160, 120)
+    for vertebra in VERTEBRAE:
+        human_session.mark_missing(MissingRecord(vertebra=vertebra, reason="out_of_view"))
+    assert frame_status(human_session.frame) == "confirmed"
+
+
+def test_template_versions_stay_unique_and_measurements_record_source(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    session, first = _save_template(root)
+    second = Template.build(
+        "L3", [[20, 20], [70, 20], [70, 80], [20, 80]], [0, 1], "高剂量X线/R02.jpg", sign=-1
+    )
+    session.save_template(second)
+    assert [item.version for item in session.template_variants_for("L3")] == [1, 2]
+    edited = Template.build(
+        "L3", [[20, 20], [75, 20], [75, 85], [20, 85]], [0, 1], first.source_image, sign=-1
+    )
+    session.save_template(edited)
+    versions = [item.version for item in session.template_variants_for("L3")]
+    assert sorted(versions) == [2, 3]
+
+    saved = mcp_ops.save_draft(
+        str(root),
+        "low_dose",
+        _low_images(root)[0].name,
+        "L3",
+        80,
+        60,
+        0.5,
+        0,
+        template_version=3,
+        template_source=first.source_image,
+    )
+    assert saved["template_source"] == first.source_image
+    assert saved["lam"] == pytest.approx(0.5)
+    with pytest.raises(ValueError):
+        mcp_ops.save_draft(
+            str(root),
+            "low_dose",
+            _low_images(root)[1].name,
+            "L3",
+            80,
+            60,
+            0.5,
+            0,
+            template_version=1,
+            template_source="高剂量X线/R02.jpg",
+        )
+
+
+def test_render_output_cap_and_auto_crop_uses_candidates(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    session = Session(root)
+    l1 = Template.build(
+        "L1", [[0, 0], [20, 0], [20, 20], [0, 20]], [0, 1], "高剂量X线/R01.jpg", sign=-1
+    )
+    l3 = Template.build(
+        "L3", [[20, 20], [70, 20], [70, 80], [20, 80]], [0, 1], "高剂量X线/R01.jpg", sign=-1
+    )
+    session.save_template(l1)
+    session.save_template(l3)
+    image = _low_images(root)[0]
+    # Existing annotation far on the left (should not influence candidate auto_crop)
+    session.open_image(image, 160, 120)
+    existing = Measurement.from_template(l1, Transform(cx=15, cy=15, lam=0.5, phi_deg=0))
+    existing.review_state = "confirmed"
+    session.add_measurement(existing)
+
+    meta = mcp_ops.render_frame(
+        str(root),
+        "low_dose",
+        image.name,
+        candidates=[
+            {
+                "vertebra": "L3",
+                "cx": 120,
+                "cy": 80,
+                "lam": 0.5,
+                "phi_deg": 0,
+                "template_version": 1,
+            }
+        ],
+        show_existing=True,
+        auto_crop=True,
+        grid=False,
+    )
+    assert meta["crop_source"] == "candidates"
+    x0, y0, x1, y1 = meta["view_bbox"]
+    assert x0 > 60 and y0 > 30
+
+    full = mcp_ops.render_frame(
+        str(root),
+        "low_dose",
+        image.name,
+        show_existing=False,
+        crop_bbox=[0, 0, 160, 120],
+        max_size=64,
+        grid=False,
+    )
+    assert max(full["render_size"]) <= 64
+    zoomed = mcp_ops.render_frame(
+        str(root),
+        "low_dose",
+        image.name,
+        show_existing=False,
+        crop_bbox=[0, 0, 160, 120],
+        zoom=500,
+        max_size=64,
+        grid=False,
+    )
+    assert max(zoomed["render_size"]) <= 64
+
+
+def test_save_drafts_rejects_duplicates_invalid_values_and_ignores_candidate_source(
+    tmp_path: Path,
+):
+    root = _make_subject(tmp_path)
+    session, template = _save_template(root)
+    image = _low_images(root)[0]
+    base = {
+        "vertebra": "L3",
+        "cx": 80,
+        "cy": 60,
+        "lam": 0.5,
+        "phi_deg": 0,
+        "template_version": 1,
+    }
+    with pytest.raises(ValueError, match="duplicate"):
+        mcp_ops.save_drafts(str(root), "low_dose", image.name, [base, dict(base)])
+    assert not session.store.frame_path(image).exists()
+
+    for bad in (
+        {**base, "lam": 0},
+        {**base, "lam": float("nan")},
+        {**base, "sign": 0},
+        {**base, "cx": float("inf")},
+    ):
+        with pytest.raises(ValueError):
+            mcp_ops.save_drafts(str(root), "low_dose", image.name, [bad])
+    assert not session.store.frame_path(image).exists()
+
+    result = mcp_ops.save_drafts(
+        str(root),
+        "low_dose",
+        image.name,
+        [{**base, "source": "human"}],
+        source="llm",
+    )
+    assert result["results"][0]["source"] == "llm"
+    assert result["results"][0]["review_state"] == "draft"
+
+
+def test_session_detects_external_frame_modification(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    session, template = _save_template(root)
+    image = _low_images(root)[0]
+    first = Session(root)
+    first.open_image(image, 160, 120)
+    second = Session(root)
+    second.open_image(image, 160, 120)
+    second.add_measurement(_confirmed_measurement(template, cx=70, cy=50))
+    with pytest.raises(OSError, match="外部修改"):
+        first.add_measurement(_confirmed_measurement(template, cx=80, cy=60))
+    # Existing memory state rolled back; a reload picks up the external write.
+    first.open_image(image, 160, 120)
+    assert first.measurement("L3") is not None
+    assert first.measurement("L3").centroid == [70.0, 50.0]
+
+
+def test_track_from_previous_reports_untracked_and_prefers_confirmed_anchor(
+    tmp_path: Path,
+):
+    root = _make_subject(tmp_path, frames=4)
+    session, l3_template = _save_template(root, "L3")
+    l1 = Template.build(
+        "L1", [[0, 0], [20, 0], [20, 20], [0, 20]], [0, 1], "高剂量X线/R01.jpg", sign=-1
+    )
+    session.save_template(l1)
+    images = _low_images(root)
+    # f0001: draft L3 anchor; f0002: confirmed L1 anchor; f0003 target.
+    session.open_image(images[0], 160, 120)
+    session.add_measurement(
+        Measurement.from_template(l3_template, Transform(80, 60, 0.5, 0.0))
+    )
+    session.measurement("L3").source = "llm"
+    session.measurement("L3").review_state = "draft"
+    session.save_frame()
+    session.open_image(images[1], 160, 120)
+    confirmed_l1 = Measurement.from_template(l1, Transform(50, 50, 0.5, 0.0))
+    confirmed_l1.review_state = "confirmed"
+    session.add_measurement(confirmed_l1)
+
+    result = mcp_ops.track_from_previous(
+        str(root), "low_dose", images[2].name, max_lookback=3
+    )
+    assert result["found"] is True
+    by_vertebra = {item["vertebra"]: item for item in result["candidates"]}
+    assert "L3" in by_vertebra and "L1" in by_vertebra
+    assert by_vertebra["L3"]["anchor_frame"] == images[0].name
+    assert by_vertebra["L3"]["anchor_direction"] == "previous"
+    assert by_vertebra["L3"]["anchor_is_draft"] is True
+    assert by_vertebra["L1"]["anchor_frame"] == images[1].name
+    assert by_vertebra["L1"]["anchor_direction"] == "previous"
+    assert by_vertebra["L1"]["anchor_is_draft"] is False
+    untracked = {item["vertebra"] for item in result["untracked"]}
+    assert {"L2", "L4", "L5", "S1"} <= untracked
+
+
+def test_render_distinguishes_draft_and_missing(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    _save_template(root)
+    image = _low_images(root)[0]
+    mcp_ops.save_draft(
+        str(root), "low_dose", image.name, "L3", 80, 60, 0.5, 0, template_version=1
+    )
+    mcp_ops.mark_missing(str(root), "low_dose", image.name, "L4", reason="occluded")
+    meta = mcp_ops.render_frame(str(root), "low_dose", image.name, grid=False)
+    overlay = next(item for item in meta["overlays"] if item["label"] == "L3")
+    assert overlay["review_state"] == "draft"
+    assert overlay["source"] == "llm"
+    assert "draft" in overlay["detail"]
+    assert any("missing L4" in line for line in meta["notes"])
+    assert meta["missing"]["L4"]["review_state"] == "draft"
+
+
+def test_subject_path_restricted_to_data_root(tmp_path: Path, monkeypatch):
+    inside_root = tmp_path / "root"
+    inside = inside_root / "S01" / "低剂量X线序列"
+    inside.mkdir(parents=True)
+    Image.fromarray(np.full((60, 80), 120, dtype=np.uint8), mode="L").save(
+        inside / "f0001.jpg"
+    )
+    outside = tmp_path / "outside" / "S02"
+    (outside / "low").mkdir(parents=True)
+    Image.fromarray(np.full((60, 80), 120, dtype=np.uint8), mode="L").save(
+        outside / "low" / "f0001.jpg"
+    )
+    monkeypatch.setenv("LUMBARLABEL_DATA_ROOT", str(inside_root))
+    assert mcp_ops.resolve_subject("S01") == (inside_root / "S01").resolve()
+    with pytest.raises(ValueError, match="inside data root"):
+        mcp_ops.resolve_subject(str(outside))
+    monkeypatch.setenv("LUMBARLABEL_ALLOW_ANY_PATH", "1")
+    assert mcp_ops.resolve_subject(str(outside)) == outside.resolve()

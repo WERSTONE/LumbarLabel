@@ -4,8 +4,10 @@ Run:
     python -m lumbarlabel.mcp_server
 
 The server speaks over stdio and wraps the same pure-Python core used by the
-desktop application.  Writes are drafts only (``review_state="draft"``) and are
-subject to the same transactional persistence and backup logic.
+desktop application.  Allowed subjects are restricted to LUMBARLABEL_DATA_ROOT
+(unless LUMBARLABEL_ALLOW_ANY_PATH=1).  Writes are drafts only
+(``review_state="draft"``, ``source="llm"``) and never auto-confirm; overwriting
+a confirmed annotation requires explicit ``overwrite_confirmed=True``.
 """
 from __future__ import annotations
 
@@ -25,28 +27,44 @@ def _image(path: str):
 
 instructions = """LumbarLabel annotation tools.
 
-Workflow for direct visual annotation:
-1. Call list_templates / get_frame_context to learn image size and template variants.
-2. Call render_frame (often with grid=True) to see the enhanced frame.
-3. Propose candidate transforms (cx, cy, lam, phi_deg, optional sign) via render_frame(candidates=[...]).
-4. Inspect the returned overlay image; for a vertebra, use a zoomed crop (crop_bbox + zoom) if needed.
-5. Iterate: adjust cx/cy/lam/phi_deg until the template outline matches the vertebra.
-6. Call save_draft for each accepted candidate. Drafts require human confirmation in the desktop app.
-Coordinates are original image pixels: x right, y down. lam is linear scale relative to the template.
+Subjects are resolved inside LUMBARLABEL_DATA_ROOT; pass a subject folder name or a path inside that root.
+
+Workflow A (recommended when nearby annotations exist):
+1. get_frame_context(message) to inspect image size, existing annotations, missing records, templates.
+2. track_from_previous(subject, series, frame) returns per-vertebra candidates with confidence/min_confidence/anchor info (no write).
+3. render_frame(candidates=..., auto_crop=True, grid=True) to inspect the proposals visually.
+4. Adjust low_confidence or visually misplaced vertebrae with new candidate parameters and render again.
+5. save_drafts(...) to write all accepted candidates as drafts in one transaction.
+6. mark_missing(...) for vertebrae that are truly not visible.
+7. A human must confirm drafts in the desktop app (F5 reloads external MCP writes).
+
+Workflow B (no nearby annotation / tracking failed):
+1. list_templates / render_template to learn template shape and variants (template_version + template_source).
+2. render_frame(grid=True, show_existing=False) for an enhanced overview.
+3. Propose (cx, cy, lam, phi_deg, optional sign) for each vertebra; render_frame with candidates and crop_bbox/zoom or auto_crop=True.
+4. Iterate visual feedback until the contour matches the vertebra, then save_draft/save_drafts.
+5. mark_missing for vertebrae outside view/not visible.
+
+Rules:
+- Coordinates are original image pixels: x right, y down. lam is linear scale relative to the template; phi_deg is rotation relative to template.
+- Existing confirmed annotations are never overwritten by default; pass overwrite_confirmed=True only when explicitly intended.
+- Missing records written through MCP are drafts too (source=llm); they need confirmation in the desktop app.
+- All existing annotations are rendered green (confirmed) or dashed yellow (draft); missing records are listed in the image notes and metadata.
+- Do not guess template versions: use list_templates / get_frame_context to see (version, source_image, area, angle).
 """
 server = MCPServer("lumbarlabel", instructions=instructions)
 
 
 @server.tool()
-def list_subjects(data_root: str | None = None) -> list[dict]:
-    """List subject folders under the data root (defaults to LUMBARLABEL_DATA_ROOT)."""
-    return mcp_ops.list_subjects(data_root)
+def list_subjects() -> list[dict]:
+    """List subject folders under LUMBARLABEL_DATA_ROOT."""
+    return mcp_ops.list_subjects()
 
 
 @server.tool()
-def list_series(subject: str, data_root: str | None = None) -> list[dict]:
+def list_series(subject: str) -> list[dict]:
     """List image series (folders) of a subject."""
-    return mcp_ops.list_series(subject, data_root)
+    return mcp_ops.list_series(subject)
 
 
 @server.tool()
@@ -56,27 +74,17 @@ def list_frames(
     status: str | None = None,
     limit: int = 40,
     offset: int = 0,
-    data_root: str | None = None,
 ) -> dict:
-    """List frames with annotation status; supports status filter and paging."""
+    """List frames with annotation status (none/partial/draft/confirmed); supports filter and paging."""
     return mcp_ops.list_frames(
-        subject,
-        series,
-        data_root=data_root,
-        status=status,
-        limit=limit,
-        offset=offset,
+        subject, series, status=status, limit=limit, offset=offset
     )
 
 
 @server.tool()
-def list_templates(
-    subject: str,
-    vertebra: str | None = None,
-    data_root: str | None = None,
-) -> dict:
-    """List template variants (version, source image, angle, area, centroid, bbox)."""
-    return mcp_ops.list_templates(subject, vertebra, data_root=data_root)
+def list_templates(subject: str, vertebra: str | None = None) -> dict:
+    """List template variants (version, source image, angle, area, centroid, bbox, active flag)."""
+    return mcp_ops.list_templates(subject, vertebra)
 
 
 @server.tool()
@@ -84,16 +92,11 @@ def get_frame_context(
     subject: str,
     series: str,
     frame: str,
-    data_root: str | None = None,
     previous_lookback: int = 20,
 ) -> dict:
-    """Get image size, current annotations/missing records, templates and previous annotated frames."""
+    """Get image size, existing annotations/missing records, templates, and nearby annotated frames."""
     return mcp_ops.get_frame_context(
-        subject,
-        series,
-        frame,
-        data_root=data_root,
-        previous_lookback=previous_lookback,
+        subject, series, frame, previous_lookback=previous_lookback
     )
 
 
@@ -103,12 +106,9 @@ def render_template(
     vertebra: str,
     version: int | None = None,
     source: str | None = None,
-    data_root: str | None = None,
 ) -> Any:
     """Render one vertebral template contour preview (returns image + metadata)."""
-    meta = mcp_ops.render_template(
-        subject, vertebra, version=version, source=source, data_root=data_root
-    )
+    meta = mcp_ops.render_template(subject, vertebra, version=version, source=source)
     return [_image(meta["path"]), meta]
 
 
@@ -128,21 +128,19 @@ def render_frame(
     grid_step: float | None = None,
     title: str = "",
     auto_crop: bool = False,
-    data_root: str | None = None,
 ) -> Any:
     """Render enhanced frame with optional grid, existing annotations, and candidate template placements.
 
     Each candidate is a dict: {vertebra, cx, cy, lam, phi_deg, optional sign/template_version/template_source/color/detail}.
-    For a zoomed inspection pass crop_bbox=[x0,y0,x1,y1] in original image pixels, or auto_crop=True
-    to automatically crop around the rendered overlays (especially useful with one candidate).
-    Returns the rendered image plus metadata (path, view_bbox, scale, grid_step).
+    Use crop_bbox=[x0,y0,x1,y1] in original pixels or auto_crop=True (crops around candidates only)
+    for a zoomed inspection. Output is capped by max_size. Existence/draft/confirmed states are
+    distinguished in the rendered image and returned metadata.
     """
     meta = mcp_ops.render_frame(
         subject,
         series,
         frame,
         candidates=candidates,
-        data_root=data_root,
         show_existing=show_existing,
         grid=grid,
         enhance=enhance,
@@ -170,10 +168,9 @@ def save_draft(
     sign: int | None = None,
     template_version: int | None = None,
     template_source: str | None = None,
-    source: str = "llm",
-    data_root: str | None = None,
+    overwrite_confirmed: bool = False,
 ) -> dict:
-    """Save one candidate as a draft measurement in the frame JSON (never confirmed)."""
+    """Save one candidate as an LLM draft (source=llm, review_state=draft); confirmed records are protected."""
     return mcp_ops.save_draft(
         subject,
         series,
@@ -186,8 +183,8 @@ def save_draft(
         sign=sign,
         template_version=template_version,
         template_source=template_source,
-        source=source,
-        data_root=data_root,
+        source="llm",
+        overwrite_confirmed=overwrite_confirmed,
     )
 
 
@@ -197,12 +194,16 @@ def save_drafts(
     series: str,
     frame: str,
     candidates: list[dict],
-    source: str = "llm",
-    data_root: str | None = None,
+    overwrite_confirmed: bool = False,
 ) -> dict:
-    """Save several candidates to a frame as drafts in one transaction (one JSON write)."""
+    """Save several candidates to a frame as LLM drafts atomically; duplicate vertebrae/confirmed conflicts are rejected."""
     return mcp_ops.save_drafts(
-        subject, series, frame, candidates, source=source, data_root=data_root
+        subject,
+        series,
+        frame,
+        candidates,
+        source="llm",
+        overwrite_confirmed=overwrite_confirmed,
     )
 
 
@@ -214,11 +215,18 @@ def mark_missing(
     vertebra: str,
     reason: str = "occluded",
     note: str = "",
-    data_root: str | None = None,
+    overwrite_confirmed: bool = False,
 ) -> dict:
-    """Mark a vertebra as missing/not visible (reasons: out_of_view, occluded, blurred, endplate_not_visible, template_fail, other)."""
+    """Mark a vertebra as missing/not visible (draft, source=llm). Reasons: out_of_view, occluded, blurred, endplate_not_visible, template_fail, other."""
     return mcp_ops.mark_missing(
-        subject, series, frame, vertebra, reason=reason, note=note, data_root=data_root
+        subject,
+        series,
+        frame,
+        vertebra,
+        reason=reason,
+        note=note,
+        overwrite_confirmed=overwrite_confirmed,
+        source="llm",
     )
 
 
@@ -228,28 +236,22 @@ def track_from_previous(
     series: str,
     frame: str,
     vertebrae: list[str] | None = None,
-    data_root: str | None = None,
     max_lookback: int = 30,
 ) -> dict:
-    """Track candidates from the nearest previous annotated frame; returns proposals + NCC confidence (does not write)."""
+    """Track per-vertebra candidates from nearest annotated anchor frames (prefers confirmed); returns proposals + confidence, no write."""
     return mcp_ops.track_from_previous(
         subject,
         series,
         frame,
         vertebrae=vertebrae,
-        data_root=data_root,
         max_lookback=max_lookback,
     )
 
 
 @server.tool()
-def get_qc_issues(
-    subject: str,
-    limit: int = 100,
-    data_root: str | None = None,
-) -> dict:
+def get_qc_issues(subject: str, limit: int = 100) -> dict:
     """Scan a subject for suspicious annotations (angle/centroid/lambda/sign/edge)."""
-    return mcp_ops.get_qc_issues(subject, data_root=data_root, limit=limit)
+    return mcp_ops.get_qc_issues(subject, limit=limit)
 
 
 def main() -> None:

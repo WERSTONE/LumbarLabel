@@ -34,10 +34,10 @@ def _bilinear(image: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
     y1 = np.minimum(y0 + 1, h - 1)
     wx = (x - x0).astype(np.float32)
     wy = (y - y0).astype(np.float32)
-    v00 = image[y0, x0]
-    v10 = image[y0, x1]
-    v01 = image[y1, x0]
-    v11 = image[y1, x1]
+    v00 = image[y0, x0].astype(np.float32)
+    v10 = image[y0, x1].astype(np.float32)
+    v01 = image[y1, x0].astype(np.float32)
+    v11 = image[y1, x1].astype(np.float32)
     top = v00 * (1 - wx) + v10 * wx
     bottom = v01 * (1 - wx) + v11 * wx
     out[valid] = top * (1 - wy) + bottom * wy

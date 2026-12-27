@@ -46,6 +46,7 @@ CSV_FIELDS = [
     "edge_score",
     "source",
     "template_version",
+    "template_source",
 ]
 
 VERTEBRAE = ["L1", "L2", "L3", "L4", "L5", "S1"]
@@ -115,6 +116,7 @@ def _measurement_row(
         ),
         "source": m.source,
         "template_version": m.template_version,
+        "template_source": m.template_source,
     }
 
 
@@ -147,11 +149,12 @@ def _missing_row(
         "direction_status": record.direction,
         "missing_reason": record.reason,
         "missing_note": record.note,
-        "review_state": "",
+        "review_state": record.review_state,
         "frame_status": frame_status(frame),
         "edge_score": "",
-        "source": "",
+        "source": record.source,
         "template_version": "",
+        "template_source": "",
     }
 
 
@@ -234,6 +237,7 @@ def export_labelme(root: Path, out_dir: Path) -> tuple[Path, int]:
                     "position_status": measurement.position_status,
                     "direction_status": measurement.direction_status,
                     "review_state": measurement.review_state,
+                    "template_source": measurement.template_source,
                     "edge_score": measurement.edge_score,
                 }
                 description = (
@@ -276,6 +280,8 @@ def export_labelme(root: Path, out_dir: Path) -> tuple[Path, int]:
                     "direction": record.direction,
                     "reason": record.reason,
                     "note": record.note,
+                    "review_state": record.review_state,
+                    "source": record.source,
                 }
         document = {
             "version": "5.0.1",

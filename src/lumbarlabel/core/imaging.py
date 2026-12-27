@@ -42,11 +42,25 @@ class OverlayShape:
     width: float = 2.0
     dashed: bool = False
     draw_arrow: bool = True
+    review_state: str = ""
+    source: str = ""
+    template_version: int | None = None
 
 
 def preview_dir() -> Path:
     root = Path(tempfile.gettempdir()) / "lumbarlabel_mcp"
     root.mkdir(parents=True, exist_ok=True)
+    try:
+        files = sorted(
+            root.glob("*.png"), key=lambda p: p.stat().st_mtime, reverse=True
+        )
+        for old in files[200:]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
     return root
 
 
@@ -185,37 +199,53 @@ def render_annotation_png(
     invert: bool | None = None,
     output_path: Path | str | None = None,
     title: str = "",
+    notes: Sequence[str] | None = None,
 ) -> dict:
-    """Render an enhanced frame with optional grid and contour overlays."""
+    """Render an enhanced frame with optional grid, contour overlays and notes."""
     image_path = Path(image_path)
     gray = load_gray(image_path)
     height, width = gray.shape
     display, was_inverted = normalize_display(gray, invert=invert, enhance=enhance)
 
+    max_size = max(32, min(4096, int(max_size)))
     if crop_bbox is not None:
-        x0, y0, x1, y1 = [float(v) for v in crop_bbox]
+        values = [float(v) for v in crop_bbox]
+        if len(values) != 4 or not all(math.isfinite(v) for v in values):
+            raise ValueError("crop_bbox must contain four finite numbers [x0,y0,x1,y1]")
+        x0, y0, x1, y1 = values
         x0 = max(0.0, min(float(width), x0))
         x1 = max(0.0, min(float(width), x1))
         y0 = max(0.0, min(float(height), y0))
         y1 = max(0.0, min(float(height), y1))
+        x0, y0, x1, y1 = (
+            float(int(round(x0))),
+            float(int(round(y0))),
+            float(int(round(x1))),
+            float(int(round(y1))),
+        )
         if x1 <= x0 or y1 <= y0:
             raise ValueError("crop_bbox is empty after clamping to image bounds")
     else:
         x0, y0, x1, y1 = 0.0, 0.0, float(width), float(height)
     view_w, view_h = x1 - x0, y1 - y0
 
-    if zoom is None:
-        if crop_bbox is None:
-            scale = min(1.0, float(max_size) / max(view_w, view_h, 1.0))
-        else:
-            scale = min(3.0, max(1.0, float(max_size) / max(view_w, view_h, 1.0)))
-    else:
+    if zoom is not None:
+        if not math.isfinite(float(zoom)):
+            raise ValueError("zoom must be finite")
         scale = max(0.05, float(zoom))
+    elif crop_bbox is None:
+        scale = min(1.0, float(max_size) / max(view_w, view_h, 1.0))
+    else:
+        scale = min(3.0, float(max_size) / max(view_w, view_h, 1.0))
+    # Hard output size cap: never exceed max_size in either dimension,
+    # regardless of crop_bbox/zoom inputs.
+    scale_cap = float(max_size) / max(view_w, view_h, 1.0)
+    scale = max(0.01, min(scale, scale_cap))
 
-    out_w = max(1, int(round(view_w * scale)))
-    out_h = max(1, int(round(view_h * scale)))
+    out_w = max(1, min(max_size, int(round(view_w * scale))))
+    out_h = max(1, min(max_size, int(round(view_h * scale))))
     crop_img = Image.fromarray(display, mode="L").crop(
-        (int(round(x0)), int(round(y0)), int(round(x1)), int(round(y1)))
+        (int(x0), int(y0), int(x1), int(y1))
     )
     crop_img = crop_img.resize((out_w, out_h), Image.Resampling.LANCZOS)
     canvas = crop_img.convert("RGB")
@@ -302,13 +332,24 @@ def render_annotation_png(
                 "centroid": [float(item.centroid[0]), float(item.centroid[1])],
                 "angle_deg": float(item.angle_deg),
                 "sign": int(item.sign),
+                "review_state": item.review_state,
+                "source": item.source,
+                "template_version": item.template_version,
             }
         )
 
+    note_lines = [str(line) for line in (notes or []) if str(line)]
+    y_cursor = 6.0
     if title:
-        box = draw.textbbox((8, 6), title, font=font_label)
+        box = draw.textbbox((8, y_cursor), title, font=font_label)
         draw.rectangle([box[0] - 4, box[1] - 2, box[2] + 4, box[3] + 2], fill=(8, 12, 18, 190))
-        draw.text((8, 6), title, fill=(248, 250, 252), font=font_label)
+        draw.text((8, y_cursor), title, fill=(248, 250, 252), font=font_label)
+        y_cursor = box[3] + 8.0
+    for line in note_lines:
+        box = draw.textbbox((8, y_cursor), line, font=font_tick)
+        draw.rectangle([box[0] - 3, box[1] - 1, box[2] + 3, box[3] + 1], fill=(8, 12, 18, 180))
+        draw.text((8, y_cursor), line, fill=(253, 224, 71), font=font_tick)
+        y_cursor = box[3] + 6.0
 
     if output_path is None:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
@@ -326,6 +367,7 @@ def render_annotation_png(
         "grid_step": step,
         "inverted": bool(was_inverted),
         "overlays": overlay_summaries,
+        "notes": note_lines,
     }
 
 
@@ -398,7 +440,7 @@ def render_template_png(
     }
 
 def load_tracking_image(path: Path | str, *, enhance: bool = True) -> np.ndarray:
-    """Load a normalized grayscale frame for tracking (float32, 0..255)."""
+    """Load a normalized grayscale frame for tracking (uint8, 0..255)."""
     gray = load_gray(path)
     display, _ = normalize_display(gray, invert=None, enhance=enhance)
-    return np.asarray(display, dtype=np.float32)
+    return np.asarray(display, dtype=np.uint8)

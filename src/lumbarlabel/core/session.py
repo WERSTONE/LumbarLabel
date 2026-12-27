@@ -22,6 +22,7 @@ class Session:
         self.image_path: Path | None = None
         self.frame = FrameAnnotation(image="", width=0, height=0)
         self.active_repeat: str | None = None
+        self._frame_signature: tuple[int, int] | None = None
 
     # -- subject ------------------------------------------------------------
     @property
@@ -55,6 +56,9 @@ class Session:
         self.image_path = Path(path)
         self.active_repeat = None
         self.frame = self.store.load_frame(self.image_path, width, height)
+        self._frame_signature = self.store.file_signature(
+            self.store.frame_path(self.image_path)
+        )
         return self.frame
 
     def open_repeat(
@@ -63,6 +67,9 @@ class Session:
         self.image_path = Path(path)
         self.active_repeat = repeat_id
         self.frame = self.store.load_repeat(self.image_path, repeat_id, width, height)
+        self._frame_signature = self.store.file_signature(
+            self.store.repeat_path(self.image_path, repeat_id)
+        )
         return self.frame
 
     def repeat_ids(self) -> list[str]:
@@ -87,22 +94,33 @@ class Session:
         self.frame.updated_at = updated_at
         self.frame.image = image
 
+    def _current_frame_path(self) -> Path | None:
+        if self.image_path is None:
+            return None
+        if self.active_repeat is not None:
+            return self.store.repeat_path(self.image_path, self.active_repeat)
+        return self.store.frame_path(self.image_path)
+
     def save_frame(self) -> None:
         if self.image_path is None:
             return
         snapshot = (self.frame.updated_at, self.frame.image)
         empty = not self.frame.vertebrae and not self.frame.missing
+        path = self._current_frame_path()
+        assert path is not None
+        if self.store.file_signature(path) != self._frame_signature:
+            raise OSError("标注文件已被外部修改；请重新载入当前帧（F5）后再保存")
         try:
             if self.active_repeat is not None:
                 if empty:
                     self.store.delete_repeat(self.image_path, self.active_repeat)
                 else:
                     self.store.save_repeat(self.image_path, self.active_repeat, self.frame)
-                return
-            if empty:
+            elif empty:
                 self.store.delete_frame(self.image_path)
-                return
-            self.store.save_frame(self.image_path, self.frame)
+            else:
+                self.store.save_frame(self.image_path, self.frame)
+            self._frame_signature = self.store.file_signature(path)
         except Exception:
             self.frame.updated_at, self.frame.image = snapshot
             raise
@@ -196,12 +214,10 @@ class Session:
                 ),
                 None,
             )
+            template.version = max((item.version for item in variants), default=0) + 1
             if existing_index is not None:
-                existing = variants[existing_index]
-                template.version = max(existing.version, template.version) + 1
                 variants[existing_index] = template
             else:
-                template.version = max((item.version for item in variants), default=0) + 1
                 variants.append(template)
             self.templates[vertebra] = template
             self._persist_templates()

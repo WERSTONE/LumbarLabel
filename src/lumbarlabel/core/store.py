@@ -7,6 +7,7 @@ Layout created inside a subject folder:
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -16,7 +17,9 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+import time
 from typing import Any
+import uuid
 
 from .models import FrameAnnotation, Template, frame_status as annotation_status
 from .series import SeriesMeta
@@ -132,11 +135,10 @@ class SubjectStore:
     # -- storage location ---------------------------------------------------
     def _resolve_anno_dir(self) -> Path:
         candidate = self.root / ".anno"
+        probe = candidate / f".write_test-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         try:
             (candidate / "frames").mkdir(parents=True, exist_ok=True)
-            probe = candidate / ".write_test"
             probe.write_text("ok", encoding="utf-8")
-            probe.unlink()
             return candidate
         except OSError:
             self.fallback = True
@@ -145,6 +147,11 @@ class SubjectStore:
             target = base / f"{self.root.name}-{digest}"
             (target / "frames").mkdir(parents=True, exist_ok=True)
             return target
+        finally:
+            try:
+                probe.unlink()
+            except OSError:
+                pass
 
     # -- helpers ------------------------------------------------------------
     def rel(self, path: Path) -> str:
@@ -395,24 +402,82 @@ class SubjectStore:
             pass
 
     # -- json ---------------------------------------------------------------
+    @staticmethod
+    def file_signature(path: Path) -> tuple[int, int] | None:
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        return int(stat.st_mtime_ns), int(stat.st_size)
+
+    @contextmanager
+    def _file_lock(self, path: Path, timeout: float = 5.0):
+        lock_path = path.with_name(path.name + ".lock")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(lock_path, "a+b")
+        acquired = False
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0, os.SEEK_END)
+                if handle.tell() == 0:
+                    handle.write(b"0")
+                    handle.flush()
+                start = time.monotonic()
+                while True:
+                    try:
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                        acquired = True
+                        break
+                    except OSError:
+                        if time.monotonic() - start > timeout:
+                            raise OSError(
+                                f"timeout waiting for annotation lock: {lock_path}"
+                            )
+                        time.sleep(0.01)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                acquired = True
+            yield
+        finally:
+            if acquired:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            handle.close()
+
     def _write_json(self, path: Path, data: dict[str, Any]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        try:
-            with open(tmp, "w", encoding="utf-8") as handle:
-                json.dump(data, handle, ensure_ascii=False, indent=2)
-                handle.flush()
-                os.fsync(handle.fileno())
-        except BaseException:
+        with self._file_lock(path):
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
             try:
-                tmp.unlink()
-            except OSError:
-                pass
-            raise
-        if path.exists() and path not in self._corrupt_paths:
-            try:
-                shutil.copyfile(path, path.with_name(path.name + ".bak"))
-            except OSError:
-                pass
-        os.replace(tmp, path)
-        self._corrupt_paths.discard(path)
+                with open(tmp, "w", encoding="utf-8") as handle:
+                    json.dump(data, handle, ensure_ascii=False, indent=2)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            except BaseException:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+                raise
+            if path.exists() and path not in self._corrupt_paths:
+                try:
+                    shutil.copyfile(path, path.with_name(path.name + ".bak"))
+                except OSError:
+                    pass
+            os.replace(tmp, path)
+            self._corrupt_paths.discard(path)
