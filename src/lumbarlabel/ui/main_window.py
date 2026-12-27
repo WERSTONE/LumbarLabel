@@ -89,6 +89,8 @@ class MainWindow(QMainWindow):
         self._image_items: dict[Path, QTreeWidgetItem] = {}
         self._series_entries: list[dict] = []
         self._base_image: QImage | None = None
+        self._gray_image: np.ndarray | None = None
+        self._status_cache: dict[Path, tuple[tuple, str]] = {}
         self._inverted = False
         self._mode_key: str | None = None
         self._recent: list[str] = []
@@ -450,7 +452,7 @@ class MainWindow(QMainWindow):
         search_row.addWidget(self.search, 1)
         self.only_unannotated = QToolButton()
         self.only_unannotated.setIcon(svg_icon("eye", COLORS["muted"], 15))
-        self.only_unannotated.setToolTip("只显示未标注帧")
+        self.only_unannotated.setToolTip("只显示未完成帧（隐藏已确认）")
         self.only_unannotated.setCheckable(True)
         self.only_unannotated.setFixedSize(30, 30)
         search_row.addWidget(self.only_unannotated)
@@ -829,8 +831,31 @@ class MainWindow(QMainWindow):
         self.onion_enabled = bool(enabled)
         self.settings.setValue("onion_enabled", self.onion_enabled)
         if self.controller is not None:
-            self.controller.refresh()
+            update_onion = getattr(self.controller, "update_onion", None)
+            if callable(update_onion):
+                update_onion()
+            else:
+                # Compatibility with builds where the controller does not
+                # expose update_onion yet: refresh only the onion contours
+                # without touching undo history or the current selection.
+                self._refresh_onion_only()
         self.show_message("洋葱皮已开启" if enabled else "洋葱皮已关闭")
+
+    def _refresh_onion_only(self) -> None:
+        controller = self.controller
+        if controller is None:
+            return
+        controller.onion_contours = []
+        if self.onion_enabled:
+            previous = self.previous_frame()
+            if previous is not None:
+                controller.onion_contours = [
+                    np.asarray(measurement.contour, dtype=float)
+                    for measurement in previous.vertebrae.values()
+                ]
+        push = getattr(controller, "_push", None)
+        if callable(push):
+            push()
 
     def sign_for_angle(self, angle_deg: float) -> int:
         import math
@@ -934,26 +959,92 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             QMessageBox.critical(self, "无法打开", f"初始化标注存储失败：\n{exc}")
             return
+
+        # Reset the previously opened subject before populating the new one.
+        self.current_path = None
+        self.current_series_name = None
+        self._base_image = None
+        self._gray_image = None
+        self._status_cache.clear()
+        self.view.clear_image()
+
         self.session = session
         self.controller.attach_session(session)
         self.settings.setValue("last_dir", str(root))
         self._remember_recent(root)
 
+        fallback = bool(getattr(session.store, "fallback", False))
+        load_errors = list(getattr(session.store, "load_errors", []) or [])
+        storage_dir = session.storage_dir
+
         self.subject_label.setText(root.name)
         self.subject_label.setToolTip(str(root))
-        self.path_label.setText(_elide(str(root), self.path_label, 260))
-        self.path_label.setToolTip(f"{root}\n标注目录：{session.storage_dir}")
+        if fallback:
+            label_text = f"{root}  →  标注回退目录：{storage_dir}"
+        else:
+            label_text = str(root)
+        self.path_label.setText(_elide(label_text, self.path_label, 260))
+        tooltip = f"{root}\n标注目录：{storage_dir}"
+        if fallback:
+            tooltip += "\n注意：对象目录不可写，标注改存到本地应用数据目录"
+            self.path_label.setStyleSheet(f"color:{COLORS['yellow']};")
+        else:
+            self.path_label.setStyleSheet("")
+        if load_errors:
+            tooltip += f"\n检测到 {len(load_errors)} 个损坏/无法读取的标注文件（已隔离）"
+        self.path_label.setToolTip(tooltip)
         self.subject_count.setText(f"{sum(s.count for s in series)} 帧")
         self._populate_tree(series)
+        self.refresh_tree_marks()
         self._apply_filter()
         self._update_breadcrumb()
         self.filmstrip.set_series("", [], None, set())
         self.filmstrip.setVisible(self.tb_film.isChecked())
 
-        first = next((s.images[0] for s in series if s.kind == "high_dose"), series[0].images[0])
-        self.open_image(first)
+        preferred = next((s for s in series if s.kind == "high_dose"), series[0])
+        candidates = list(preferred.images) + [
+            image
+            for entry in series
+            if entry is not preferred
+            for image in entry.images
+        ]
+        opened = False
+        last_error = ""
+        for image in candidates:
+            if self.open_image(image):
+                opened = True
+                break
+            last_error = image.name
+        if not opened:
+            self.current_path = None
+            self.current_series_name = None
+            self._base_image = None
+            self._gray_image = None
+            self.view.clear_image()
+            self.filmstrip.set_series("", [], None, set())
+            self._update_nav()
+            self._update_tree_selection()
+            self._update_breadcrumb()
+            self.show_message(
+                f"无法读取任何图像：{root}（最后尝试 {last_error}）"
+            )
+            return
+
         self.update_repeat_badge()
-        self.show_message(f"已打开 {root.name} · 标注保存于 .anno")
+        notes = []
+        if fallback:
+            notes.append(f"注意：对象目录不可写，标注改存于 {storage_dir}")
+        if load_errors:
+            notes.append(
+                f"检测到 {len(load_errors)} 个损坏/无法读取的标注文件（已隔离）"
+            )
+        if fallback:
+            message = f"已打开 {root.name} · 标注保存于 {storage_dir}"
+        else:
+            message = f"已打开 {root.name} · 标注保存于 .anno"
+        if notes:
+            message = message + "；" + "；".join(notes)
+        self.show_message(message)
 
     def _populate_tree(self, series) -> None:
         self.tree.clear()
@@ -1027,7 +1118,17 @@ class MainWindow(QMainWindow):
         )
 
     def jump_to_branch(self, branch) -> None:
-        for entry in self._series_entries:
+        entries = []
+        if self.current_path is not None:
+            current_entry = self._entry_for(self.current_path)
+            if current_entry is not None:
+                entries.append(current_entry)
+        entries.extend(
+            entry
+            for entry in self._series_entries
+            if all(entry is not existing for existing in entries)
+        )
+        for entry in entries:
             for image in entry["images"]:
                 if image.stem == branch.start:
                     self.open_image(image)
@@ -1100,24 +1201,25 @@ class MainWindow(QMainWindow):
                     return
         self.show_message(f"找不到帧：{issue.series} / {issue.frame}")
 
-    def open_image(self, path: Path) -> None:
+    def open_image(self, path: Path) -> bool:
         if self.session is None:
-            return
+            return False
         if self._busy():
-            return
+            return False
         if self.session.active_repeat is not None:
             self.show_message("盲标模式下不能切换帧，请先退出盲标")
-            return
+            return False
         path = Path(path)
         reader = QImageReader(str(path))
         reader.setAutoTransform(True)
         image = reader.read()
         if image.isNull():
             self.show_message(f"无法读取图像：{path.name}（{reader.errorString()}）")
-            return
+            return False
         self.current_path = path
         self.current_series_name = path.parent.name if path.parent != self.session.root else "images"
         self._base_image = image.convertToFormat(QImage.Format_RGB32)
+        self._gray_image = None
         self.view.set_image(self._display_image())
         frame = self.session.open_image(
             path, self._base_image.width(), self._base_image.height()
@@ -1144,6 +1246,7 @@ class MainWindow(QMainWindow):
             self.show_hint("就绪：C 创建模板 · T 应用模板 · 1–6 选椎体")
         self.view.setFocus(Qt.OtherFocusReason)
         self._position_toast()
+        return True
 
     def _display_image(self) -> QImage:
         if self._base_image is None:
@@ -1157,13 +1260,16 @@ class MainWindow(QMainWindow):
     def image_gray(self):
         if self._base_image is None:
             return None
+        if self._gray_image is not None:
+            return self._gray_image
         image = self._base_image.convertToFormat(QImage.Format_Grayscale8)
         width, height = image.width(), image.height()
         if width <= 0 or height <= 0:
             return None
         data = np.frombuffer(image.bits(), dtype=np.uint8)
         rows = data.reshape((height, image.bytesPerLine()))
-        return np.ascontiguousarray(rows[:, :width])
+        self._gray_image = np.ascontiguousarray(rows[:, :width])
+        return self._gray_image
 
     def _apply_invert(self, checked: bool) -> None:
         self._inverted = bool(checked)
@@ -1262,7 +1368,7 @@ class MainWindow(QMainWindow):
             path = images[(start + offset) % len(images)]
             if path == self.current_path:
                 continue
-            if self.session.store.frame_status(path) != "confirmed":
+            if self._frame_status(path) != "confirmed":
                 self.open_image(path)
                 self.show_message(f"已跳到未完成帧：{path.name}")
                 return
@@ -1318,6 +1424,22 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # left panel / filmstrip bookkeeping
     # ------------------------------------------------------------------
+    def _frame_status(self, path: Path) -> str:
+        if self.session is None:
+            return "none"
+        annotation = self.session.store.frame_path(path)
+        try:
+            stat = annotation.stat()
+            key: tuple = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            key = ("missing",)
+        cached = self._status_cache.get(path)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        status = self.session.store.frame_status(path)
+        self._status_cache[path] = (key, status)
+        return status
+
     def _status_maps(self, images) -> tuple[set[str], set[str], set[str]]:
         confirmed: set[str] = set()
         drafts: set[str] = set()
@@ -1325,7 +1447,7 @@ class MainWindow(QMainWindow):
         if self.session is None:
             return confirmed, drafts, partial
         for path in images:
-            status = self.session.store.frame_status(path)
+            status = self._frame_status(path)
             if status == "confirmed":
                 confirmed.add(path.stem)
             elif status == "draft":
@@ -1338,7 +1460,7 @@ class MainWindow(QMainWindow):
         if self.session is None:
             return
         for path, item in self._image_items.items():
-            status = self.session.store.frame_status(path)
+            status = self._frame_status(path)
             color = {
                 "confirmed": COLORS["green"],
                 "draft": COLORS["yellow"],
@@ -1420,7 +1542,7 @@ class MainWindow(QMainWindow):
                 item = self._image_items.get(image)
                 if item is None:
                     continue
-                annotated = self.session.store.frame_status(image) == "confirmed"
+                annotated = self._frame_status(image) == "confirmed"
                 match = not query or query in image.name.lower()
                 hidden = (not match) or (only_unannotated and annotated)
                 item.setHidden(hidden)
@@ -1578,6 +1700,10 @@ class MainWindow(QMainWindow):
             self.controller.mode.value in ("template_ready", "place", "transform")
             or has_measurement
         )
+        self.tb_carry.setEnabled(
+            self.controller.mode.value == "idle"
+            and self.session.active_repeat is None
+        )
         self._update_progress()
         self.update_history_buttons()
 
@@ -1692,7 +1818,8 @@ class MainWindow(QMainWindow):
         if self.session.template(vertebra) is None:
             self.show_message(f"{vertebra} 还没有模板")
             return
-        if self.current_series_name == "high_dose":
+        entry = self._entry_for(self.current_path) if self.current_path is not None else None
+        if entry is not None and entry["series"].kind == "high_dose":
             if not self.confirm(
                 "批量应用",
                 "当前是高剂量参考序列，批量草稿通常会写在参考帧上。\n"

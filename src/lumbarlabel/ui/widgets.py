@@ -1,6 +1,8 @@
 """Reusable UI widgets: cards, template preview, filmstrip, toast."""
 from __future__ import annotations
 
+import colorsys
+import hashlib
 import math
 import re
 from pathlib import Path
@@ -364,9 +366,7 @@ class FilmstripBranchStrip(QWidget):
                 and self._current <= end_index
             ):
                 current_branch = row
-            color = QColor(
-                BranchBar.COLORS.get((branch.action, branch.phase), "#64748b")
-            )
+            color = QColor(BranchBar.color_for(branch.action, branch.phase))
             if raw_right < 2 or raw_left > self.width() - 2:
                 # The whole branch is outside the visible viewport: show a
                 # compact edge chip instead of pretending it spans the view.
@@ -460,11 +460,30 @@ class BranchBar(QWidget):
     COLORS = {
         ("flexion", "outbound"): "#3b82f6",
         ("flexion", "return"): "#22d3ee",
+        ("flexion", "whole"): "#60a5fa",
         ("extension", "outbound"): "#f59e0b",
         ("extension", "return"): "#fb923c",
+        ("extension", "whole"): "#fbbf24",
+        ("neutral", "outbound"): "#64748b",
+        ("neutral", "return"): "#cbd5e1",
         ("neutral", "whole"): "#94a3b8",
+        ("other", "outbound"): "#8b5cf6",
+        ("other", "return"): "#c084fc",
         ("other", "whole"): "#a78bfa",
     }
+
+    @classmethod
+    def color_for(cls, action: str, phase: str) -> str:
+        key = (str(action), str(phase))
+        color = cls.COLORS.get(key)
+        if color is not None:
+            return color
+        digest = hashlib.sha1(f"{key[0]}|{key[1]}".encode("utf-8")).digest()
+        hue = int.from_bytes(digest[:2], "big") % 360 / 360.0
+        red, green, blue = colorsys.hls_to_rgb(hue, 0.6, 0.65)
+        return "#{:02x}{:02x}{:02x}".format(
+            round(red * 255), round(green * 255), round(blue * 255)
+        )
 
     ROW_HEIGHT = 22
     AXIS_HEIGHT = 14
@@ -571,9 +590,7 @@ class BranchBar(QWidget):
             x1 = self._x_for(start, rect)
             x2 = self._x_for(end, rect)
             width = max(4.0, x2 - x1)
-            color = QColor(
-                self.COLORS.get((branch.action, branch.phase), "#64748b")
-            )
+            color = QColor(self.color_for(branch.action, branch.phase))
             fill = QColor(color)
             fill.setAlpha(150 if branch_index == current_branch else 95)
             painter.setBrush(fill)
@@ -639,6 +656,7 @@ class Filmstrip(QWidget):
     branchRequested = Signal()
     branchActivated = Signal(object)
     branchJumpRequested = Signal(object)
+    THUMB_CACHE_LIMIT = 600
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -802,20 +820,35 @@ class Filmstrip(QWidget):
             )
         self.branch_overview.setVisible(bool(self._branches))
 
+    def _path_order(self) -> dict[str, int]:
+        return {path.stem: index for index, path in enumerate(self._paths)}
+
+    def _branch_matches(
+        self, path: Path, order: dict[str, int]
+    ) -> list:
+        index = order.get(path.stem)
+        if index is None:
+            return []
+        matches = []
+        for branch in self._branches:
+            start = order.get(branch.start)
+            end = order.get(branch.end)
+            if start is None or end is None:
+                continue
+            low, high = (start, end) if start <= end else (end, start)
+            if low <= index <= high:
+                matches.append(branch)
+        return matches
+
     def _refresh_item_branches(self) -> None:
+        order = self._path_order()
         for index in range(self.list.count()):
             item = self.list.item(index)
             path = Path(str(item.data(Qt.UserRole)))
-            matches = [
-                branch
-                for branch in self._branches
-                if branch.start
-                and branch.end
-                and branch.start <= path.stem <= branch.end
-            ]
+            matches = self._branch_matches(path, order)
             entries = [
                 (
-                    BranchBar.COLORS.get((branch.action, branch.phase), "#64748b"),
+                    BranchBar.color_for(branch.action, branch.phase),
                     branch.label,
                 )
                 for branch in matches
@@ -841,11 +874,7 @@ class Filmstrip(QWidget):
         if current is None:
             self.branch_hint.setVisible(False)
             return
-        matches = [
-            branch
-            for branch in self._branches
-            if branch.start and branch.end and branch.start <= current.stem <= branch.end
-        ]
+        matches = self._branch_matches(current, self._path_order())
         if matches:
             self.branch_hint.setText("当前：" + " / ".join(branch.label for branch in matches))
             self.branch_hint.setVisible(True)
@@ -1023,6 +1052,10 @@ class Filmstrip(QWidget):
             painter.setBrush(QColor(COLORS["green"]))
             painter.drawEllipse(QRectF(60, 4, 8, 8))
         painter.end()
+        if len(self._thumb_cache) >= self.THUMB_CACHE_LIMIT:
+            stale = list(self._thumb_cache)[: max(1, len(self._thumb_cache) // 6)]
+            for old_key in stale:
+                self._thumb_cache.pop(old_key, None)
         self._thumb_cache[key] = canvas
         return canvas
 
