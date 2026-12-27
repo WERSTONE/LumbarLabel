@@ -644,3 +644,34 @@ def test_blind_redaction_hides_existing_annotations_and_status(tmp_path: Path):
             template_version=1,
             show_existing=False,
         )
+
+
+def test_render_template_atlas_source_overlay_and_blind_safe(tmp_path: Path):
+    from lumbarlabel.core.models import Measurement, Transform
+
+    root = _make_subject(tmp_path)
+    _save_template(root, "L3", version=1)
+    _save_template(root, "L4", version=1)
+    session = Session(root)
+    image = next(s for s in scan_subject(root) if s.kind == "low_dose").images[0]
+    session.open_image(image, 240, 200)
+    session.add_measurement(
+        Measurement.from_template(
+            session.template("L3"), Transform(cx=120, cy=100, lam=1.5, phi_deg=3)
+        )
+    )
+    atlas = mcp_ops.render_template_atlas(str(root), template_version=1)
+    assert atlas["mode"] == "source_image_overlay"
+    assert atlas["source_image"] == "高剂量X线/R01.jpg"
+    assert {item["vertebra"] for item in atlas["templates"]} == {"L3", "L4"}
+    with Image.open(atlas["path"]) as im:
+        assert im.size == tuple(atlas["render_size"])
+    assert "overlays" in atlas
+    # Atlas metadata must not contain frame annotation values
+    assert "annotations" not in atlas
+    assert "existing" not in atlas
+    pytest.importorskip("mcp")
+    from lumbarlabel import mcp_server
+
+    names = {tool.name for tool in mcp_server.server._tool_manager.list_tools()}
+    assert "render_template_atlas" in names

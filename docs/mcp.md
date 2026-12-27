@@ -270,3 +270,7 @@ render_vertebra(
 - 盲测时请传 `get_frame_context(..., include_annotations=False)`，并调用 `render_frame(..., show_existing=False)` / `render_vertebra(..., show_existing=False)`；此时已有标注、缺失记录、状态与最近标注帧都会被隐藏，`render_vertebra` 不再回退使用已有标注。
 - 低剂量放大后噪声明显，可给 `render_grid` / `render_frame` / `render_vertebra` 传 `denoise=True`（高斯平滑 + 温和锐化），在精调时对比原始与去噪视图。
 - `render_grid` 返回格子集合 `cells`，可用选中格子的 `bbox` 递归调用 `render_grid` 放大；每级格子边界带原图坐标刻度。
+
+## 模板解剖参考图
+
+`render_template_atlas(subject, template_version=1)` 将所选模板轮廓叠加到其源图（如高剂量 R01）上，显示 L1–S1 的形状、角度与相对顺序；仅读取模板、不读帧标注，盲标时也安全。可用于帮助模型判断椎体层级和形状/角度参考。

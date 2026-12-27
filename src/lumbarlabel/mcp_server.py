@@ -90,6 +90,7 @@ SAFETY RULES
 - Unless the user explicitly requests it, never pass overwrite_confirmed=True; confirmed annotations are protected.
 - All MCP writes are drafts only; missing records are drafts too and need desktop confirmation.
 - Keep template_version/template_source when selected; invalid numbers (non-finite, lam<=0, bad bbox) must be fixed.
+- Call render_template_atlas(subject, template_version=1) to see all selected templates overlaid on their source image (safe in blind mode); useful for level/shape identification.
 - Call get_annotation_guide() for the complete visual annotation system prompt/checklist at any time.
 """
 server = MCPServer("lumbarlabel", instructions=instructions)
@@ -229,6 +230,31 @@ def render_frame(
         grid_step=grid_step,
         title=title,
         auto_crop=auto_crop,
+    )
+    return [_image(meta["path"]), meta]
+
+
+@server.tool()
+def render_template_atlas(
+    subject: str,
+    template_version: int | None = None,
+    template_source: str | None = None,
+    max_size: int = 1100,
+    grid: bool = False,
+    denoise: bool = False,
+) -> Any:
+    """Render all selected templates on their source image (or a preview contact sheet).
+
+    Safe in blind mode (reads templates only, never frame annotations). Useful
+    to learn expected vertebral shapes, angles, relative sizes and level order.
+    """
+    meta = mcp_ops.render_template_atlas(
+        subject,
+        template_version=template_version,
+        template_source=template_source,
+        max_size=max_size,
+        grid=grid,
+        denoise=denoise,
     )
     return [_image(meta["path"]), meta]
 

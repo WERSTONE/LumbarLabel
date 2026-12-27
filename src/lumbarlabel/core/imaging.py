@@ -789,6 +789,66 @@ def render_grid_png(
     }
 
 
+def render_contact_sheet(
+    cards: Sequence[tuple[Path | str, str]],
+    *,
+    columns: int = 3,
+    tile_size: int = 360,
+    max_size: int = 1100,
+    output_path: Path | str | None = None,
+    title: str = "",
+) -> dict:
+    """Compose pre-rendered preview cards into a labeled contact sheet."""
+    if not cards:
+        raise ValueError("cards must not be empty")
+    cols = max(1, min(int(columns), len(cards)))
+    rows = (len(cards) + cols - 1) // cols
+    tiles = []
+    for path, label in cards:
+        with Image.open(path) as im:
+            image = im.convert("RGB")
+        scale = min(tile_size / max(image.width, 1), tile_size / max(image.height, 1))
+        image = image.resize(
+            (max(1, int(round(image.width * scale))), max(1, int(round(image.height * scale)))),
+            Image.Resampling.LANCZOS,
+        )
+        tiles.append((image, str(label)))
+    cell_w = tile_size + 12
+    label_h = 20
+    cell_h = tile_size + label_h + 16
+    header_h = 26 if title else 0
+    canvas = Image.new("RGB", (cols * cell_w + 8, rows * cell_h + 8 + header_h), (11, 17, 24))
+    draw = ImageDraw.Draw(canvas)
+    font = _font(13)
+    if title:
+        draw.text((10, 6), title, fill=(248, 250, 252), font=font)
+    for index, (image, label) in enumerate(tiles):
+        row, col = divmod(index, cols)
+        x0 = 8 + col * cell_w
+        y0 = 8 + header_h + row * cell_h
+        canvas.paste(image, (x0, y0))
+        draw.rectangle([x0 - 1, y0 - 1, x0 + image.width, y0 + image.height], outline=(51, 65, 85))
+        draw.text((x0 + 2, y0 + image.height + 3), label, fill=(226, 232, 240), font=font)
+    if max(canvas.size) > max_size:
+        factor = max_size / float(max(canvas.size))
+        canvas = canvas.resize(
+            (max(1, int(round(canvas.width * factor))), max(1, int(round(canvas.height * factor)))),
+            Image.Resampling.LANCZOS,
+        )
+    if output_path is None:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        output_path = preview_dir() / f"atlas_{stamp}.png"
+    else:
+        output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(output_path)
+    return {
+        "path": str(output_path),
+        "render_size": [canvas.width, canvas.height],
+        "tiles": len(tiles),
+    }
+
+
 def load_tracking_image(path: Path | str, *, enhance: bool = True) -> np.ndarray:
     """Load a normalized grayscale frame for tracking (uint8, 0..255)."""
     gray = load_gray(path)

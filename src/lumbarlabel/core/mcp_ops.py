@@ -23,6 +23,7 @@ from .imaging import (
     load_gray,
     load_tracking_image,
     render_annotation_png,
+    render_contact_sheet,
     render_grid_png,
     render_template_png,
     render_vertebra_workspace,
@@ -483,6 +484,165 @@ def get_frame_context(
         "next_annotated_frames": following,
         "templates": list_templates(str(root), data_root=str(root.parent))["templates"],
     }
+
+
+def render_template_atlas(
+    subject: str,
+    *,
+    template_version: int | None = None,
+    template_source: str | None = None,
+    max_size: int = 1100,
+    grid: bool = False,
+    denoise: bool = False,
+    output_path: str | None = None,
+    data_root: str | None = None,
+) -> dict:
+    """Render all selected templates on their source image (or a preview contact sheet).
+
+    Useful for visual models to learn the expected vertebral-body shapes,
+    relative angles/sizes and level order. Only templates are shown; frame
+    annotations are never read, so this is safe in blind mode.
+    """
+    root = resolve_subject(subject, data_root)
+    session = Session(root)
+    selected: list[tuple[str, Template]] = []
+    skipped: list[str] = []
+    for level in VERTEBRAE:
+        variants = session.template_variants_for(level)
+        active = session.template(level)
+        if not variants:
+            if active is not None:
+                variants = [active]
+            else:
+                skipped.append(level)
+                continue
+        matches = list(variants)
+        if template_version is not None:
+            matches = [v for v in matches if v.version == int(template_version)]
+        if template_source:
+            key = _norm_source(template_source)
+            exact = [v for v in matches if _norm_source(v.source_image) == key]
+            matches = exact or [v for v in matches if _template_matches_source(v, key)]
+        if not matches:
+            skipped.append(level)
+            continue
+        if template_version is None and not template_source and active is not None:
+            chosen = next(
+                (
+                    v
+                    for v in matches
+                    if v.source_image == active.source_image and v.version == active.version
+                ),
+                matches[0],
+            )
+        else:
+            chosen = matches[0]
+        selected.append((level, chosen))
+    if not selected:
+        raise ValueError("no templates available for atlas")
+    template_meta = [
+        {"vertebra": level, **_template_details(root, tpl, active=False)}
+        for level, tpl in selected
+    ]
+    sources = {tpl.source_image for _, tpl in selected}
+    if len(sources) == 1:
+        source_rel = next(iter(sources))
+        source_path = root / source_rel
+        if source_path.exists():
+            overlays = []
+            all_pts = []
+            palette = ["#f87171", "#fb923c", "#facc15", "#4ade80", "#22d3ee", "#a78bfa"]
+            for index, (level, tpl) in enumerate(selected):
+                contour = tpl.contour_array()
+                all_pts.append(contour)
+                overlays.append(
+                    OverlayShape(
+                        label=level,
+                        contour=contour,
+                        centroid=(float(tpl.centroid[0]), float(tpl.centroid[1])),
+                        angle_deg=float(tpl.endplate.angle_deg),
+                        sign=int(tpl.endplate.sign),
+                        color=palette[index % len(palette)],
+                        detail=f"v{tpl.version} angle={tpl.endplate.angle_deg:+.1f}",
+                        width=2.2,
+                    )
+                )
+            pts = np.vstack(all_pts)
+            low = pts.min(axis=0)
+            high = pts.max(axis=0)
+            pad = 0.08 * max(float(high[0] - low[0]), float(high[1] - low[1]))
+            crop = [
+                max(0.0, float(low[0]) - pad),
+                max(0.0, float(low[1]) - pad),
+                float(high[0]) + pad,
+                float(high[1]) + pad,
+            ]
+            meta = render_annotation_png(
+                source_path,
+                overlays,
+                grid=grid,
+                crop_bbox=crop,
+                max_size=max_size,
+                denoise=denoise,
+                output_path=output_path,
+                title=f"template atlas: {len(selected)} templates on {Path(source_rel).name}",
+            )
+            meta.update(
+                {
+                    "subject": root.name,
+                    "mode": "source_image_overlay",
+                    "source_image": source_rel,
+                    "templates": template_meta,
+                    "skipped": skipped,
+                    "template_coordinate_frame": "source_image",
+                }
+            )
+            return meta
+    cards = []
+    temp_outputs = []
+    for index, (level, tpl) in enumerate(selected):
+        temp_path = (
+            Path(output_path).parent / f".atlas_{index}.png"
+            if output_path
+            else None
+        )
+        preview = render_template_png(
+            tpl.contour_array(),
+            tpl.centroid_array(),
+            tpl.endplate.angle_deg,
+            tpl.endplate.sign,
+            label=level,
+            detail=(
+                f"v{tpl.version} {Path(tpl.source_image).name} "
+                f"area={tpl.area_px2:.0f} angle={tpl.endplate.angle_deg:+.1f}"
+            ),
+            output_path=temp_path,
+        )
+        temp_outputs.append(Path(preview["path"]))
+        cards.append((preview["path"], f"{level} v{tpl.version} {Path(tpl.source_image).name}"))
+    sheet = render_contact_sheet(
+        cards,
+        columns=3,
+        tile_size=340,
+        max_size=max_size,
+        output_path=output_path,
+        title="template atlas preview sheet",
+    )
+    for path in temp_outputs:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+    sheet.update(
+        {
+            "subject": root.name,
+            "mode": "contact_sheet",
+            "templates": template_meta,
+            "skipped": skipped,
+            "template_coordinate_frame": "source_image",
+        }
+    )
+    return sheet
 
 
 def render_grid(
@@ -2299,13 +2459,18 @@ D. endplate_angle_deg 也可与 cx/cy/lam 组合代替 phi_deg，表示目标上
 - 只通过 MCP 写入草稿，不自动确认；桌面端 F5 可刷新外部写入。
 - 坐标/角度必须有限数，lam>0；bbox 必须四数且 x1>x0, y1>y0；非法输入应修正而不是绕过。
 
-5. 盲测/防泄漏
+5. 模板解剖参考
+- render_template_atlas(subject, template_version=1) 会把所选模板轮廓叠加到源图（高剂量 R01）上，
+  显示 L1–S1 的预期形状、相对角度与排列关系；只读模板，不读帧标注，盲标时也可安全使用，
+  用于帮助判断椎体层级和比较目标椎体的形状/倾角。
+
+6. 盲测/防泄漏
 - 盲测时 get_frame_context 传 include_annotations=False；render_frame/render_vertebra 传 show_existing=False；
   此时不会回显已有标注数值/缺失/状态，也不会用已有标注作为候选初值。
 - 低剂量图放大后噪声明显，可传 denoise=True 使用平滑+温和锐化视图；并可与原始增强视图对比。
 
-6. 工具速查
-- 观察：get_frame_context, list_templates, render_template, render_frame, render_vertebra
+7. 工具速查
+- 观察：get_frame_context, list_templates, render_template, render_template_atlas, render_grid, render_frame, render_vertebra
 - 观察定位：render_grid（A1.. 粗/细网格逐级放大，返回每格原图 bbox）, render_frame, render_vertebra, render_template
 - 候选计算：candidate_from_bbox / candidate_from_quad（由 bbox/四角点反推参数）, adjust_candidate（相对微调）
 - 跟踪：track_from_previous（返回 trusted/low_confidence/untracked，不写盘）
