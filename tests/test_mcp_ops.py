@@ -188,4 +188,92 @@ def test_mcp_server_registers_tools():
 
     tools = mcp_server.server._tool_manager.list_tools()
     names = {tool.name for tool in tools}
-    assert {"render_frame", "render_template", "save_draft", "get_frame_context"} <= names
+    assert {
+        "render_frame",
+        "render_template",
+        "save_draft",
+        "save_drafts",
+        "mark_missing",
+        "track_from_previous",
+        "get_frame_context",
+    } <= names
+
+
+def test_save_drafts_auto_crop_missing_and_tracking(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    # identical patterned f0001/f0002 so simple tracking stays near the seed
+    image_path = next(s for s in scan_subject(root) if s.kind == "low_dose").images[0]
+    yy, xx = np.mgrid[0:120, 0:160]
+    pattern = (110 + 45 * np.sin(xx / 7.0) * np.cos(yy / 5.0)).astype(np.uint8)
+    Image.fromarray(pattern, mode="L").save(image_path)
+    Image.fromarray(pattern, mode="L").save(image_path.with_name("f0002.jpg"))
+    _save_template(root)
+    _save_template(root, "L1")
+    mcp_ops.save_draft(
+        str(root),
+        "low_dose",
+        "f0001",
+        "L3",
+        80.0,
+        60.0,
+        0.5,
+        5.0,
+        sign=-1,
+        template_version=1,
+    )
+    tracked = mcp_ops.track_from_previous(str(root), "low_dose", "f0002", vertebrae=["L3"])
+    assert tracked["found"] is True
+    assert tracked["anchor_frame"] == "f0001.jpg"
+    assert tracked["candidates"][0]["vertebra"] == "L3"
+    assert tracked["candidates"][0]["confidence"] > 0.8
+
+    out = tmp_path / "auto.png"
+    meta = mcp_ops.render_frame(
+        str(root),
+        "low_dose",
+        "f0002",
+        candidates=[tracked["candidates"][0]],
+        show_existing=False,
+        auto_crop=True,
+        grid=False,
+        output_path=str(out),
+    )
+    assert out.exists()
+    x0, y0, x1, y1 = meta["view_bbox"]
+    assert x1 - x0 < 160 and y1 - y0 < 120
+
+    batch = mcp_ops.save_drafts(
+        str(root),
+        "low_dose",
+        "f0002",
+        [
+            {
+                "vertebra": "L3",
+                "cx": 80.0,
+                "cy": 60.0,
+                "lam": 0.5,
+                "phi_deg": 5.0,
+                "template_version": 1,
+            },
+            {
+                "vertebra": "L1",
+                "cx": 60.0,
+                "cy": 40.0,
+                "lam": 0.5,
+                "phi_deg": 0.0,
+                "template_version": 1,
+            },
+        ],
+    )
+    assert batch["saved"] == 2
+    assert batch["frame_status"] == "draft"
+    assert {item["vertebra"] for item in batch["results"]} == {"L1", "L3"}
+
+    missing = mcp_ops.mark_missing(
+        str(root), "low_dose", "f0002", "S1", reason="out_of_view", note="not visible"
+    )
+    assert missing["frame_status"] == "draft"
+    context = mcp_ops.get_frame_context(str(root), "low_dose", "f0002")
+    assert context["missing"]["S1"]["reason"] == "out_of_view"
+    with pytest.raises(ValueError):
+        mcp_ops.mark_missing(str(root), "low_dose", "f0002", "S1", reason="bogus")

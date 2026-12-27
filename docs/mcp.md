@@ -52,7 +52,10 @@ D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.mcp_server
 | `get_frame_context` | 当前帧尺寸、已有标注/缺失、全部模板摘要、之前最近若干已标注帧 |
 | `render_template` | 渲染单个模板轮廓预览 |
 | `render_frame` | 渲染增强后的帧（自动反相+对比度增强+CLAHE可选+坐标网格），叠加已有标注和候选模板位置，支持 crop/zoom |
-| `save_draft` | 把候选参数保存为**草稿**（`review_state="draft"`、`source="llm"`），不自动确认 |
+| `save_draft` | 把单个候选参数保存为**草稿**（`review_state="draft"`、`source="llm"`） |
+| `save_drafts` | 批量保存多个候选，一次事务只写一次 JSON；不自动确认 |
+| `mark_missing` | 标记某椎体缺失/出视野（带原因与备注） |
+| `track_from_previous` | 从最近的前/后已标注帧做局部相似变换跟踪，返回候选与 NCC 置信度（不写盘） |
 | `get_qc_issues` | 扫描可疑标注 |
 
 ### render_frame 的候选参数
@@ -72,17 +75,34 @@ D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.mcp_server
 - 坐标是原图像素：x 向右，y 向下
 - `lam` 相对模板的线性缩放；`phi_deg` 相对模板的旋转角
 - `sign` 可选，默认使用模板方向；`template_version` / `template_source` 可选，默认当前激活模板
+- `auto_crop=True` 会根据候选中模板的轮廓自动裁剪并放大，适合单个/少量椎体的精调
 - 返回 **图片 + JSON 元数据**（`path`、`view_bbox`、`scale`、`grid_step` 等）
 
 ## 推荐视觉标注流程
+
+### A. 已有附近标注帧（推荐，最快）
+
+1. `get_frame_context(subject, series, frame)` 看当前帧和附近已标注帧
+2. 调用 `track_from_previous(subject, series, frame)`
+   - 自动找最近的前/后已标注帧
+   - 逐帧链式跟踪得到候选 `(cx,cy,lam,phi_deg)` 和 NCC 置信度
+   - 不会写盘
+3. `render_frame(..., candidates=tracked.candidates, auto_crop=True, grid=True)` 查看候选叠加图
+4. 让 LLM 重点检查 `low_confidence` 或视觉上偏离的椎体，单独调整参数并重新渲染
+5. 对整组候选调用 `save_drafts(subject, series, frame, candidates=[...])`
+6. 回到桌面端人工确认（草稿 -> confirmed）
+
+### B. 首次标注 / 跟踪失效（视觉从零估计）
 
 1. `list_templates(subject)` 或 `get_frame_context(subject, series, frame)`，确认模板变体和图像大小
 2. `render_frame(..., show_existing=False, grid=True)` 查看增强后的整帧
 3. 对每个椎体给出一组初始 `(cx, cy, lam, phi_deg)`
 4. `render_frame(..., candidates=[...], crop_bbox=[x0,y0,x1,y1], zoom=2~3, grid_step=25)` 查看局部放大叠加图
+   或 `auto_crop=True` 自动裁剪
 5. 根据叠加图迭代调整参数（通常 2–3 轮）
-6. 对每个确认的椎体调用 `save_draft(...)`
-7. 回到桌面端人工确认（草稿 -> confirmed）
+6. 对确认的椎体调用 `save_drafts(...)` / `save_draft(...)`
+7. 无法看到的椎体调用 `mark_missing(...)`
+8. 回到桌面端人工确认
 
 ## 关于视觉模型的说明
 

@@ -396,3 +396,9 @@ def render_template_png(
         "angle_deg": float(angle_deg),
         "sign": int(sign),
     }
+
+def load_tracking_image(path: Path | str, *, enhance: bool = True) -> np.ndarray:
+    """Load a normalized grayscale frame for tracking (float32, 0..255)."""
+    gray = load_gray(path)
+    display, _ = normalize_display(gray, invert=None, enhance=enhance)
+    return np.asarray(display, dtype=np.float32)

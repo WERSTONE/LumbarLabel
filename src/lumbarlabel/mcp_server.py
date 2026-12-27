@@ -127,12 +127,14 @@ def render_frame(
     max_size: int = 1200,
     grid_step: float | None = None,
     title: str = "",
+    auto_crop: bool = False,
     data_root: str | None = None,
 ) -> Any:
     """Render enhanced frame with optional grid, existing annotations, and candidate template placements.
 
     Each candidate is a dict: {vertebra, cx, cy, lam, phi_deg, optional sign/template_version/template_source/color/detail}.
-    For a zoomed inspection pass crop_bbox=[x0,y0,x1,y1] in original image pixels.
+    For a zoomed inspection pass crop_bbox=[x0,y0,x1,y1] in original image pixels, or auto_crop=True
+    to automatically crop around the rendered overlays (especially useful with one candidate).
     Returns the rendered image plus metadata (path, view_bbox, scale, grid_step).
     """
     meta = mcp_ops.render_frame(
@@ -150,6 +152,7 @@ def render_frame(
         max_size=max_size,
         grid_step=grid_step,
         title=title,
+        auto_crop=auto_crop,
     )
     return [_image(meta["path"]), meta]
 
@@ -185,6 +188,57 @@ def save_draft(
         template_source=template_source,
         source=source,
         data_root=data_root,
+    )
+
+
+@server.tool()
+def save_drafts(
+    subject: str,
+    series: str,
+    frame: str,
+    candidates: list[dict],
+    source: str = "llm",
+    data_root: str | None = None,
+) -> dict:
+    """Save several candidates to a frame as drafts in one transaction (one JSON write)."""
+    return mcp_ops.save_drafts(
+        subject, series, frame, candidates, source=source, data_root=data_root
+    )
+
+
+@server.tool()
+def mark_missing(
+    subject: str,
+    series: str,
+    frame: str,
+    vertebra: str,
+    reason: str = "occluded",
+    note: str = "",
+    data_root: str | None = None,
+) -> dict:
+    """Mark a vertebra as missing/not visible (reasons: out_of_view, occluded, blurred, endplate_not_visible, template_fail, other)."""
+    return mcp_ops.mark_missing(
+        subject, series, frame, vertebra, reason=reason, note=note, data_root=data_root
+    )
+
+
+@server.tool()
+def track_from_previous(
+    subject: str,
+    series: str,
+    frame: str,
+    vertebrae: list[str] | None = None,
+    data_root: str | None = None,
+    max_lookback: int = 30,
+) -> dict:
+    """Track candidates from the nearest previous annotated frame; returns proposals + NCC confidence (does not write)."""
+    return mcp_ops.track_from_previous(
+        subject,
+        series,
+        frame,
+        vertebrae=vertebrae,
+        data_root=data_root,
+        max_lookback=max_lookback,
     )
 
 

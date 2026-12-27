@@ -20,13 +20,23 @@ from .imaging import (
     OVERLAY_EXISTING_COLOR,
     OverlayShape,
     load_gray,
+    load_tracking_image,
     render_annotation_png,
     render_template_png,
 )
-from .models import Measurement, Template, Transform, VERTEBRAE, frame_status
+from .models import (
+    FrameAnnotation,
+    Measurement,
+    MissingRecord,
+    Template,
+    Transform,
+    VERTEBRAE,
+    frame_status,
+)
 from .qc import scan_subject_qc
 from .session import Session
 from .store import SubjectStore, scan_subject
+from .tracking import track_similarity
 
 
 def default_data_root() -> Path:
@@ -358,6 +368,7 @@ def render_frame(
     grid_step: float | None = None,
     output_path: str | None = None,
     title: str = "",
+    auto_crop: bool = False,
 ) -> dict:
     root = resolve_subject(subject, data_root)
     entry = _resolve_series(root, series)
@@ -439,6 +450,18 @@ def render_frame(
                 )
             )
 
+    if crop_bbox is None and auto_crop and overlays:
+        all_pts = np.vstack([np.asarray(item.contour, dtype=float) for item in overlays])
+        low = all_pts.min(axis=0)
+        high = all_pts.max(axis=0)
+        pad = max(8.0, 0.22 * max(float(high[0] - low[0]), float(high[1] - low[1])))
+        crop_bbox = [
+            max(0.0, float(low[0]) - pad),
+            max(0.0, float(low[1]) - pad),
+            min(float(width), float(high[0]) + pad),
+            min(float(height), float(high[1]) + pad),
+        ]
+
     meta = render_annotation_png(
         image_path,
         overlays,
@@ -462,6 +485,66 @@ def render_frame(
         }
     )
     return meta
+
+
+def _draft_measurement(
+    session: Session,
+    vertebra: str,
+    cx: float,
+    cy: float,
+    lam: float,
+    phi_deg: float,
+    *,
+    sign: int | None,
+    template_version: int | None,
+    template_source: str | None,
+    source: str,
+    gray: np.ndarray,
+) -> Measurement:
+    template = _pick_template(session, vertebra, template_version, template_source)
+    transform = Transform(
+        cx=float(cx),
+        cy=float(cy),
+        lam=max(0.15, min(8.0, float(lam))),
+        phi_deg=float(phi_deg),
+    )
+    measurement = Measurement.from_template(template, transform)
+    if sign is not None:
+        measurement.sign = int(sign)
+    measurement.review_state = "draft"
+    measurement.source = str(source)
+    measurement.edge_score = float(edge_score(gray, measurement.contour))
+    return measurement
+
+
+def _draft_result(
+    root: Path,
+    entry,
+    image_path: Path,
+    vertebra: str,
+    measurement: Measurement,
+    status: str,
+) -> dict:
+    return {
+        "ok": True,
+        "subject": root.name,
+        "series": entry.name,
+        "frame": image_path.name,
+        "vertebra": vertebra,
+        "review_state": measurement.review_state,
+        "source": measurement.source,
+        "template_version": int(measurement.template_version),
+        "centroid": [round(float(v), 3) for v in measurement.centroid],
+        "angle_deg": round(float(measurement.angle_deg), 4),
+        "sign": int(measurement.sign),
+        "area_px2": round(float(measurement.area_px2), 3),
+        "edge_score": (
+            round(float(measurement.edge_score), 5)
+            if measurement.edge_score is not None
+            else None
+        ),
+        "frame_status": status,
+    }
 
 
 def save_draft(
@@ -489,40 +572,299 @@ def save_draft(
     with Image.open(image_path) as im:
         width, height = im.size
     annotation = session.open_image(image_path, width, height)
-    template = _pick_template(session, vertebra, template_version, template_source)
-    transform = Transform(
-        cx=float(cx),
-        cy=float(cy),
-        lam=max(0.15, min(8.0, float(lam))),
-        phi_deg=float(phi_deg),
-    )
-    measurement = Measurement.from_template(template, transform)
-    if sign is not None:
-        measurement.sign = int(sign)
-    measurement.review_state = "draft"
-    measurement.source = str(source)
-    measurement.edge_score = float(
-        edge_score(load_gray(image_path), measurement.contour)
+    measurement = _draft_measurement(
+        session,
+        vertebra,
+        cx,
+        cy,
+        lam,
+        phi_deg,
+        sign=sign,
+        template_version=template_version,
+        template_source=template_source,
+        source=source,
+        gray=load_gray(image_path),
     )
     session.add_measurement(measurement)
-    saved = annotation.vertebrae[vertebra]
+    return _draft_result(
+        root,
+        entry,
+        image_path,
+        vertebra,
+        session.measurement(vertebra) or measurement,
+        frame_status(annotation),
+    )
+
+
+def save_drafts(
+    subject: str,
+    series: str,
+    frame: str,
+    candidates: Sequence[dict],
+    *,
+    source: str = "llm",
+    data_root: str | None = None,
+) -> dict:
+    """Save several draft measurements to one frame atomically (one JSON write)."""
+    if not candidates:
+        raise ValueError("candidates must not be empty")
+    root = resolve_subject(subject, data_root)
+    entry = _resolve_series(root, series)
+    image_path = _resolve_frame(entry, frame)
+    session = Session(root)
+    with Image.open(image_path) as im:
+        width, height = im.size
+    annotation = session.open_image(image_path, width, height)
+    gray = load_gray(image_path)
+
+    prepared: list[tuple[str, Measurement]] = []
+    for index, candidate in enumerate(candidates):
+        vertebra = str(candidate.get("vertebra", ""))
+        if vertebra not in VERTEBRAE:
+            raise ValueError(f"candidate {index} has invalid vertebra: {vertebra!r}")
+        for key in ("cx", "cy", "lam", "phi_deg"):
+            if key not in candidate:
+                raise ValueError(f"candidate {index} missing field {key!r}")
+        measurement = _draft_measurement(
+            session,
+            vertebra,
+            candidate["cx"],
+            candidate["cy"],
+            candidate["lam"],
+            candidate["phi_deg"],
+            sign=candidate.get("sign"),
+            template_version=candidate.get("template_version"),
+            template_source=candidate.get("template_source"),
+            source=str(candidate.get("source", source)),
+            gray=gray,
+        )
+        prepared.append((vertebra, measurement))
+
+    snapshot = annotation.to_dict()
+    try:
+        for vertebra, measurement in prepared:
+            annotation.missing.pop(vertebra, None)
+            annotation.vertebrae[vertebra] = measurement
+        session.save_frame()
+    except OSError:
+        session.frame = FrameAnnotation.from_dict(snapshot)
+        raise
+    status = frame_status(session.frame)
+    results = [
+        _draft_result(root, entry, image_path, vertebra, measurement, status)
+        for vertebra, measurement in prepared
+    ]
+    return {
+        "ok": True,
+        "subject": root.name,
+        "series": entry.name,
+        "frame": image_path.name,
+        "saved": len(results),
+        "frame_status": status,
+        "results": results,
+    }
+
+
+_MISSING_REASONS = {
+    "out_of_view",
+    "occluded",
+    "blurred",
+    "endplate_not_visible",
+    "template_fail",
+    "other",
+}
+
+
+def mark_missing(
+    subject: str,
+    series: str,
+    frame: str,
+    vertebra: str,
+    reason: str = "occluded",
+    note: str = "",
+    *,
+    data_root: str | None = None,
+) -> dict:
+    """Mark a vertebra as missing/not visible on this frame."""
+    if vertebra not in VERTEBRAE:
+        raise ValueError(f"unknown vertebra: {vertebra}")
+    if reason not in _MISSING_REASONS:
+        raise ValueError(
+            f"unknown reason: {reason}; available: {sorted(_MISSING_REASONS)}"
+        )
+    root = resolve_subject(subject, data_root)
+    entry = _resolve_series(root, series)
+    image_path = _resolve_frame(entry, frame)
+    session = Session(root)
+    with Image.open(image_path) as im:
+        width, height = im.size
+    annotation = session.open_image(image_path, width, height)
+    record = MissingRecord(
+        vertebra=vertebra,
+        reason=reason,
+        position="missing",
+        direction="missing",
+        note=str(note),
+    )
+    session.mark_missing(record)
     return {
         "ok": True,
         "subject": root.name,
         "series": entry.name,
         "frame": image_path.name,
         "vertebra": vertebra,
-        "review_state": saved.review_state,
-        "source": saved.source,
-        "template_version": int(saved.template_version),
-        "centroid": [round(float(v), 3) for v in saved.centroid],
-        "angle_deg": round(float(saved.angle_deg), 4),
-        "sign": int(saved.sign),
-        "area_px2": round(float(saved.area_px2), 3),
-        "edge_score": (
-            round(float(saved.edge_score), 5) if saved.edge_score is not None else None
-        ),
+        "reason": reason,
+        "note": str(note),
         "frame_status": frame_status(annotation),
+    }
+
+
+def track_from_previous(
+    subject: str,
+    series: str,
+    frame: str,
+    *,
+    vertebrae: Sequence[str] | None = None,
+    data_root: str | None = None,
+    max_lookback: int = 30,
+) -> dict:
+    """Track template placements from the nearest previous annotated frame.
+
+    Returns candidate transforms (not written) with an NCC confidence value.
+    The caller should inspect the rendered overlay and adjust before saving.
+    """
+    root = resolve_subject(subject, data_root)
+    entry = _resolve_series(root, series)
+    image_path = _resolve_frame(entry, frame)
+    index = entry.images.index(image_path)
+    targets = list(vertebrae) if vertebrae else list(VERTEBRAE)
+    for level in targets:
+        if level not in VERTEBRAE:
+            raise ValueError(f"unknown vertebra: {level}")
+    session = Session(root)
+    store = session.store
+
+    anchor_index = None
+    anchor_annotations = None
+    # Prefer the nearest *previous* annotated frame; if none, allow the
+    # nearest following annotated frame and track backwards.
+    for j in range(index - 1, max(-1, index - 1 - int(max_lookback)), -1):
+        frame_annotation = store.load_frame(entry.images[j], 0, 0)
+        if any(
+            level in frame_annotation.vertebrae
+            and frame_annotation.vertebrae[level].transform is not None
+            for level in targets
+        ):
+            anchor_index = j
+            anchor_annotations = frame_annotation
+            break
+    if anchor_index is None:
+        for j in range(index + 1, min(len(entry.images), index + 1 + int(max_lookback))):
+            frame_annotation = store.load_frame(entry.images[j], 0, 0)
+            if any(
+                level in frame_annotation.vertebrae
+                and frame_annotation.vertebrae[level].transform is not None
+                for level in targets
+            ):
+                anchor_index = j
+                anchor_annotations = frame_annotation
+                break
+    if anchor_index is None or anchor_annotations is None:
+        return {
+            "found": False,
+            "candidates": [],
+            "message": f"no annotated nearby frame within {max_lookback} frames",
+        }
+    prev_index = anchor_index
+    prev_annotations = anchor_annotations
+
+    states: dict[str, dict[str, Any]] = {}
+    for level in targets:
+        measurement = prev_annotations.vertebrae.get(level)
+        if measurement is None or measurement.transform is None:
+            continue
+        try:
+            template = _pick_template(
+                session, level, template_version=measurement.template_version
+            )
+        except ValueError:
+            continue
+        states[level] = {
+            "transform": Transform.from_dict(measurement.transform.to_dict()),
+            "template": template,
+            "sign": int(measurement.sign),
+            "confidence": 1.0,
+        }
+    if not states:
+        return {
+            "found": False,
+            "candidates": [],
+            "message": "previous annotated frame has no trackable measurements",
+        }
+
+    image_cache: dict[Path, np.ndarray] = {}
+
+    def tracking_image(path: Path) -> np.ndarray:
+        if path not in image_cache:
+            image_cache[path] = load_tracking_image(path)
+        return image_cache[path]
+
+    previous_path = entry.images[anchor_index]
+    direction = 1 if anchor_index < index else -1
+    current_image = tracking_image(previous_path)
+    for current_index in range(anchor_index + direction, index + direction, direction):
+        next_path = entry.images[current_index]
+        next_image = tracking_image(next_path)
+        for level, state in states.items():
+            template = state["template"]
+            result, confidence = track_similarity(
+                current_image,
+                next_image,
+                template.contour_array(),
+                template.centroid_array(),
+                [
+                    state["transform"].cx,
+                    state["transform"].cy,
+                    state["transform"].lam,
+                    state["transform"].phi_deg,
+                ],
+            )
+            state["transform"] = Transform(
+                cx=result["cx"],
+                cy=result["cy"],
+                lam=result["lam"],
+                phi_deg=result["phi_deg"],
+            )
+            state["confidence"] = confidence
+        current_image = next_image
+
+    candidates = []
+    for level, state in states.items():
+        transform = state["transform"]
+        candidates.append(
+            {
+                "vertebra": level,
+                "cx": round(float(transform.cx), 4),
+                "cy": round(float(transform.cy), 4),
+                "lam": round(float(transform.lam), 6),
+                "phi_deg": round(float(transform.phi_deg), 4),
+                "sign": int(state["sign"]),
+                "template_version": int(state["template"].version),
+                "template_source": state["template"].source_image,
+                "confidence": round(float(state["confidence"]), 4),
+                "low_confidence": bool(state["confidence"] < 0.30),
+            }
+        )
+    return {
+        "found": True,
+        "subject": root.name,
+        "series": entry.name,
+        "frame": image_path.name,
+        "previous_frame": previous_path.name,
+        "anchor_frame": previous_path.name,
+        "frames_tracked": abs(index - anchor_index),
+        "candidates": candidates,
+        "message": "candidates are proposals only; render and review before save_drafts",
     }
 
 
