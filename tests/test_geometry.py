@@ -115,3 +115,23 @@ def test_point_in_polygon():
 
 def test_radius_from_centroid():
     assert geometry.radius_from_centroid(SQUARE, [5.0, 5.0]) == pytest.approx(math.hypot(5, 5))
+
+
+def test_arc_indices_uses_polyline_length_with_uneven_vertices():
+    points = [
+        [0, 0],
+        [20, -100],
+        [40, -100],
+        [60, -100],
+        [80, -100],
+        [100, 0],
+        [80, 0],
+        [60, 0],
+        [40, 0],
+        [20, 0],
+    ]
+    # Both arcs have 6 vertices; only the lower straight side is shorter.
+    assert geometry.arc_indices(points, 0, 5) == [0, 9, 8, 7, 6, 5]
+    assert geometry.arc_indices(points, 0, 5, long=True) == [0, 1, 2, 3, 4, 5]
+    # Integer vertex counts still use the legacy count-based rule.
+    assert geometry.arc_indices(len(points), 0, 5) == [0, 1, 2, 3, 4, 5]

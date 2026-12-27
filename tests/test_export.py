@@ -123,3 +123,38 @@ def test_export_all(annotated_subject, tmp_path):
     assert Path(result["branches"]).exists()
     assert Path(result["branch_u"]).exists()
 
+
+
+def test_export_branch_marks_degenerate_alpha_span_unavailable(tmp_path):
+    root = tmp_path / "0001"
+    (root / "low_dose").mkdir(parents=True)
+    for index in range(1, 4):
+        (root / "low_dose" / f"f{index:04d}.jpg").write_bytes(b"x")
+    session = Session(root)
+    for index, angle in ((1, 10.0), (2, 10.0), (3, 10.0)):
+        image = root / "low_dose" / f"f{index:04d}.jpg"
+        session.open_image(image, 100, 80)
+        for vertebra, value in (("L1", angle), ("S1", 0.0)):
+            session.add_measurement(
+                Measurement(
+                    vertebra=vertebra,
+                    contour=[[0, 0], [10, 0], [10, 10], [0, 10]],
+                    centroid=[5, 5],
+                    angle_deg=value,
+                    sign=1,
+                    area_px2=100.0,
+                )
+            )
+    meta = session.series_meta_for("low_dose")
+    meta.branches.append(Branch("flexion", "outbound", "f0001", "f0003"))
+    session.save_series_meta(meta)
+
+    branch_path, u_path, count = export_branch_csv(root, tmp_path / "out")
+    assert count == 1
+    branch = list(csv.DictReader(branch_path.open(encoding="utf-8-sig")))[0]
+    assert branch["status"] != "ok"
+    assert branch["status"] == "unavailable"
+    rows = list(csv.DictReader(u_path.open(encoding="utf-8-sig")))
+    assert len(rows) == 3
+    assert all(row["u"] == "" for row in rows)
+    assert all(row["status"] == "unavailable" for row in rows)

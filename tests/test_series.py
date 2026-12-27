@@ -1,6 +1,9 @@
 from pathlib import Path
 
-from lumbarlabel.core.series import Branch, SeriesMeta
+import pytest
+
+from lumbarlabel.core.models import FrameAnnotation, Measurement
+from lumbarlabel.core.series import Branch, SeriesMeta, alpha_for_frame
 from lumbarlabel.core.session import Session
 from lumbarlabel.core.store import SubjectStore
 
@@ -46,3 +49,48 @@ def test_session_series_meta(tmp_path: Path):
     session.save_series_meta(meta)
     again = Session(root)
     assert again.series_meta["low"].branches[0].start == "f0001"
+
+
+def test_branch_membership_uses_real_frame_indices_when_order_given():
+    meta = SeriesMeta(
+        series="low",
+        branches=[Branch("flexion", "outbound", "f1", "f2")],
+    )
+    order = {"f1": 0, "f2": 1, "f10": 2}
+    assert meta.branches_for("f1", order=order) == [meta.branches[0]]
+    assert meta.branches_for("f2", order=order) == [meta.branches[0]]
+    # Lexicographic comparison would wrongly include f10 between f1 and f2.
+    assert meta.branches_for("f10", order=order) == []
+    assert meta.branches_for("f2.jpg", order=order) == [meta.branches[0]]
+
+    meta2 = SeriesMeta(
+        series="low",
+        branches=[Branch("flexion", "outbound", "f2", "f10")],
+    )
+    assert meta2.branches_for("f1", order=order) == []
+    assert meta2.branches_for("f2", order=order) == [meta2.branches[0]]
+    assert meta2.branches_for("f10", order=order) == [meta2.branches[0]]
+    assert meta2.branches_for("f2") == []  # legacy string comparison
+
+
+def _direction_measurement(vertebra: str, angle: float) -> Measurement:
+    return Measurement(
+        vertebra=vertebra,
+        contour=[[0, 0], [10, 0], [10, 10], [0, 10]],
+        centroid=[5, 5],
+        angle_deg=angle,
+        sign=1,
+        area_px2=100.0,
+        direction_status="measured",
+    )
+
+
+def test_alpha_wraps_across_angle_period():
+    frame = FrameAnnotation(image="f.jpg", width=10, height=10)
+    frame.vertebrae["L1"] = _direction_measurement("L1", 89.0)
+    frame.vertebrae["S1"] = _direction_measurement("S1", -89.0)
+    assert alpha_for_frame(frame) == pytest.approx(-2.0)
+
+    frame.vertebrae["L1"] = _direction_measurement("L1", 80.0)
+    frame.vertebrae["S1"] = _direction_measurement("S1", -80.0)
+    assert alpha_for_frame(frame) == pytest.approx(-20.0)

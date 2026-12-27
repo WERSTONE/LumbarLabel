@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
+
+from . import geometry
 
 ACTIONS = [
     ("前屈", "flexion"),
@@ -88,16 +90,46 @@ class SeriesMeta:
             branches=branches,
         )
 
-    def branches_for(self, frame_stem: str) -> list[Branch]:
+    def branches_for(
+        self, frame_stem: str, order: Mapping[str, int] | None = None
+    ) -> list[Branch]:
         stem = Path(frame_stem).stem
-        return [
-            branch
-            for branch in self.branches
-            if branch.start and branch.end and branch.start <= stem <= branch.end
-        ]
+        if order is None:
+            return [
+                branch
+                for branch in self.branches
+                if branch.start and branch.end and branch.start <= stem <= branch.end
+            ]
+        index_by_stem = {
+            Path(str(key)).stem: int(value) for key, value in order.items()
+        }
+        stem_index = index_by_stem.get(stem)
+        if stem_index is None:
+            return []
+        matches: list[Branch] = []
+        for branch in self.branches:
+            if not branch.start or not branch.end:
+                continue
+            start_index = index_by_stem.get(Path(branch.start).stem)
+            end_index = index_by_stem.get(Path(branch.end).stem)
+            if start_index is None or end_index is None:
+                continue
+            low, high = (
+                (start_index, end_index)
+                if start_index <= end_index
+                else (end_index, start_index)
+            )
+            if low <= stem_index <= high:
+                matches.append(branch)
+        return matches
 
-    def branch_at(self, frame_stem: str, index: int = 0) -> Branch | None:
-        matches = self.branches_for(frame_stem)
+    def branch_at(
+        self,
+        frame_stem: str,
+        index: int = 0,
+        order: Mapping[str, int] | None = None,
+    ) -> Branch | None:
+        matches = self.branches_for(frame_stem, order=order)
         return matches[index] if 0 <= index < len(matches) else None
 
 
@@ -112,7 +144,7 @@ def alpha_for_frame(frame) -> float | None:
         or s1.direction_status != "measured"
     ):
         return None
-    return float(l1.angle_deg) - float(s1.angle_deg)
+    return geometry.wrap_deg(float(l1.angle_deg) - float(s1.angle_deg))
 
 
 def branch_u(alpha: float | None, alpha_start: float | None, alpha_end: float | None) -> float | None:

@@ -351,6 +351,12 @@ def export_branch_csv(root: Path, out_dir: Path) -> tuple[Path, Path, int]:
             alpha_start = alpha_for_frame(start_frame) if start_frame is not None else None
             alpha_end = alpha_for_frame(end_frame) if end_frame is not None else None
             valid = alpha_start is not None and alpha_end is not None
+            if not valid:
+                branch_status = "missing_L1_S1_direction"
+            elif abs(float(alpha_end) - float(alpha_start)) < 1e-9:
+                branch_status = "unavailable"
+            else:
+                branch_status = "ok"
             branch_rows.append(
                 {
                     "series": series.name,
@@ -361,7 +367,7 @@ def export_branch_csv(root: Path, out_dir: Path) -> tuple[Path, Path, int]:
                     "frames": end_index - start_index + 1,
                     "alpha_start": "" if alpha_start is None else f"{alpha_start:.6f}",
                     "alpha_end": "" if alpha_end is None else f"{alpha_end:.6f}",
-                    "status": "ok" if valid else "missing_L1_S1_direction",
+                    "status": branch_status,
                 }
             )
             for image in series.images[start_index:end_index + 1]:

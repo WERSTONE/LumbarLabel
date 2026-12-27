@@ -21,3 +21,11 @@ def test_edge_guidance_moves_contour_to_edges():
 def test_empty_guidance_is_safe():
     gray = np.zeros((20, 20), dtype=np.uint8)
     assert suggest_translation(gray, [[0, 0], [1, 0], [1, 1]], search=2) is None
+
+
+def test_suggest_translation_does_not_clip_outside_samples_to_border():
+    gray = np.zeros((40, 40), dtype=np.uint8)
+    gray[:, 39] = 255
+    # Entire contour lies outside the image even after the search shift.
+    contour = _rectangle(46, 10, 50, 30)
+    assert suggest_translation(gray, contour, search=4) is None

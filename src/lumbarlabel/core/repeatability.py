@@ -4,7 +4,6 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from . import geometry
 from .models import FrameAnnotation
 from .store import SubjectStore, scan_subject
 
@@ -31,6 +30,8 @@ def compare_frames(primary: FrameAnnotation, repeat: FrameAnnotation) -> dict:
                     "area_ratio": None,
                     "primary_angle": p.angle_deg if p is not None else None,
                     "repeat_angle": r.angle_deg if r is not None else None,
+                    "sign_match": None,
+                    "sign_mismatch": None,
                 }
             )
             continue
@@ -40,9 +41,13 @@ def compare_frames(primary: FrameAnnotation, repeat: FrameAnnotation) -> dict:
                 r.centroid[1] - p.centroid[1],
             )
         )
+        sign_match = int(p.sign) == int(r.sign)
         angle_diff = None
         if p.direction_status == "measured" and r.direction_status == "measured":
-            angle_diff = abs(geometry.wrap_deg(r.angle_deg - p.angle_deg))
+            delta = (
+                float(r.directed_angle_deg) - float(p.directed_angle_deg) + 180.0
+            ) % 360.0 - 180.0
+            angle_diff = abs(delta)
             angles.append(angle_diff)
         area_ratio = float(r.area_px2 / p.area_px2) if p.area_px2 > 0 else None
         distances.append(distance)
@@ -59,6 +64,8 @@ def compare_frames(primary: FrameAnnotation, repeat: FrameAnnotation) -> dict:
                 "repeat_angle": r.angle_deg,
                 "primary_review": p.review_state,
                 "repeat_review": r.review_state,
+                "sign_match": sign_match,
+                "sign_mismatch": not sign_match,
             }
         )
     summary = {
@@ -70,6 +77,9 @@ def compare_frames(primary: FrameAnnotation, repeat: FrameAnnotation) -> dict:
         "mean_area_ratio": sum(area_ratios) / len(area_ratios) if area_ratios else None,
         "missing_in_repeat": sum(1 for row in rows if row["status"] == "missing_in_repeat"),
         "missing_in_primary": sum(1 for row in rows if row["status"] == "missing_in_primary"),
+        "sign_mismatch": sum(
+            1 for row in rows if row["status"] == "both" and row.get("sign_mismatch")
+        ),
     }
     return {"rows": rows, "summary": summary}
 
@@ -126,6 +136,9 @@ def aggregate_repeatability(root: Path) -> dict:
         subset = [row for row in rows if row["vertebra"] == vertebra]
         by_vertebra[vertebra] = {
             "pairs": sum(1 for row in subset if row["status"] == "both"),
+            "sign_mismatch": sum(
+                1 for row in subset if row.get("sign_mismatch")
+            ),
             "distance": _stats(
                 [row["distance_px"] for row in subset if row["distance_px"] is not None]
             ),
@@ -145,6 +158,7 @@ def aggregate_repeatability(root: Path) -> dict:
         "area_ratio": _stats(ratios),
         "missing_in_repeat": sum(1 for row in rows if row["status"] == "missing_in_repeat"),
         "missing_in_primary": sum(1 for row in rows if row["status"] == "missing_in_primary"),
+        "sign_mismatch": sum(1 for row in rows if row.get("sign_mismatch")),
     }
     return {"summary": summary, "by_vertebra": by_vertebra, "rows": rows}
 

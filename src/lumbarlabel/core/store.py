@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 import re
 import shutil
@@ -27,13 +28,48 @@ def natural_key(name: str):
     return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", name)]
 
 
+def _ascii_keyword_match(tokens: list[str], keywords: tuple[str, ...]) -> bool:
+    """Match ASCII keywords on token boundaries (short tokens must be exact).
+
+    Longer keywords also match a token prefix (e.g. ``lowref``/``reference``);
+    two-letter codes such as ``hd``/``ld``/``ct`` only match a standalone token
+    (or one followed by digits, e.g. ``hd2``) so ordinary words do not trip
+    classification accidentally.
+    """
+    for keyword in keywords:
+        if len(keyword) <= 2:
+            for token in tokens:
+                if token == keyword or (
+                    token.startswith(keyword) and token[len(keyword):].isdigit()
+                ):
+                    return True
+        else:
+            for token in tokens:
+                if token == keyword or token.startswith(keyword):
+                    return True
+    return False
+
+
 def classify_series(name: str) -> str:
+    """Classify a series folder name into high_dose / low_dose / other.
+
+    Low-dose markers are checked first intentionally: explicit low-dose names
+    often contain reference markers (e.g. ``low_ref``), and the stable priority
+    keeps them from being promoted to high_dose by the ``ref`` keyword.
+    """
     low = name.lower()
-    if any(k in low for k in ("high", "ref", "高", "参考")):
-        return "high_dose"
-    if any(k in low for k in ("low", "dyn", "低", "动态", "运动")):
+    tokens = re.findall(r"[a-z0-9]+", low)
+    if any(k in low for k in ("低", "动态", "运动")) or _ascii_keyword_match(
+        tokens, ("low", "dyn", "ld")
+    ):
         return "low_dose"
-    if any(k in low for k in ("ct", "mri", "超声", "us_")):
+    if any(k in low for k in ("高", "参考")) or _ascii_keyword_match(
+        tokens, ("high", "ref", "hd")
+    ):
+        return "high_dose"
+    if any(k in low for k in ("超声",)) or _ascii_keyword_match(
+        tokens, ("ct", "mri", "us")
+    ):
         return "other"
     return "other"
 
@@ -86,6 +122,8 @@ class SubjectStore:
     def __init__(self, root: Path):
         self.root = Path(root).resolve()
         self.fallback = False
+        self.load_errors: list[str] = []
+        self._corrupt_paths: set[Path] = set()
         self.anno_dir = self._resolve_anno_dir()
         self.frames_dir = self.anno_dir / "frames"
         self.frames_dir.mkdir(parents=True, exist_ok=True)
@@ -135,38 +173,91 @@ class SubjectStore:
     def templates_path(self) -> Path:
         return self.anno_dir / "templates.json"
 
+    def _note_load_error(self, path: Path, message: str) -> None:
+        self.load_errors.append(f"{path}: {message}")
+
+    def _quarantine(self, path: Path, reason: str) -> None:
+        """Move an unreadable/corrupt file aside without deleting it."""
+        self._note_load_error(path, reason)
+        if not path.exists():
+            return
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        target = path.with_name(f"{path.name}.corrupt-{stamp}")
+        counter = 1
+        while target.exists():
+            target = path.with_name(f"{path.name}.corrupt-{stamp}-{counter}")
+            counter += 1
+        try:
+            os.replace(path, target)
+        except OSError as exc:
+            self._corrupt_paths.add(path)
+            self._note_load_error(path, f"failed to quarantine corrupt file: {exc}")
+
+    def _load_json_file(self, path: Path) -> tuple[bool, Any]:
+        if not path.exists():
+            return False, None
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            self._quarantine(path, f"invalid text encoding: {exc}")
+            return False, None
+        except OSError as exc:
+            self._note_load_error(path, f"cannot read JSON: {exc}")
+            return False, None
+        try:
+            return True, json.loads(text)
+        except json.JSONDecodeError as exc:
+            self._quarantine(path, f"invalid JSON: {exc}")
+            return False, None
+
     def load_templates(self) -> dict[str, Template]:
         path = self.templates_path
-        if not path.exists():
+        ok, data = self._load_json_file(path)
+        if not ok:
             return {}
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        if not isinstance(data, dict):
+            self._quarantine(path, "invalid structure: root is not an object")
+            return {}
+        raw = data.get("templates", {})
+        if not isinstance(raw, dict):
+            self._quarantine(path, "invalid structure: templates is not an object")
             return {}
         templates = {}
-        for vertebra, payload in data.get("templates", {}).items():
+        for vertebra, payload in raw.items():
             try:
                 templates[str(vertebra)] = Template.from_dict(str(vertebra), payload)
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
+                self._note_load_error(path, f"invalid template {vertebra!r}: {exc}")
                 continue
         return templates
 
     def load_template_variants(self) -> dict[str, list[Template]]:
         path = self.templates_path
-        if not path.exists():
+        ok, data = self._load_json_file(path)
+        if not ok:
             return {}
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        if not isinstance(data, dict):
+            self._quarantine(path, "invalid structure: root is not an object")
             return {}
         raw = data.get("template_variants", {})
+        if not isinstance(raw, dict):
+            self._quarantine(path, "invalid structure: template_variants is not an object")
+            return {}
         variants: dict[str, list[Template]] = {}
         for vertebra, items in raw.items():
+            if not isinstance(items, list):
+                self._note_load_error(
+                    path, f"invalid template_variants entry {vertebra!r}: expected list"
+                )
+                continue
             parsed = []
-            for payload in items if isinstance(items, list) else []:
+            for payload in items:
                 try:
                     parsed.append(Template.from_dict(str(vertebra), payload))
-                except (KeyError, TypeError, ValueError):
+                except (KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
+                    self._note_load_error(
+                        path, f"invalid template variant {vertebra!r}: {exc}"
+                    )
                     continue
             if parsed:
                 variants[str(vertebra)] = parsed
@@ -200,17 +291,22 @@ class SubjectStore:
 
     def load_series_meta(self) -> dict[str, SeriesMeta]:
         path = self.series_meta_path
-        if not path.exists():
+        ok, data = self._load_json_file(path)
+        if not ok:
             return {}
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        if not isinstance(data, dict):
+            self._quarantine(path, "invalid structure: root is not an object")
+            return {}
+        raw = data.get("series", {})
+        if not isinstance(raw, dict):
+            self._quarantine(path, "invalid structure: series is not an object")
             return {}
         result: dict[str, SeriesMeta] = {}
-        for series, payload in data.get("series", {}).items():
+        for series, payload in raw.items():
             try:
                 result[str(series)] = SeriesMeta.from_dict(str(series), payload)
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
+                self._note_load_error(path, f"invalid series meta {series!r}: {exc}")
                 continue
         return result
 
@@ -222,20 +318,30 @@ class SubjectStore:
         self._write_json(self.series_meta_path, payload)
 
     # -- frames -------------------------------------------------------------
-    def load_frame(self, image: Path, width: int = 0, height: int = 0) -> FrameAnnotation:
-        path = self.frame_path(image)
+    def _load_frame_file(
+        self, path: Path, image: Path, width: int, height: int
+    ) -> FrameAnnotation:
         if not path.exists():
             return FrameAnnotation(image=self.rel(image), width=int(width), height=int(height))
+        ok, data = self._load_json_file(path)
+        if not ok:
+            return FrameAnnotation(image=self.rel(image), width=int(width), height=int(height))
+        if not isinstance(data, dict):
+            self._quarantine(path, "invalid structure: root is not an object")
+            return FrameAnnotation(image=self.rel(image), width=int(width), height=int(height))
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
             frame = FrameAnnotation.from_dict(data)
-        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
+            self._quarantine(path, f"invalid frame structure: {exc}")
             return FrameAnnotation(image=self.rel(image), width=int(width), height=int(height))
         if frame.width <= 0:
             frame.width = int(width)
         if frame.height <= 0:
             frame.height = int(height)
         return frame
+
+    def load_frame(self, image: Path, width: int = 0, height: int = 0) -> FrameAnnotation:
+        return self._load_frame_file(self.frame_path(image), image, width, height)
 
     def save_frame(self, image: Path, frame: FrameAnnotation) -> None:
         frame.touch()
@@ -272,19 +378,9 @@ class SubjectStore:
     def load_repeat(
         self, image: Path, repeat_id: str, width: int = 0, height: int = 0
     ) -> FrameAnnotation:
-        path = self.repeat_path(image, repeat_id)
-        if not path.exists():
-            return FrameAnnotation(image=self.rel(image), width=int(width), height=int(height))
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            frame = FrameAnnotation.from_dict(data)
-        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
-            return FrameAnnotation(image=self.rel(image), width=int(width), height=int(height))
-        if frame.width <= 0:
-            frame.width = int(width)
-        if frame.height <= 0:
-            frame.height = int(height)
-        return frame
+        return self._load_frame_file(
+            self.repeat_path(image, repeat_id), image, width, height
+        )
 
     def save_repeat(self, image: Path, repeat_id: str, frame: FrameAnnotation) -> None:
         frame.touch()
@@ -302,13 +398,21 @@ class SubjectStore:
     def _write_json(self, path: Path, data: dict[str, Any]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")
-        with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, ensure_ascii=False, indent=2)
-            handle.flush()
-            os.fsync(handle.fileno())
-        if path.exists():
+        try:
+            with open(tmp, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, ensure_ascii=False, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except BaseException:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
+        if path.exists() and path not in self._corrupt_paths:
             try:
                 shutil.copyfile(path, path.with_name(path.name + ".bak"))
             except OSError:
                 pass
         os.replace(tmp, path)
+        self._corrupt_paths.discard(path)

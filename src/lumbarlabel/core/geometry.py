@@ -130,19 +130,41 @@ def resample_polyline(points: Iterable[Sequence[float]], step: float = 2.0) -> n
     return np.column_stack([x, y])
 
 
-def arc_indices(n: int, a: int, b: int, long: bool = False) -> list[int]:
+def arc_indices(
+    n: int | Iterable[Sequence[float]], a: int, b: int, long: bool = False
+) -> list[int]:
     """Ordered vertex indices from a to b along the polygon boundary.
+
+    ``n`` may be the polygon point array (preferred) or a vertex count.  When
+    points are available the shorter arc is chosen by actual polyline length,
+    which handles contours with uneven vertex density correctly.  With an
+    integer count the legacy vertex-count rule is used for compatibility.
 
     With ``long=False`` the shorter direction is returned; ``long=True``
     returns the complementary arc.  The result includes both endpoints.
     """
-    if n < 2:
+    points = None
+    if isinstance(n, (int, np.integer)):
+        count = int(n)
+    else:
+        points = as_points(n)
+        count = len(points)
+    if count < 2:
         raise ValueError("polygon needs at least two vertices")
-    a %= n
-    b %= n
-    forward = [(a + k) % n for k in range((b - a) % n + 1)]
-    backward = [(a - k) % n for k in range((a - b) % n + 1)]
-    shorter = forward if len(forward) <= len(backward) else backward
+    a %= count
+    b %= count
+    forward = [(a + k) % count for k in range((b - a) % count + 1)]
+    backward = [(a - k) % count for k in range((a - b) % count + 1)]
+    if points is None:
+        shorter = forward if len(forward) <= len(backward) else backward
+    else:
+        def path_length(indices: list[int]) -> float:
+            if len(indices) < 2:
+                return 0.0
+            pts = points[indices]
+            return float(np.sum(np.linalg.norm(np.diff(pts, axis=0), axis=1)))
+
+        shorter = forward if path_length(forward) <= path_length(backward) else backward
     longer = backward if shorter is forward else forward
     return longer if long else shorter
 

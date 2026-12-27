@@ -17,13 +17,15 @@ def subject(tmp_path: Path) -> Path:
     return root
 
 
-def _measurement(cx: float, angle: float, area: float = 1000.0) -> Measurement:
+def _measurement(
+    cx: float, angle: float, area: float = 1000.0, sign: int = 1
+) -> Measurement:
     return Measurement(
         vertebra="L3",
         contour=[[cx - 10, 10], [cx + 10, 10], [cx + 10, 30], [cx - 10, 30]],
         centroid=[cx, 20.0],
         angle_deg=angle,
-        sign=1,
+        sign=sign,
         area_px2=area,
     )
 
@@ -71,3 +73,22 @@ def test_repeat_aggregate(subject):
     assert result["by_vertebra"]["L3"]["angle"]["mean"] == pytest.approx(3.0)
 
 
+
+
+def test_repeat_sign_flip_counts_180_degree_difference(subject):
+    image = subject / "low_dose" / "D01_f0015.jpg"
+    session = Session(subject)
+    session.open_image(image, 100, 80)
+    session.add_measurement(_measurement(40.0, 2.0, sign=1))
+    session.open_repeat(image, "R2", 100, 80)
+    session.add_measurement(_measurement(40.0, 2.0, sign=-1))
+
+    result = compare_frames(
+        session.store.load_frame(image), session.store.load_repeat(image, "R2")
+    )
+    row = result["rows"][0]
+    assert row["sign_match"] is False
+    assert row["sign_mismatch"] is True
+    assert row["angle_diff_deg"] == pytest.approx(180.0)
+    assert result["summary"]["mean_angle_diff_deg"] == pytest.approx(180.0)
+    assert result["summary"]["sign_mismatch"] == 1
