@@ -1581,7 +1581,7 @@ def render_candidate_sweep(
     vertebra: str,
     *,
     candidate: dict,
-    angle_offsets: Sequence[float] = (-15.0, 0.0, 15.0),
+    angle_offsets: Sequence[float] = (-25.0, 0.0, 25.0),
     scale_factors: Sequence[float] = (0.92, 1.0, 1.08),
     temporal_window: int | None = None,
     denoise: bool = True,
@@ -2971,6 +2971,7 @@ D. endplate_angle_deg 也可与 cx/cy/lam 组合代替 phi_deg，表示目标上
         通常比单种子更好地恢复曲度和角度渐变；无论哪种 chain，都必须逐个渲染核对调整，不能照抄。
         当某椎体的角度/大小拿不准时，可用 render_candidate_sweep(vertebra, candidate, angle_offsets=[-15,0,15],
         scale_factors=[0.92,1.0,1.08]) 生成同裁剪的候选拼图，直接选最贴合的 tile_id，再继续 adjust_candidate。
+        对大倾角的上腰段可把 angle_offsets 放宽到 [-30,-15,0,15,30]（注意总 tile 数≤16）。
         若使用 track_from_previous，先看 trusted/low_confidence/untracked：
         - trusted=true 且低风险：仍需 render 后逐项核对；
         - low_confidence=true 或 trusted=false：视为可疑，必须视觉核对/调整；
@@ -3003,6 +3004,12 @@ D. endplate_angle_deg 也可与 cx/cy/lam 组合代替 phi_deg，表示目标上
   而不是竖直叠在错误软组织带上。
 - 每个椎体的上/下终板方向不同，终板倾角沿腰椎平滑变化（通常 L1 较正/向上，L5 常明显负倾/向下）；
   不要把五个椎体都设为同一个 phi_deg，也不要默认所有椎体都与模板同角度。
+- **上腰段 L1/L2 特别注意**：在屈曲/后伸低剂量帧中，L1 上终板常明显上倾（可达 +20°~+40°），
+  不要因为肺底/肋骨/气体影而把它看成水平或漏掉上终板斜率。必要时分别用 invert=True/False 的
+  时域平均局部图核对椎间盘带/终板亮暗线；用候选 sweep 的宽角度范围（如 [-30,-15,0,15,30]）
+  逐格比较，L1 角度通常不小于 L2，而不是比 L2 更平。
+- 当已经有 2–4 个较可靠椎体（例如 L2–L5）时，重新用 propose_chain_from_seeds 以这些椎体为种子
+  拟合整链（离心曲线/外推 L1），把外推结果作为剩余 L1/L5 的初始位置，再 sweep 角度/尺度并微调。
 - 可调用 render_template_atlas(subject, template_version=1) 查看高剂量源图上的 L1–S1 形状/角度/顺序参考；
   注意源图与目标帧的视野、体位可能不同，只用来理解解剖形态与层级，不要照搬坐标/lam。
 - 低剂量动态序列默认使用多帧时域平均（temporal_window 自动=8：用相邻帧对齐后平均，仅图像、不读标注，
