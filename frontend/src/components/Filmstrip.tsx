@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildImageUrl } from '../api/client';
-import type { BranchInfo, ContextResponse, FrameInfo, FrameStatus } from '../api/types';
+import type { BranchInfo, BranchRecord, ContextResponse, FrameInfo, FrameStatus } from '../api/types';
 import {
   branchColor,
   branchLabel,
@@ -19,7 +19,10 @@ interface FilmstripProps {
   frames: FrameInfo[];
   currentFrame: string | null;
   context: ContextResponse | null;
+  branches?: BranchRecord[];
+  activeRepeat?: string | null;
   onSelectFrame: (name: string) => void;
+  onManageBranches?: () => void;
 }
 
 interface BranchSpan extends BranchInfo {
@@ -37,6 +40,7 @@ function LazyThumb({
   active,
   status,
   branchColors,
+  activeRepeat,
   onSelect,
 }: {
   subject: string;
@@ -46,6 +50,7 @@ function LazyThumb({
   active: boolean;
   status: FrameStatus;
   branchColors: string[];
+  activeRepeat?: string | null;
   onSelect: (name: string) => void;
 }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -87,7 +92,13 @@ function LazyThumb({
       <span className="film-thumb">
         {visible ? (
           <img
-            src={buildImageUrl({ subject, series, frame: frame.name, mode: 'display' })}
+            src={buildImageUrl({
+              subject,
+              series,
+              frame: frame.name,
+              mode: 'display',
+              repeat: activeRepeat ?? undefined,
+            })}
             alt=""
             loading="lazy"
             decoding="async"
@@ -127,13 +138,17 @@ export function Filmstrip({
   frames,
   currentFrame,
   context,
+  branches: branchesProp,
+  activeRepeat,
   onSelectFrame,
+  onManageBranches,
 }: FilmstripProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const branches: BranchInfo[] = useMemo(() => {
+    if (branchesProp) return branchesProp;
     const list = context?.branches ?? context?.series_meta?.branches ?? [];
     return Array.isArray(list) ? list : [];
-  }, [context]);
+  }, [branchesProp, context]);
 
   const frameIndex = useMemo(() => {
     const map = new Map<string, number>();
@@ -243,6 +258,18 @@ export function Filmstrip({
           </div>
         ) : null}
         <span className="film-spacer" />
+        {onManageBranches ? (
+          <button
+            type="button"
+            className="film-manage-btn"
+            title="管理动作分支"
+            aria-label="管理动作分支"
+            onClick={onManageBranches}
+          >
+            <Icon name="branch" size={13} />
+            <span>分支</span>
+          </button>
+        ) : null}
         <span
           className="film-count"
           title={`已确认 ${confirmed} / ${frames.length}`}
@@ -285,6 +312,7 @@ export function Filmstrip({
                     active={frame.name === currentFrame}
                     status={status}
                     branchColors={colors}
+                    activeRepeat={activeRepeat}
                     onSelect={onSelectFrame}
                   />
                 </div>

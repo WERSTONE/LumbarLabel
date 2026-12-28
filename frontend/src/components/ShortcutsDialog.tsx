@@ -33,6 +33,18 @@ const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
     ],
   },
   {
+    title: '模板创建与编辑',
+    items: [
+      ['单击', '添加轮廓顶点；点击起点 / 双击 / Enter 闭合'],
+      ['Backspace / Ctrl+Z', '删除轮廓最后一个顶点'],
+      ['拖动顶点', '调整轮廓；Alt + 点击边插入、Alt + 点击顶点删除'],
+      ['Tab / X', '切换上终板短弧 / 长弧'],
+      ['F', '反转模板方向'],
+      ['Enter', '保存模板（选好上终板后）'],
+      ['Esc', '返回调整 / 取消模板编辑'],
+    ],
+  },
+  {
     title: '标注管理',
     items: [
       ['E / 双击', '编辑选中的标注'],

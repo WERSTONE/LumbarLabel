@@ -8,7 +8,6 @@ version = "0.1.0"
 description = "Lumbar X-ray landmark/template annotation tool"
 requires-python = ">=3.11"
 dependencies = [
-    "PySide6-Essentials>=6.8",
     "numpy>=2.0",
     "Pillow>=10",
 ]
@@ -29,4 +28,5 @@ addopts = "-q"
 dev = [
     "pytest>=8",
     "mcp>=1.9",
+    "pyinstaller>=6.10",
 ]

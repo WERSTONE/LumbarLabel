@@ -2,12 +2,26 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
   apiUrl,
+  batchApplyMeasurements,
   buildImageUrl,
+  carryPreviousFrame,
+  clearMissing,
   confirmMeasurements,
+  createTemplate,
+  deleteBranch,
   deleteMeasurement,
+  deleteTemplate,
+  downloadExport,
   errorMessage,
+  exportUrl,
+  fetchBranches,
+  fetchQc,
+  fetchRepeatAggregate,
+  fetchRepeatCompare,
+  fetchRepeats,
   fetchSubjects,
   markMissing,
+  saveBranch,
   saveMeasurement,
   trySelectTemplate,
 } from './client';
@@ -174,5 +188,130 @@ describe('API requests', () => {
   it('returns undefined for 204 responses', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => mockResponse('', { status: 204, statusText: 'No Content' })));
     await expect(deleteMeasurement({ subject: 'a', series: 'b', frame: 'c', vertebra: 'L3' })).resolves.toBeUndefined();
+  });
+});
+
+describe('phase 2 API surface', () => {
+  it('forwards repeat parameters on image/context and mutation bodies', async () => {
+    const url = buildImageUrl({
+      subject: '0001',
+      series: 'low',
+      frame: 'f1.jpg',
+      repeat: 'R2',
+    });
+    expect(new URLSearchParams(url.split('?')[1]).get('repeat')).toBe('R2');
+    const ctxUrl = apiUrl('/context', {
+      subject: '0001',
+      series: 'low',
+      frame: 'f1.jpg',
+      repeat: 'R2',
+    });
+    expect(ctxUrl).toContain('repeat=R2');
+
+    const fetchMock = vi.fn(async () => mockResponse({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    await markMissing({
+      subject: '0001',
+      series: 'low',
+      frame: 'f1.jpg',
+      vertebra: 'L3',
+      position: 'measured',
+      direction: 'missing',
+      reason: 'occluded',
+      repeat: 'R2',
+    });
+    let [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      position: 'measured',
+      direction: 'missing',
+      repeat: 'R2',
+    });
+
+    await clearMissing({ subject: '0001', series: 'low', frame: 'f1.jpg', vertebra: 'L3', repeat: 'R2' });
+    expect((fetchMock.mock.calls[1] as unknown as [string])[0]).toBe('/api/missing/clear');
+
+    await createTemplate({
+      subject: '0001',
+      series: 'low',
+      frame: 'f1.jpg',
+      vertebra: 'L3',
+      contour: [[0, 0], [1, 0], [1, 1]],
+      arc_indices: [0, 1],
+      long_arc: false,
+      sign: 1,
+    });
+    expect((fetchMock.mock.calls[2] as unknown as [string])[0]).toBe('/api/templates');
+    [, init] = fetchMock.mock.calls[2] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body)).arc_indices).toEqual([0, 1]);
+
+    await deleteTemplate({ subject: '0001', vertebra: 'L3', source_image: 'low/f1.jpg' });
+    expect((fetchMock.mock.calls[3] as unknown as [string])[0]).toBe('/api/templates/delete');
+  });
+
+  it('builds batch, carry, branches, QC and repeat endpoint URLs', async () => {
+    const fetchMock = vi.fn(async () => mockResponse({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    await batchApplyMeasurements({
+      subject: '0001',
+      series: 'low',
+      frame: 'f1.jpg',
+      vertebra: 'L3',
+      count: 5,
+    });
+    expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe('/api/measurements/batch_apply');
+    await carryPreviousFrame({ subject: '0001', series: 'low', frame: 'f1.jpg' });
+    expect((fetchMock.mock.calls[1] as unknown as [string])[0]).toBe('/api/measurements/carry');
+
+    await fetchBranches({ subject: '0001', series: 'low' });
+    expect((fetchMock.mock.calls[2] as unknown as [string])[0]).toContain('/api/branches?');
+    await saveBranch({
+      subject: '0001',
+      series: 'low',
+      action: 'flexion',
+      phase: 'outbound',
+      start: 'f1',
+      end: 'f5',
+    });
+    expect((fetchMock.mock.calls[3] as unknown as [string])[0]).toBe('/api/branches');
+    await deleteBranch({ subject: '0001', series: 'low', index: 0 });
+    expect((fetchMock.mock.calls[4] as unknown as [string])[0]).toBe('/api/branches/delete');
+
+    await fetchQc({ subject: '0001', limit: 50 });
+    const qcUrl = (fetchMock.mock.calls[5] as unknown as [string])[0];
+    expect(qcUrl).toContain('/api/qc?');
+    expect(qcUrl).toContain('limit=50');
+
+    await fetchRepeats({ subject: '0001', series: 'low', frame: 'f1.jpg' });
+    expect((fetchMock.mock.calls[6] as unknown as [string])[0]).toContain('/api/repeats?');
+    await fetchRepeatCompare({ subject: '0001', series: 'low', frame: 'f1.jpg', repeat: 'R2' });
+    expect((fetchMock.mock.calls[7] as unknown as [string])[0]).toContain('/api/repeats/compare?');
+    await fetchRepeatAggregate('0001');
+    expect((fetchMock.mock.calls[8] as unknown as [string])[0]).toContain('/api/repeats/aggregate?subject=0001');
+  });
+
+  it('builds export download URLs and parses filename', async () => {
+    expect(exportUrl('0001', 'all')).toBe('/api/export?subject=0001&format=all');
+    const blob = new Blob(['zip-bytes'], { type: 'application/zip' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        ({
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          headers: {
+            get: (name: string) =>
+              name.toLowerCase() === 'content-disposition'
+                ? 'attachment; filename="0001_export.zip"'
+                : null,
+          },
+          blob: async () => blob,
+          text: async () => '',
+        }) as unknown as Response,
+      ),
+    );
+    const result = await downloadExport('0001', 'csv');
+    expect(result.filename).toBe('0001_export.zip');
+    expect(result.blob).toBe(blob);
   });
 });

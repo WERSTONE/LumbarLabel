@@ -12,10 +12,169 @@ use tauri::Manager;
 const API_HOST: &str = "127.0.0.1";
 const API_PORT: u16 = 8765;
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(10);
+const SIDECAR_ENV: &str = "LUMBARLABEL_API_SIDECAR";
 
-/// Holds the Python API sidecar child process, if this app instance spawned it.
+/// Windows Job Object with KILL_ON_JOB_CLOSE so the PyInstaller onefile
+/// bootloader *and* its child server process are terminated when the app exits
+/// (even on forced termination). Without this, killing the bootloader can leave
+/// the onefile child alive holding port 8765.
+#[cfg(windows)]
+mod job {
+    use std::io;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    pub struct JobObject {
+        handle: HANDLE,
+    }
+
+    // HANDLE is a kernel object handle; Win32 calls are thread-safe.
+    unsafe impl Send for JobObject {}
+    unsafe impl Sync for JobObject {}
+
+    impl JobObject {
+        pub fn create_kill_on_close() -> io::Result<Self> {
+            let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if handle.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let job = JobObject { handle };
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = unsafe {
+                SetInformationJobObject(
+                    job.handle,
+                    JobObjectExtendedLimitInformation,
+                    &info as *const _ as *const core::ffi::c_void,
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                )
+            };
+            if ok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(job)
+        }
+
+        pub fn assign_process(&self, process: HANDLE) -> io::Result<()> {
+            let ok = unsafe { AssignProcessToJobObject(self.handle, process) };
+            if ok == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        }
+
+        pub fn terminate(&self, exit_code: u32) {
+            unsafe {
+                TerminateJobObject(self.handle, exit_code);
+            }
+        }
+    }
+
+    impl Drop for JobObject {
+        fn drop(&mut self) {
+            if !self.handle.is_null() {
+                unsafe {
+                    CloseHandle(self.handle);
+                }
+            }
+        }
+    }
+}
+
+/// Spawned API sidecar process plus its Windows job object (if available).
+struct SidecarProcess {
+    child: Child,
+    #[cfg(windows)]
+    job: Option<job::JobObject>,
+}
+
+impl SidecarProcess {
+    fn new(child: Child) -> Self {
+        #[cfg(windows)]
+        let job = {
+            use std::os::windows::io::AsRawHandle;
+            match job::JobObject::create_kill_on_close() {
+                Ok(job) => match job.assign_process(child.as_raw_handle()) {
+                    Ok(()) => Some(job),
+                    Err(err) => {
+                        eprintln!(
+                            "[lumbarlabel] warning: could not assign API sidecar to job object: {err}"
+                        );
+                        None
+                    }
+                },
+                Err(err) => {
+                    eprintln!("[lumbarlabel] warning: could not create job object: {err}");
+                    None
+                }
+            }
+        };
+        SidecarProcess {
+            child,
+            #[cfg(windows)]
+            job,
+        }
+    }
+
+    fn kill(&mut self) {
+        #[cfg(windows)]
+        let terminated_by_job = if let Some(job) = &self.job {
+            job.terminate(1);
+            true
+        } else {
+            false
+        };
+        #[cfg(windows)]
+        if !terminated_by_job {
+            // Fallback when job assignment failed: kill the whole process tree.
+            // Needed for PyInstaller onefile whose server runs in a child process.
+            use std::os::windows::process::CommandExt;
+            let mut command = Command::new("taskkill");
+            command
+                .arg("/PID")
+                .arg(self.child.id().to_string())
+                .arg("/T")
+                .arg("/F")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            command.creation_flags(0x0800_0000);
+            let _ = command.status();
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Holds the API sidecar process, if this app instance spawned it.
 struct SidecarState {
-    child: Mutex<Option<Child>>,
+    process: Mutex<Option<SidecarProcess>>,
+}
+
+/// How the local API sidecar will be launched.
+enum Sidecar {
+    /// Standalone PyInstaller executable (explicit env path or bundled Tauri resource).
+    Bundled { exe: PathBuf },
+    /// Development fallback: `<repo>/.venv` Python running `-m lumbarlabel.api`.
+    Python { repo_root: PathBuf, python: OsString },
+}
+
+impl Sidecar {
+    fn describe(&self) -> String {
+        match self {
+            Sidecar::Bundled { exe } => format!("bundled exe={}", exe.display()),
+            Sidecar::Python { repo_root, python } => format!(
+                "python={} -m lumbarlabel.api (repo={})",
+                python.to_string_lossy(),
+                repo_root.display()
+            ),
+        }
+    }
 }
 
 /// Minimal HTTP/1.1 GET against the local API health endpoint using only std.
@@ -47,7 +206,7 @@ fn api_healthy(timeout: Duration) -> bool {
     status_line.contains(" 200")
 }
 
-/// Locate the repository root containing `src/lumbarlabel`.
+/// Locate the repository root containing `src/lumbarlabel` (dev fallback only).
 /// Order: LUMBARLABEL_REPO_ROOT, ancestors of the current exe, ancestors of cwd.
 fn resolve_repo_root() -> Option<PathBuf> {
     if let Some(value) = env::var_os("LUMBARLABEL_REPO_ROOT") {
@@ -83,7 +242,7 @@ fn resolve_repo_root() -> Option<PathBuf> {
     None
 }
 
-/// Resolve the Python interpreter: LUMBARLABEL_PYTHON, then the uv-managed
+/// Resolve the dev Python interpreter: LUMBARLABEL_PYTHON, then the uv-managed
 /// repo `.venv` (create it with `uv sync`), then `python` / `python3` from PATH.
 fn resolve_python(repo_root: &Path) -> OsString {
     if let Some(value) = env::var_os("LUMBARLABEL_PYTHON") {
@@ -133,11 +292,132 @@ fn build_pythonpath(repo_root: &Path) -> OsString {
     env::join_paths(parts).unwrap_or_else(|_| src.into_os_string())
 }
 
-fn spawn_sidecar(repo_root: &Path) -> Result<Child, String> {
-    let python = resolve_python(repo_root);
-    let data_root = resolve_data_root();
+fn sidecar_file_names() -> &'static [&'static str] {
+    #[cfg(windows)]
+    {
+        &["lumbarlabel-api.exe"]
+    }
+    #[cfg(not(windows))]
+    {
+        &["lumbarlabel-api"]
+    }
+}
 
-    let mut command = Command::new(&python);
+fn sidecar_in_dir(dir: &Path) -> Option<PathBuf> {
+    for name in sidecar_file_names() {
+        let candidates = [
+            dir.join(name),
+            dir.join("bin").join(name),
+            dir.join("resources").join(name),
+            dir.join("resources").join("bin").join(name),
+        ];
+        for candidate in candidates {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Find the bundled sidecar next to the app executable or in Tauri's resource dir.
+fn find_bundled_sidecar(resource_dir: Option<&Path>) -> Option<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            roots.push(parent.to_path_buf());
+            // macOS .app bundle: Contents/MacOS/exe -> Contents/Resources
+            if let Some(contents) = parent.parent() {
+                roots.push(contents.join("Resources"));
+            }
+        }
+    }
+    if let Some(rd) = resource_dir {
+        roots.push(rd.to_path_buf());
+    }
+    for root in roots {
+        if let Some(found) = sidecar_in_dir(&root) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Sidecar resolution order:
+/// 1. `LUMBARLABEL_API_SIDECAR` explicit executable path;
+/// 2. bundled resource executable next to the app binary / in resource_dir;
+/// 3. dev fallback: repo `.venv` Python running `-m lumbarlabel.api`.
+fn resolve_sidecar(resource_dir: Option<&Path>) -> Option<Sidecar> {
+    if let Some(value) = env::var_os(SIDECAR_ENV) {
+        if !value.is_empty() {
+            let path = PathBuf::from(&value);
+            if path.is_file() {
+                return Some(Sidecar::Bundled { exe: path });
+            }
+            eprintln!(
+                "[lumbarlabel] {} does not point to a file: {}; falling back to bundled/dev sidecar",
+                SIDECAR_ENV,
+                path.display()
+            );
+        }
+    }
+
+    if let Some(exe) = find_bundled_sidecar(resource_dir) {
+        return Some(Sidecar::Bundled { exe });
+    }
+
+    let repo_root = resolve_repo_root()?;
+    let python = resolve_python(&repo_root);
+    Some(Sidecar::Python { repo_root, python })
+}
+
+fn apply_spawn_options(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = command;
+    }
+}
+
+fn spawn_bundled_sidecar(exe: &Path, data_root: &OsString) -> Result<Child, String> {
+    let mut command = Command::new(exe);
+    command
+        .arg("--host")
+        .arg(API_HOST)
+        .arg("--port")
+        .arg(API_PORT.to_string())
+        .arg("--data-root")
+        .arg(data_root)
+        .env_remove("PYTHONPATH")
+        .env_remove("PYTHONHOME")
+        .env("PYTHONIOENCODING", "utf-8")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(dir) = exe.parent() {
+        command.current_dir(dir);
+    }
+    apply_spawn_options(&mut command);
+    command.spawn().map_err(|err| {
+        format!(
+            "failed to spawn bundled API sidecar ({}): {}",
+            exe.display(),
+            err
+        )
+    })
+}
+
+fn spawn_python_sidecar(
+    repo_root: &Path,
+    python: &OsString,
+    data_root: &OsString,
+) -> Result<Child, String> {
+    let mut command = Command::new(python);
     command
         .arg("-m")
         .arg("lumbarlabel.api")
@@ -146,7 +426,7 @@ fn spawn_sidecar(repo_root: &Path) -> Result<Child, String> {
         .arg("--port")
         .arg(API_PORT.to_string())
         .arg("--data-root")
-        .arg(&data_root)
+        .arg(data_root)
         .current_dir(repo_root)
         .env("PYTHONPATH", build_pythonpath(repo_root))
         .env("PYTHONNOUSERSITE", "1")
@@ -155,14 +435,7 @@ fn spawn_sidecar(repo_root: &Path) -> Result<Child, String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-
+    apply_spawn_options(&mut command);
     command.spawn().map_err(|err| {
         format!(
             "failed to spawn Python API sidecar ({}): {}",
@@ -180,9 +453,10 @@ fn forward_output<R: Read + Send + 'static>(reader: R, label: &'static str) {
     });
 }
 
-/// Ensure the Python API sidecar is running. Reuses an existing healthy server,
-/// otherwise spawns `python -m lumbarlabel.api` and polls `/api/health` up to 10s.
-fn launch_sidecar() -> Option<Child> {
+/// Ensure the API sidecar is running. Reuses an existing healthy server,
+/// otherwise spawns the bundled exe (or dev `.venv` Python) and polls
+/// `/api/health` for up to 10s in the background.
+fn launch_sidecar(resource_dir: Option<&Path>) -> Option<SidecarProcess> {
     if api_healthy(Duration::from_millis(300)) {
         eprintln!(
             "[lumbarlabel] API already running at http://{}:{}; reusing existing server",
@@ -191,23 +465,27 @@ fn launch_sidecar() -> Option<Child> {
         return None;
     }
 
-    let Some(repo_root) = resolve_repo_root() else {
+    let data_root = resolve_data_root();
+    let Some(sidecar) = resolve_sidecar(resource_dir) else {
         eprintln!(
-            "[lumbarlabel] could not locate repository root containing src/lumbarlabel; API sidecar not started"
+            "[lumbarlabel] no API sidecar found (set LUMBARLABEL_API_SIDECAR, bundle lumbarlabel-api.exe, or use a repo checkout with `uv sync`); API not started"
         );
         return None;
     };
 
-    match spawn_sidecar(&repo_root) {
+    let result = match &sidecar {
+        Sidecar::Bundled { exe } => spawn_bundled_sidecar(exe, &data_root),
+        Sidecar::Python { repo_root, python } => spawn_python_sidecar(repo_root, python, &data_root),
+    };
+
+    match result {
         Ok(mut child) => {
-            let python = resolve_python(&repo_root);
             eprintln!(
-                "[lumbarlabel] spawned API sidecar (python={}, data_root={}, repo={}) on http://{}:{}",
-                python.to_string_lossy(),
-                resolve_data_root().to_string_lossy(),
-                repo_root.display(),
+                "[lumbarlabel] spawned API sidecar ({}) on http://{}:{} (data_root={})",
+                sidecar.describe(),
                 API_HOST,
-                API_PORT
+                API_PORT,
+                data_root.to_string_lossy()
             );
             if let Some(stdout) = child.stdout.take() {
                 forward_output(stdout, "api");
@@ -215,6 +493,7 @@ fn launch_sidecar() -> Option<Child> {
             if let Some(stderr) = child.stderr.take() {
                 forward_output(stderr, "api");
             }
+            let process = SidecarProcess::new(child);
 
             std::thread::spawn(|| {
                 let deadline = Instant::now() + HEALTH_TIMEOUT;
@@ -237,7 +516,7 @@ fn launch_sidecar() -> Option<Child> {
                 }
             });
 
-            Some(child)
+            Some(process)
         }
         Err(err) => {
             eprintln!("[lumbarlabel] {err}");
@@ -248,11 +527,10 @@ fn launch_sidecar() -> Option<Child> {
 
 fn stop_sidecar(app_handle: &tauri::AppHandle) {
     if let Some(state) = app_handle.try_state::<SidecarState>() {
-        if let Ok(mut guard) = state.child.lock() {
-            if let Some(mut child) = guard.take() {
+        if let Ok(mut guard) = state.process.lock() {
+            if let Some(mut process) = guard.take() {
                 eprintln!("[lumbarlabel] stopping API sidecar");
-                let _ = child.kill();
-                let _ = child.wait();
+                process.kill();
             }
         }
     }
@@ -262,9 +540,10 @@ fn stop_sidecar(app_handle: &tauri::AppHandle) {
 pub fn run() {
     let app = tauri::Builder::default()
         .setup(|app| {
-            let child = launch_sidecar();
+            let resource_dir = app.path().resource_dir().ok();
+            let process = launch_sidecar(resource_dir.as_deref());
             app.manage(SidecarState {
-                child: Mutex::new(child),
+                process: Mutex::new(process),
             });
             Ok(())
         })

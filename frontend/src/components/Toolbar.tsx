@@ -1,5 +1,5 @@
 import { VERTEBRAE, type Vertebra } from '../api/types';
-import type { LabelMode } from '../state';
+import type { LabelMode, TemplateDraft } from '../state';
 import { Dropdown } from './Dropdown';
 import { Icon } from './Icons';
 
@@ -11,7 +11,10 @@ interface ToolbarProps {
   recordedSet: Set<string>;
   candidateActive: boolean;
   candidateVertebra: Vertebra | null;
+  templateDraft: TemplateDraft | null;
   hasTemplate: boolean;
+  canSaveTemplate: boolean;
+  canToggleArcLong: boolean;
   canSaveDraft: boolean;
   canConfirm: boolean;
   canDelete: boolean;
@@ -19,6 +22,10 @@ interface ToolbarProps {
   canFlip: boolean;
   busy: string | null;
   onPlaceTemplate: () => void;
+  onNewTemplate: () => void;
+  onSaveTemplate: () => void;
+  onCancelDraft: () => void;
+  onToggleArcLong: () => void;
   onCancelCandidate: () => void;
   onFlip: () => void;
   invert: boolean;
@@ -54,7 +61,10 @@ export function Toolbar({
   recordedSet,
   candidateActive,
   candidateVertebra,
+  templateDraft,
   hasTemplate,
+  canSaveTemplate,
+  canToggleArcLong,
   canSaveDraft,
   canConfirm,
   canDelete,
@@ -62,6 +72,10 @@ export function Toolbar({
   canFlip,
   busy,
   onPlaceTemplate,
+  onNewTemplate,
+  onSaveTemplate,
+  onCancelDraft,
+  onToggleArcLong,
   onCancelCandidate,
   onFlip,
   invert,
@@ -116,8 +130,27 @@ export function Toolbar({
 
       <span className="tool-divider" aria-hidden="true" />
 
-      <div className="tool-group" role="group" aria-label="模板放置">
-        {candidateActive ? (
+      <div className="tool-group" role="group" aria-label="模板操作">
+        {templateDraft ? (
+          <>
+            <span className="tool-mode-chip" title="模板编辑中">
+              <Icon name="polygon" size={14} />
+              <span className="btn-label">模板编辑</span>
+            </span>
+            {canToggleArcLong ? (
+              <button
+                type="button"
+                className="btn"
+                disabled={locked}
+                title="切换上终板长短弧（Tab / X）"
+                onClick={onToggleArcLong}
+              >
+                <Icon name="branch" size={15} />
+                <span className="btn-label">弧段</span>
+              </button>
+            ) : null}
+          </>
+        ) : candidateActive ? (
           <>
             <button
               type="button"
@@ -131,23 +164,35 @@ export function Toolbar({
             </button>
           </>
         ) : (
-          <button
-            type="button"
-            className="btn"
-            disabled={!hasFrame || !hasTemplate || locked}
-            title={hasTemplate ? '放置模板（T），再单击定位中心' : '当前椎体还没有模板'}
-            onClick={onPlaceTemplate}
-          >
-            <Icon name="template" size={15} />
-            <span className="btn-label">放置模板</span>
-          </button>
+          <>
+            <button
+              type="button"
+              className="btn"
+              disabled={!hasFrame || !hasTemplate || locked}
+              title={hasTemplate ? '放置模板（T），再单击定位中心' : '当前椎体还没有模板'}
+              onClick={onPlaceTemplate}
+            >
+              <Icon name="template" size={15} />
+              <span className="btn-label">放置模板</span>
+            </button>
+            <button
+              type="button"
+              className="btn icon-btn"
+              disabled={!hasFrame || locked}
+              aria-label="新建模板"
+              title="新建模板（当前椎体）"
+              onClick={onNewTemplate}
+            >
+              <Icon name="polygon" size={15} />
+            </button>
+          </>
         )}
         <button
           type="button"
           className="btn icon-btn"
           disabled={!canFlip || locked}
           aria-label="反转方向"
-          title="反转方向（F）"
+          title={templateDraft ? '反转模板方向（F）' : '反转方向（F）'}
           onClick={onFlip}
         >
           <Icon name="flip" size={15} />
@@ -249,48 +294,73 @@ export function Toolbar({
 
       <div className="toolbar-spacer" />
 
-      <div className="tool-group actions-group" role="group" aria-label="标注操作">
-        <button
-          type="button"
-          className="btn"
-          disabled={!canSaveDraft || locked}
-          title="保存草稿（不确认）"
-          onClick={onSaveDraft}
-        >
-          <Icon name="save" size={15} />
-          <span className="btn-label">保存草稿</span>
-        </button>
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={!canConfirm || locked}
-          title="确认（Enter）"
-          onClick={onConfirm}
-        >
-          <Icon name="check" size={15} />
-          <span className="btn-label">确认</span>
-        </button>
-        <button
-          type="button"
-          className="btn icon-btn"
-          disabled={!canMissing || locked}
-          aria-label="标记缺失"
-          title="标记/修改缺失（M）"
-          onClick={onMissing}
-        >
-          <Icon name="target" size={15} />
-        </button>
-        <button
-          type="button"
-          className="btn icon-btn btn-danger-ghost"
-          disabled={!canDelete || locked}
-          aria-label="删除选中标注"
-          title="删除选中标注（Delete）"
-          onClick={onDelete}
-        >
-          <Icon name="trash" size={15} />
-        </button>
-      </div>
+      {templateDraft ? (
+        <div className="tool-group actions-group" role="group" aria-label="模板保存">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!canSaveTemplate || locked}
+            title="保存模板（Enter）"
+            onClick={onSaveTemplate}
+          >
+            <Icon name="check" size={15} />
+            <span className="btn-label">保存模板</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-accent-soft"
+            disabled={locked}
+            title="取消模板编辑（Esc）"
+            onClick={onCancelDraft}
+          >
+            <Icon name="x" size={14} />
+            <span className="btn-label">取消</span>
+          </button>
+        </div>
+      ) : (
+        <div className="tool-group actions-group" role="group" aria-label="标注操作">
+          <button
+            type="button"
+            className="btn"
+            disabled={!canSaveDraft || locked}
+            title="保存草稿（不确认）"
+            onClick={onSaveDraft}
+          >
+            <Icon name="save" size={15} />
+            <span className="btn-label">保存草稿</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!canConfirm || locked}
+            title="确认（Enter）"
+            onClick={onConfirm}
+          >
+            <Icon name="check" size={15} />
+            <span className="btn-label">确认</span>
+          </button>
+          <button
+            type="button"
+            className="btn icon-btn"
+            disabled={!canMissing || locked}
+            aria-label="标记缺失"
+            title="标记/修改缺失（M）"
+            onClick={onMissing}
+          >
+            <Icon name="target" size={15} />
+          </button>
+          <button
+            type="button"
+            className="btn icon-btn btn-danger-ghost"
+            disabled={!canDelete || locked}
+            aria-label="删除选中标注"
+            title="删除选中标注（Delete）"
+            onClick={onDelete}
+          >
+            <Icon name="trash" size={15} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

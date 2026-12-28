@@ -24,7 +24,12 @@ export type IconName =
   | 'refresh'
   | 'alert'
   | 'rotate'
-  | 'tag';
+  | 'tag'
+  | 'download'
+  | 'polygon'
+  | 'branch'
+  | 'qc'
+  | 'layers';
 
 const PATHS: Record<IconName, ReactNode> = {
   search: (
@@ -137,6 +142,42 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M2.2 8.5 8.4 2.3h3.9a1.3 1.3 0 0 1 1.3 1.3v3.9l-6.2 6.2a1 1 0 0 1-1.4 0L2.2 9.9a1 1 0 0 1 0-1.4Z" />
       <circle cx="10.3" cy="5.7" r="1" fill="currentColor" stroke="none" />
+    </>
+  ),
+  download: (
+    <>
+      <path d="M8 2.2v7.6M4.9 7l3.1 3.1 3.1-3.1" />
+      <path d="M2.6 12.8h10.8" />
+    </>
+  ),
+  polygon: (
+    <>
+      <path d="M8 2.4 13.2 6l-2 6.2H4.8l-2-6.2L8 2.4Z" />
+      <circle cx="8" cy="2.4" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="13.2" cy="6" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="11.2" cy="12.2" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="4.8" cy="12.2" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="2.8" cy="6" r="1.1" fill="currentColor" stroke="none" />
+    </>
+  ),
+  branch: (
+    <>
+      <circle cx="4" cy="3.2" r="1.4" />
+      <circle cx="4" cy="12.8" r="1.4" />
+      <circle cx="12" cy="5.2" r="1.4" />
+      <path d="M4 4.6v6.8M12 6.6c0 2.6-2 3.7-4 3.7H4" />
+    </>
+  ),
+  qc: (
+    <>
+      <path d="M8 1.9 13 3.4v4.3c0 3.1-2.1 5.2-5 6.4-2.9-1.2-5-3.3-5-6.4V3.4L8 1.9Z" />
+      <path d="M5.9 8.1 7.3 9.5l2.9-3" />
+    </>
+  ),
+  layers: (
+    <>
+      <path d="M8 2.2 13.6 5.3 8 8.4 2.4 5.3 8 2.2Z" />
+      <path d="m2.7 8 5.3 2.9L13.3 8M2.7 10.7 8 13.6l5.3-2.9" />
     </>
   ),
 };

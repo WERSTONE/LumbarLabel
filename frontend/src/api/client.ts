@@ -1,17 +1,35 @@
 import { isTauriRuntime } from '../env';
 import type {
+  BatchApplyRequest,
+  BatchApplyResponse,
+  BranchDeleteRequest,
+  BranchesResponse,
+  BranchSaveRequest,
+  CarryRequest,
+  CarryResponse,
   ConfirmRequest,
   ContextResponse,
   DeleteRequest,
+  ExportFormat,
   FramesResponse,
   HealthResponse,
   ImageRequest,
+  MissingClearRequest,
   MissingRequest,
+  QCResponse,
+  RepeatAggregateResponse,
+  RepeatCompareRequest,
+  RepeatCompareResponse,
+  RepeatsResponse,
   SaveMeasurementRequest,
   SaveMeasurementResponse,
   SeriesResponse,
   SubjectsResponse,
+  TemplateCreateRequest,
+  TemplateCreateResponse,
+  TemplateDeleteRequest,
   TemplateSelectRequest,
+  TemplatesResponse,
 } from './types';
 
 function resolveApiBase(): string {
@@ -64,6 +82,7 @@ export function buildImageUrl(request: ImageRequest): string {
     enhance: request.enhance === false ? 0 : 1,
     denoise: request.denoise ? 1 : 0,
     temporal_window: request.temporal_window ?? 0,
+    repeat: request.repeat,
     _: request.nonce,
   });
 }
@@ -166,12 +185,14 @@ export function fetchContext(params: {
   subject: string;
   series: string;
   frame: string;
+  repeat?: string;
 }): Promise<ContextResponse> {
   const search = new URLSearchParams({
     subject: params.subject,
     series: params.series,
     frame: params.frame,
   });
+  if (params.repeat) search.set('repeat', params.repeat);
   return request<ContextResponse>(`/context?${search.toString()}`);
 }
 
@@ -187,8 +208,107 @@ export function deleteMeasurement(body: DeleteRequest): Promise<{ frame?: unknow
   return request<{ frame?: unknown }>('/measurements/delete', jsonInit('POST', body));
 }
 
-export function markMissing(body: MissingRequest): Promise<{ frame?: unknown }> {
-  return request<{ frame?: unknown }>('/missing', jsonInit('POST', body));
+export function markMissing(body: MissingRequest): Promise<{ frame?: unknown; ok?: boolean }> {
+  return request<{ frame?: unknown; ok?: boolean }>('/missing', jsonInit('POST', body));
+}
+
+export function clearMissing(body: MissingClearRequest): Promise<{ frame?: unknown; ok?: boolean }> {
+  return request<{ frame?: unknown; ok?: boolean }>('/missing/clear', jsonInit('POST', body));
+}
+
+export function createTemplate(body: TemplateCreateRequest): Promise<TemplateCreateResponse> {
+  return request<TemplateCreateResponse>('/templates', jsonInit('POST', body));
+}
+
+export function deleteTemplate(body: TemplateDeleteRequest): Promise<TemplatesResponse> {
+  return request<TemplatesResponse>('/templates/delete', jsonInit('POST', body));
+}
+
+export function batchApplyMeasurements(body: BatchApplyRequest): Promise<BatchApplyResponse> {
+  return request<BatchApplyResponse>('/measurements/batch_apply', jsonInit('POST', body));
+}
+
+export function carryPreviousFrame(body: CarryRequest): Promise<CarryResponse> {
+  return request<CarryResponse>('/measurements/carry', jsonInit('POST', body));
+}
+
+export function fetchBranches(params: {
+  subject: string;
+  series: string;
+}): Promise<BranchesResponse> {
+  const search = new URLSearchParams({ subject: params.subject, series: params.series });
+  return request<BranchesResponse>(`/branches?${search.toString()}`);
+}
+
+export function saveBranch(body: BranchSaveRequest): Promise<BranchesResponse> {
+  return request<BranchesResponse>('/branches', jsonInit('POST', body));
+}
+
+export function deleteBranch(body: BranchDeleteRequest): Promise<BranchesResponse> {
+  return request<BranchesResponse>('/branches/delete', jsonInit('POST', body));
+}
+
+export function fetchQc(params: { subject: string; limit?: number }): Promise<QCResponse> {
+  const search = new URLSearchParams({
+    subject: params.subject,
+    limit: String(params.limit ?? 100),
+  });
+  return request<QCResponse>(`/qc?${search.toString()}`);
+}
+
+export function fetchRepeats(params: {
+  subject: string;
+  series: string;
+  frame: string;
+}): Promise<RepeatsResponse> {
+  const search = new URLSearchParams({
+    subject: params.subject,
+    series: params.series,
+    frame: params.frame,
+  });
+  return request<RepeatsResponse>(`/repeats?${search.toString()}`);
+}
+
+export function fetchRepeatCompare(body: RepeatCompareRequest): Promise<RepeatCompareResponse> {
+  const search = new URLSearchParams({
+    subject: body.subject,
+    series: body.series,
+    frame: body.frame,
+    repeat: body.repeat,
+  });
+  return request<RepeatCompareResponse>(`/repeats/compare?${search.toString()}`);
+}
+
+export function fetchRepeatAggregate(subject: string): Promise<RepeatAggregateResponse> {
+  const search = new URLSearchParams({ subject });
+  return request<RepeatAggregateResponse>(`/repeats/aggregate?${search.toString()}`);
+}
+
+export function exportUrl(subject: string, format: ExportFormat): string {
+  return apiUrl('/export', { subject, format });
+}
+
+export async function downloadExport(
+  subject: string,
+  format: ExportFormat,
+): Promise<{ blob: Blob; filename: string }> {
+  const url = exportUrl(subject, format);
+  let response: Response;
+  try {
+    response = await fetch(url);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new ApiError(
+      0,
+      '无法连接本地 API 服务，无法导出结果。',
+      detail,
+    );
+  }
+  if (!response.ok) throw await parseError(response);
+  const disposition = response.headers.get('Content-Disposition') ?? '';
+  const match = /filename\*?=(?:UTF-8''|")?([^";]+)/i.exec(disposition);
+  const filename = match?.[1] ? decodeURIComponent(match[1].replace(/"/g, '')) : `${subject}_export.zip`;
+  return { blob: await response.blob(), filename };
 }
 
 /**

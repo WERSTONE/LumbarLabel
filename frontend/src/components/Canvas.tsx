@@ -13,17 +13,20 @@ import { buildImageUrl } from '../api/client';
 import type { ContextResponse, Measurement, Point, Vertebra } from '../api/types';
 import {
   boundingBox,
+  buildTemplateDraftGeometry,
   clamp,
   directedAngleDeg,
   fmtSigned,
   handlePositions,
+  nearestEdgePoint,
+  nearestVertexIndex,
   normalizeDeg,
   pointInPolygon,
   radiusFromCentroid,
   transformTemplateGeometry,
   wrapDeg,
 } from '../geometry';
-import type { Candidate, LabelMode } from '../state';
+import type { Candidate, LabelMode, TemplateDraft } from '../state';
 import { Icon } from './Icons';
 
 const FONT_STACK =
@@ -54,7 +57,7 @@ interface Viewport {
 }
 
 interface DragState {
-  kind: 'pan' | 'move' | 'rotate' | 'scale';
+  kind: 'pan' | 'move' | 'rotate' | 'scale' | 'vertex';
   pointerId: number;
   startX: number;
   startY: number;
@@ -63,6 +66,8 @@ interface DragState {
   offsetX: number;
   offsetY: number;
   templateRadius: number;
+  vertexIndex?: number;
+  moved?: boolean;
 }
 
 interface CanvasProps {
@@ -76,6 +81,8 @@ interface CanvasProps {
   crosshair: boolean;
   labelMode: LabelMode;
   candidate: Candidate | null;
+  templateDraft: TemplateDraft | null;
+  activeRepeat: string | null;
   imageNonce: number;
   contextLoading: boolean;
   contextError: string | null;
@@ -85,6 +92,12 @@ interface CanvasProps {
   onCandidateTransform: (transform: Candidate['transform']) => void;
   onCandidateStage: (stage: 'place' | 'transform') => void;
   onZoomChange: (zoom: number) => void;
+  onDraftAddPoint: (point: Point) => void;
+  onDraftCloseContour: () => void;
+  onDraftDragVertex: (index: number, point: Point) => void;
+  onDraftInsertVertex: (edgeIndex: number, point: Point) => void;
+  onDraftDeleteVertex: (index: number) => void;
+  onDraftPickArcVertex: (index: number) => void;
 }
 
 function withAlpha(hex: string, alpha: number): string {
@@ -241,6 +254,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     crosshair,
     labelMode,
     candidate,
+    templateDraft,
+    activeRepeat,
     imageNonce,
     contextLoading,
     contextError,
@@ -250,6 +265,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     onCandidateTransform,
     onCandidateStage,
     onZoomChange,
+    onDraftAddPoint,
+    onDraftCloseContour,
+    onDraftDragVertex,
+    onDraftInsertVertex,
+    onDraftDeleteVertex,
+    onDraftPickArcVertex,
   },
   ref,
 ) {
@@ -298,6 +319,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   activeContextRef.current = activeContext;
   const candidateRef = useRef(candidate);
   candidateRef.current = candidate;
+  const templateDraftRef = useRef(templateDraft);
+  templateDraftRef.current = templateDraft;
 
   const scheduleDraw = useCallback(() => {
     if (rafRef.current !== null) return;
@@ -437,11 +460,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       invert,
       enhance: true,
       nonce: imageNonce || undefined,
+      repeat: activeRepeat ?? undefined,
     });
     return () => {
       cancelled = true;
     };
-  }, [subject, series, frame, invert, imageNonce, loadNonce, fitViewport, scheduleDraw]);
+  }, [subject, series, frame, invert, activeRepeat, imageNonce, loadNonce, fitViewport, scheduleDraw]);
 
   // Track container size and keep fit mode in sync on resize.
   useEffect(() => {
@@ -632,7 +656,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     }
 
     const ctxData = activeContextRef.current;
-    if (overlay && ctxData) {
+    const draft = templateDraftRef.current;
+    if (overlay && ctxData && !draft) {
       const vertebrae = ctxData.frame_detail?.vertebrae ?? {};
       const activeCandidate = candidateRef.current;
       for (const [vertebra, measurement] of Object.entries(vertebrae)) {
@@ -650,8 +675,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     }
 
     const cand = candidateRef.current;
-    if (cand && ctxData) {
+    if (cand && ctxData && !draft) {
       drawCandidate(ctx, cand, currentView, project);
+    }
+    if (draft) {
+      drawTemplateDraft(ctx, draft, currentView, project, cursorRef.current);
     }
   };
 
@@ -664,6 +692,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     crosshair,
     labelMode,
     candidate,
+    templateDraft,
     view,
     size,
     imageInfo,
@@ -739,6 +768,68 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       return;
     }
     if (event.button !== 0) return;
+
+    const draft = templateDraftRef.current;
+    if (draft) {
+      if (draft.stage === 'contour') {
+        if (event.altKey) return;
+        if (draft.contour.length >= 3) {
+          const first = draft.contour[0];
+          if (
+            Math.hypot(p.ix - first[0], p.iy - first[1]) <=
+            12 / Math.max(currentView.scale, 1e-6)
+          ) {
+            onDraftCloseContour();
+            return;
+          }
+        }
+        const info = imageInfoRef.current;
+        const width = info?.width ?? ctxData.image_size?.[0] ?? 0;
+        const height = info?.height ?? ctxData.image_size?.[1] ?? 0;
+        if (p.ix < 0 || p.iy < 0 || p.ix > width || p.iy > height) return;
+        onDraftAddPoint([p.ix, p.iy]);
+        return;
+      }
+      if (event.altKey) {
+        const contour = draft.contour;
+        const vertex = nearestVertexIndex(contour, [p.ix, p.iy]);
+        const edge = nearestEdgePoint(contour, [p.ix, p.iy], true);
+        const tolerance = 10 / Math.max(currentView.scale, 1e-6);
+        if (
+          vertex &&
+          vertex.distance <= tolerance &&
+          (!edge || vertex.distance <= edge.distance)
+        ) {
+          onDraftDeleteVertex(vertex.index);
+          return;
+        }
+        if (edge && edge.distance <= tolerance) {
+          onDraftInsertVertex(edge.index, edge.point);
+          return;
+        }
+        return;
+      }
+      const vertex = nearestVertexIndex(draft.contour, [p.ix, p.iy]);
+      if (vertex && vertex.distance <= 12 / Math.max(currentView.scale, 1e-6)) {
+        dragRef.current = {
+          kind: 'vertex',
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          startTx: 0,
+          startTy: 0,
+          offsetX: 0,
+          offsetY: 0,
+          templateRadius: 1,
+          vertexIndex: vertex.index,
+          moved: false,
+        };
+        setDragKind('vertex');
+        canvas.setPointerCapture(event.pointerId);
+        return;
+      }
+      return;
+    }
 
     const cand = candidateRef.current;
     if (cand) {
@@ -837,6 +928,17 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
         }));
         return;
       }
+      if (drag.kind === 'vertex') {
+        if (
+          Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 3
+        ) {
+          drag.moved = true;
+        }
+        if (drag.moved && drag.vertexIndex !== undefined) {
+          onDraftDragVertex(drag.vertexIndex, [p.ix, p.iy]);
+        }
+        return;
+      }
       const cand = candidateRef.current;
       if (!cand) return;
       const transform = { ...cand.transform };
@@ -856,6 +958,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
         transform.lam = clamp(lam, 0.15, 8);
       }
       onCandidateTransform(transform);
+      return;
+    }
+
+    if (templateDraftRef.current) {
+      scheduleDraw();
       return;
     }
 
@@ -879,7 +986,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   };
 
   const endDrag = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (dragRef.current) {
+    const drag = dragRef.current;
+    if (drag) {
       try {
         if (canvasRef.current?.hasPointerCapture(event.pointerId)) {
           canvasRef.current.releasePointerCapture(event.pointerId);
@@ -889,6 +997,16 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       }
       dragRef.current = null;
       setDragKind(null);
+      const draft = templateDraftRef.current;
+      if (
+        drag.kind === 'vertex' &&
+        !drag.moved &&
+        drag.vertexIndex !== undefined &&
+        draft &&
+        draft.stage === 'endplate'
+      ) {
+        onDraftPickArcVertex(drag.vertexIndex);
+      }
     }
   };
 
@@ -896,6 +1014,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     event: ReactPointerEvent<HTMLCanvasElement> | ReactMouseEvent<HTMLCanvasElement>,
   ) => {
     if (candidateRef.current) return;
+    const draft = templateDraftRef.current;
+    if (draft) {
+      if (draft.stage === 'contour') onDraftCloseContour();
+      return;
+    }
     const p = eventPoint(event);
     const hit = hitMeasurement(p.ix, p.iy);
     if (hit) onEdit(hit);
@@ -904,15 +1027,25 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   const cursorStyle = useMemo(() => {
     if (dragKind === 'pan') return 'grabbing';
     if (spaceDown) return 'grab';
+    if (templateDraft) {
+      if (dragKind === 'vertex') return 'grabbing';
+      return templateDraft.stage === 'contour' ? 'crosshair' : 'default';
+    }
     if (candidate) return candidate.stage === 'place' ? 'crosshair' : 'move';
     return 'default';
-  }, [dragKind, spaceDown, candidate]);
+  }, [dragKind, spaceDown, candidate, templateDraft]);
 
-  const modeBadge = candidate
-    ? candidate.stage === 'place'
-      ? `放置 ${candidate.vertebra} · 单击定位中心 · Esc 取消`
-      : `调整 ${candidate.vertebra} · 拖动平移 · R 旋转 · S 缩放 · 回车确认 · Esc 取消`
-    : null;
+  const modeBadge = templateDraft
+    ? templateDraft.stage === 'contour'
+      ? `新建 ${templateDraft.vertebra} 模板 · 点击添加顶点 · 点击起点/双击/回车闭合 · Esc 取消`
+      : templateDraft.stage === 'endplate'
+        ? `调整 ${templateDraft.vertebra} 轮廓 · 拖动顶点 · Alt+点击增删 · 点击上终板两端点 · Tab 弧段`
+        : `上终板已选 · Tab/X 切换弧段 · F 反转方向 · 回车保存 · Esc 返回调整`
+    : candidate
+      ? candidate.stage === 'place'
+        ? `放置 ${candidate.vertebra} · 单击定位中心 · Esc 取消`
+        : `调整 ${candidate.vertebra} · 拖动平移 · R 旋转 · S 缩放 · 回车确认 · Esc 取消`
+      : null;
 
   return (
     <div className="canvas-wrap" ref={wrapperRef}>
@@ -928,7 +1061,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
         onPointerLeave={() => {
           hoverCanvasRef.current = false;
           cursorRef.current = null;
-          if (crosshairRef.current) scheduleDraw();
+          if (crosshairRef.current || templateDraftRef.current) scheduleDraw();
         }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -946,7 +1079,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
 
       <div className="canvas-badges">
         {modeBadge ? (
-          <div className={`mode-badge ${candidate?.stage === 'place' ? 'is-place' : 'is-transform'}`}>
+          <div
+            className={`mode-badge ${
+              templateDraft ? 'is-draft' : candidate?.stage === 'place' ? 'is-place' : 'is-transform'
+            }`}
+          >
             {modeBadge}
           </div>
         ) : null}
@@ -1199,5 +1336,193 @@ function drawCandidate(
     1,
   )}°`;
   const pos = labelPosition(ctx, geom.contour, view, 12);
+  drawChip(ctx, pos.x, pos.yTop, label, color, 12);
+}
+
+function drawTemplateDraft(
+  ctx: CanvasRenderingContext2D,
+  draft: TemplateDraft,
+  view: Viewport,
+  project: (x: number, y: number) => [number, number],
+  cursorScreen: { x: number; y: number } | null,
+): void {
+  const contour = draft.contour;
+  if (contour.length === 0) return;
+  const geo = buildTemplateDraftGeometry(draft);
+  const color = C_ROTATE;
+  const orange = C_ORANGE;
+  const points = contour.map((point) => project(point[0], point[1]));
+  const cursorImage: Point | null = cursorScreen
+    ? [
+        (cursorScreen.x - view.tx) / view.scale,
+        (cursorScreen.y - view.ty) / view.scale,
+      ]
+    : null;
+  const tolerance = 14 / Math.max(view.scale, 1e-6);
+  const hover = cursorImage ? nearestVertexIndex(contour, cursorImage) : null;
+  const hoverIndex = hover && hover.distance <= tolerance ? hover.index : -1;
+  const nearFirst =
+    !draft.closed &&
+    contour.length >= 3 &&
+    cursorImage !== null &&
+    Math.hypot(
+      cursorImage[0] - contour[0][0],
+      cursorImage[1] - contour[0][1],
+    ) <= tolerance;
+
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  if (draft.closed && points.length >= 3) {
+    ctx.beginPath();
+    points.forEach(([x, y], index) => {
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.closePath();
+    ctx.fillStyle = withAlpha(color, 0.07);
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.1;
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    points.forEach(([x, y], index) => {
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Rubber band while drawing the contour.
+  if (!draft.closed && cursorScreen && points.length > 0) {
+    const last = points[points.length - 1];
+    ctx.save();
+    ctx.strokeStyle = withAlpha(color, 0.8);
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(last[0], last[1]);
+    ctx.lineTo(cursorScreen.x, cursorScreen.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(cursorScreen.x, cursorScreen.y, 3.6, 0, Math.PI * 2);
+    ctx.fillStyle = withAlpha(color, 0.9);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Vertices.
+  points.forEach(([sx, sy], index) => {
+    const endpoint = draft.arcStart === index || draft.arcEnd === index;
+    const radius = endpoint ? 5.2 : index === 0 ? 4.2 : 3.6;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(sx, sy, radius, 0, Math.PI * 2);
+    ctx.fillStyle = endpoint
+      ? orange
+      : hoverIndex === index
+        ? '#ffffff'
+        : color;
+    ctx.fill();
+    ctx.strokeStyle = '#0b0c0d';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    if (hoverIndex === index && !endpoint) {
+      ctx.beginPath();
+      ctx.arc(sx, sy, radius + 4, 0, Math.PI * 2);
+      ctx.strokeStyle = withAlpha(orange, 0.9);
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    }
+    ctx.restore();
+  });
+
+  if (nearFirst) {
+    const [fx, fy] = points[0];
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(fx, fy, 10, 0, Math.PI * 2);
+    ctx.strokeStyle = orange;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+    drawChip(ctx, fx + 14, fy - 24, '点击闭合', orange, 11);
+  }
+
+  // Highlighted endplate arc + fitted line.
+  if (geo.arc) {
+    const arcScreen = geo.arc.points.map((point) => project(point[0], point[1]));
+    if (arcScreen.length >= 2) {
+      ctx.save();
+      ctx.beginPath();
+      arcScreen.forEach(([x, y], index) => {
+        if (index === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = orange;
+      ctx.lineWidth = 4;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.stroke();
+      ctx.restore();
+    }
+    // Fitted line through arc center.
+    const theta = (geo.arc.angle_deg * Math.PI) / 180;
+    const ux = Math.cos(theta);
+    const uy = Math.sin(theta);
+    const half = Math.max(geo.arc.span_px * 0.85, 70);
+    const a = project(
+      geo.arc.center[0] - ux * half,
+      geo.arc.center[1] - uy * half,
+    );
+    const b = project(
+      geo.arc.center[0] + ux * half,
+      geo.arc.center[1] + uy * half,
+    );
+    ctx.save();
+    ctx.strokeStyle = withAlpha(orange, 0.72);
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.moveTo(a[0], a[1]);
+    ctx.lineTo(b[0], b[1]);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (geo.centroid && draft.closed) {
+    const [cx, cy] = project(geo.centroid[0], geo.centroid[1]);
+    drawDotCross(ctx, cx, cy, C_SELECTED);
+    if (geo.angle_deg !== null && geo.directed_angle_deg !== null) {
+      const length = Math.max(
+        0.5 * Math.sqrt(Math.max(geo.area_px2, 0)) * view.scale,
+        18,
+      );
+      drawArrow(ctx, cx, cy, geo.directed_angle_deg, length, C_ACCENT);
+    }
+  }
+
+  if (draft.stage === 'endplate' && draft.arcStart !== null) {
+    const start = points[draft.arcStart];
+    if (start) {
+      drawChip(ctx, start[0] + 10, start[1] - 24, '上终板起点', orange, 10);
+    }
+  }
+
+  let label = `${draft.vertebra} · `;
+  if (!draft.closed) {
+    label += `轮廓 ${contour.length} 点`;
+  } else if (geo.angle_deg !== null) {
+    label += `${fmtSigned(geo.angle_deg, 1)}° · ${Math.round(geo.area_px2)} px²`;
+    if (draft.arcLong) label += ' · 长弧';
+  } else {
+    label += `轮廓 ${contour.length} 点 · 选择上终板两端点`;
+  }
+  const pos = labelPosition(ctx, contour, view, 12);
   drawChip(ctx, pos.x, pos.yTop, label, color, 12);
 }

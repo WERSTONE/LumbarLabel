@@ -21,24 +21,31 @@ import logging
 import math
 import mimetypes
 from pathlib import Path
+import shutil
 import tempfile
 import threading
 import traceback
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
+import zipfile
 
 from PIL import Image
 
 from .. import __version__
 from ..core import geometry, guidance, imaging, mcp_ops
+from ..core import export as core_export
 from ..core.models import (
     FrameAnnotation,
     Measurement,
     MissingRecord,
+    Template,
     Transform,
     VERTEBRAE,
     frame_status,
 )
+from ..core.qc import scan_subject_qc
+from ..core.repeatability import aggregate_repeatability, compare_frames
+from ..core.series import ACTIONS, PHASES, Branch
 from ..core.session import Session
 
 logger = logging.getLogger("lumbarlabel.api")
@@ -285,6 +292,137 @@ def _body_optional_str(
     return value
 
 
+def _body_required_int(body: dict[str, Any], name: str) -> int:
+    if name not in body or body.get(name) is None:
+        raise ApiError(
+            400, f"missing required field: {name}", f"field {name!r} is required"
+        )
+    value = _body_optional_int(body, name)
+    assert value is not None
+    return int(value)
+
+
+def _body_alias_str(
+    body: dict[str, Any], names: tuple[str, ...], default: str | None = None
+) -> str | None:
+    """Read the first present alias field, validating string type."""
+    for name in names:
+        if name in body and body.get(name) is not None:
+            value = body[name]
+            if not isinstance(value, str):
+                raise ApiError(
+                    400,
+                    f"field {name!r} must be a string",
+                    f"got {type(value).__name__}",
+                )
+            return value
+    return default
+
+
+def _parse_repeat(value: Any, label: str = "repeat") -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ApiError(
+            400,
+            f"{label} must be a string",
+            f"got {type(value).__name__}",
+        )
+    text = value.strip()
+    return text or None
+
+
+def _parse_contour(raw: Any) -> list[list[float]]:
+    if not isinstance(raw, (list, tuple)):
+        raise ApiError(
+            400,
+            "field 'contour' must be a list of [x, y] points",
+            f"got {type(raw).__name__}",
+        )
+    if len(raw) < 3:
+        raise ApiError(
+            400,
+            "contour must contain at least 3 points",
+            f"got {len(raw)} point(s)",
+        )
+    points: list[list[float]] = []
+    for index, point in enumerate(raw):
+        if not isinstance(point, (list, tuple)) or len(point) != 2:
+            raise ApiError(
+                400,
+                f"contour[{index}] must be [x, y]",
+                f"got {point!r}",
+            )
+        try:
+            x = float(point[0])
+            y = float(point[1])
+        except (TypeError, ValueError) as exc:
+            raise ApiError(
+                400,
+                f"contour[{index}] must contain numeric coordinates",
+                f"got {point!r}",
+            ) from exc
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise ApiError(
+                400,
+                f"contour[{index}] coordinates must be finite",
+                f"got {point!r}",
+            )
+        points.append([x, y])
+    if geometry.polygon_area(points) <= 1e-6:
+        raise ApiError(
+            400,
+            "contour is degenerate (zero area)",
+            "contour points must form a non-degenerate polygon",
+        )
+    if geometry.is_self_intersecting(points):
+        raise ApiError(
+            400,
+            "contour must not self-intersect",
+            "reorder contour points to form a simple polygon",
+        )
+    return points
+
+
+def _parse_arc_indices(raw: Any, point_count: int) -> list[int]:
+    if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+        raise ApiError(
+            400,
+            "field 'arc_indices' must contain exactly two contour vertex indices",
+            f"got {raw!r}",
+        )
+    indices: list[int] = []
+    for position, value in enumerate(raw):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ApiError(
+                400,
+                f"arc_indices[{position}] must be an integer",
+                f"got {value!r}",
+            )
+        if value < 0 or value >= point_count:
+            raise ApiError(
+                400,
+                f"arc_indices[{position}] out of range for contour with {point_count} points",
+                f"got {value}",
+            )
+        indices.append(int(value))
+    if indices[0] == indices[1]:
+        raise ApiError(
+            400,
+            "arc_indices must reference two different contour vertices",
+            f"got {indices}",
+        )
+    return indices
+
+
+def _content_disposition(filename: str) -> str:
+    if filename.isascii():
+        safe = filename.replace("\\", "\\\\").replace('"', '\\"')
+        return f'attachment; filename="{safe}"'
+    fallback = filename.encode("ascii", "ignore").decode("ascii") or "export.zip"
+    quoted = quote(filename, safe="")
+    return f'attachment; filename="{fallback}"; filename*=UTF-8\'\'{quoted}'
+
 def _body_bool(
     body: dict[str, Any], name: str, *, default: bool = False
 ) -> bool:
@@ -421,7 +559,11 @@ def _frame_detail(
 
 
 def _load_frame_session(
-    state: ApiState, subject: str, series: str, frame: str
+    state: ApiState,
+    subject: str,
+    series: str,
+    frame: str,
+    repeat: str | None = None,
 ):
     root = mcp_ops.resolve_subject(subject, state.data_root)
     entry = mcp_ops._resolve_series(root, series)
@@ -429,8 +571,20 @@ def _load_frame_session(
     session = Session(root)
     with Image.open(image_path) as image:
         width, height = image.size
-    annotation = session.open_image(image_path, width, height)
+    if repeat is not None:
+        annotation = session.open_repeat(
+            image_path, repeat, int(width), int(height)
+        )
+    else:
+        annotation = session.open_image(image_path, int(width), int(height))
     return root, entry, image_path, session, annotation, (int(width), int(height))
+
+
+def _repeat_payload_fields(session: Session) -> dict[str, Any]:
+    return {
+        "active_repeat": session.active_repeat,
+        "repeat_ids": session.repeat_ids(),
+    }
 
 
 def _save_frame_transactionally(
@@ -502,8 +656,11 @@ def _context_payload(state: ApiState, query: dict[str, list[str]]) -> dict[str, 
     subject = _query_value(query, "subject", required=True)
     series = _query_value(query, "series", required=True)
     frame = _query_value(query, "frame", required=True)
+    repeat = _parse_repeat(
+        _query_value(query, "repeat", required=False, default=None)
+    )
     root, entry, image_path, session, annotation, (width, height) = (
-        _load_frame_session(state, subject, series, frame)
+        _load_frame_session(state, subject, series, frame, repeat=repeat)
     )
     index = entry.images.index(image_path)
     recorded = set(annotation.vertebrae) | set(annotation.missing)
@@ -512,6 +669,8 @@ def _context_payload(state: ApiState, query: dict[str, list[str]]) -> dict[str, 
     active_branches = meta.branches_for(image_path.stem, order=order)
     return {
         "subject": root.name,
+        **_repeat_payload_fields(session),
+
         "subject_path": str(root),
         "series": entry.name,
         "kind": entry.kind,
@@ -555,6 +714,9 @@ def _image_response(state: ApiState, query: dict[str, list[str]]) -> tuple[bytes
             f"invalid mode: {mode!r}",
             "available: display, raw",
         )
+    # Repeat selection does not change the source image; accept/validate the
+    # parameter so clients can use one shared query builder.
+    _parse_repeat(_query_value(query, "repeat", required=False, default=None))
     root = mcp_ops.resolve_subject(subject, state.data_root)
     entry = mcp_ops._resolve_series(root, series)
     image_path = mcp_ops._resolve_frame(entry, frame)
@@ -798,11 +960,12 @@ def _save_measurement_payload(
     overwrite_confirmed = _body_bool(
         body, "overwrite_confirmed", default=False
     )
+    repeat = _parse_repeat(body.get("repeat"), "field 'repeat'")
     sign_raw = body.get("sign")
 
     with state.mutation_lock:
         root, entry, image_path, session, annotation, _dims = (
-            _load_frame_session(state, subject, series, frame)
+            _load_frame_session(state, subject, series, frame, repeat=repeat)
         )
         if review_state == "draft" and not overwrite_confirmed:
             conflict = mcp_ops._conflict_for(annotation, vertebra)
@@ -846,6 +1009,7 @@ def _save_measurement_payload(
             "measurement": {**measurement.to_dict(), "vertebra": vertebra},
             "frame": detail,
             "frame_status": frame_status(session.frame),
+            **_repeat_payload_fields(session),
         }
 
 
@@ -853,6 +1017,7 @@ def _confirm_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
     subject = _body_required_str(body, "subject")
     series = _body_required_str(body, "series")
     frame = _body_required_str(body, "frame")
+    repeat = _parse_repeat(body.get("repeat"), "field 'repeat'")
     vertebrae_raw = body.get("vertebrae")
     targets: list[str] | None = None
     if vertebrae_raw is not None:
@@ -875,7 +1040,7 @@ def _confirm_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
 
     with state.mutation_lock:
         root, entry, image_path, session, annotation, _dims = (
-            _load_frame_session(state, subject, series, frame)
+            _load_frame_session(state, subject, series, frame, repeat=repeat)
         )
         if targets is None:
             confirmed_targets = list(annotation.vertebrae.keys()) + [
@@ -916,6 +1081,7 @@ def _confirm_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
             "confirmed": confirmed_targets,
             "frame": detail,
             "frame_status": frame_status(session.frame),
+            **_repeat_payload_fields(session),
         }
 
 
@@ -924,9 +1090,10 @@ def _delete_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
     series = _body_required_str(body, "series")
     frame = _body_required_str(body, "frame")
     vertebra = _require_vertebra(body)
+    repeat = _parse_repeat(body.get("repeat"), "field 'repeat'")
     with state.mutation_lock:
         root, entry, image_path, session, annotation, _dims = (
-            _load_frame_session(state, subject, series, frame)
+            _load_frame_session(state, subject, series, frame, repeat=repeat)
         )
         existed = vertebra in annotation.vertebrae or vertebra in annotation.missing
         if existed:
@@ -945,6 +1112,7 @@ def _delete_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
             "deleted": bool(existed),
             "frame": detail,
             "frame_status": frame_status(session.frame),
+            **_repeat_payload_fields(session),
         }
 
 
@@ -1022,31 +1190,16 @@ def _mark_missing_payload(
             f"unknown reason: {reason!r}",
             f"available: {', '.join(sorted(mcp_ops._MISSING_REASONS))}",
         )
-    position = _body_optional_str(body, "position", "missing")
-    if position in (None, ""):
-        position = "missing"
-    if position not in _MISSING_POSITIONS:
-        raise ApiError(
-            400,
-            f"invalid position: {position!r}",
-            f"available: {', '.join(sorted(_MISSING_POSITIONS))}",
-        )
-    direction = _body_optional_str(body, "direction", "missing")
-    if direction in (None, ""):
-        direction = "missing"
-    if direction not in _MISSING_POSITIONS:
-        raise ApiError(
-            400,
-            f"invalid direction: {direction!r}",
-            f"available: {', '.join(sorted(_MISSING_POSITIONS))}",
-        )
     note = _body_optional_str(body, "note", "")
     if note is None:
         note = ""
-    review_state = body.get("review_state")
-    if review_state is None:
-        review_state = "confirmed"
-    if review_state not in {"draft", "confirmed"}:
+    review_state_raw = body.get("review_state")
+    review_state_provided = review_state_raw is not None
+    review_state = "confirmed" if review_state_raw is None else review_state_raw
+    if not isinstance(review_state, str) or review_state not in {
+        "draft",
+        "confirmed",
+    }:
         raise ApiError(
             400,
             f"invalid review_state: {review_state!r}",
@@ -1059,11 +1212,43 @@ def _mark_missing_payload(
     overwrite_confirmed = _body_bool(
         body, "overwrite_confirmed", default=False
     )
+    repeat = _parse_repeat(body.get("repeat"), "field 'repeat'")
+    position_raw = _body_alias_str(body, ("position", "position_status"))
+    direction_raw = _body_alias_str(body, ("direction", "direction_status"))
 
     with state.mutation_lock:
         root, entry, image_path, session, annotation, _dims = (
-            _load_frame_session(state, subject, series, frame)
+            _load_frame_session(state, subject, series, frame, repeat=repeat)
         )
+        existing_measurement = annotation.vertebrae.get(vertebra)
+        if position_raw is None or position_raw == "":
+            if (
+                direction_raw in {"missing", "not_attempted"}
+                and existing_measurement is not None
+            ):
+                position = "measured"
+            else:
+                position = "missing"
+        else:
+            position = position_raw
+        if position not in _MISSING_POSITIONS:
+            raise ApiError(
+                400,
+                f"invalid position: {position!r}",
+                f"available: {', '.join(sorted(_MISSING_POSITIONS))}",
+            )
+        if direction_raw is None or direction_raw == "":
+            direction = (
+                "not_attempted" if position == "not_attempted" else "missing"
+            )
+        else:
+            direction = direction_raw
+        if direction not in _MISSING_POSITIONS:
+            raise ApiError(
+                400,
+                f"invalid direction: {direction!r}",
+                f"available: {', '.join(sorted(_MISSING_POSITIONS))}",
+            )
         if review_state == "draft" and not overwrite_confirmed:
             conflict = mcp_ops._conflict_for(annotation, vertebra)
             if conflict:
@@ -1072,6 +1257,64 @@ def _mark_missing_payload(
                     f"refusing to overwrite confirmed annotation: {conflict}",
                     "pass overwrite_confirmed=true to override explicitly",
                 )
+
+        if position == "measured":
+            measurement = existing_measurement
+            if measurement is None:
+                raise ApiError(
+                    400,
+                    f"{vertebra} has no measurement on this frame",
+                    "apply a template measurement before setting direction-only missing",
+                )
+
+            def mutate_visibility() -> None:
+                measurement.position_status = "measured"
+                measurement.direction_status = direction
+                if direction == "measured":
+                    measurement.missing_reason = None
+                    measurement.missing_note = ""
+                else:
+                    measurement.missing_reason = reason
+                    measurement.missing_note = str(note)
+                if review_state_provided:
+                    measurement.review_state = str(review_state)
+                annotation.missing.pop(vertebra, None)
+                annotation.vertebrae[vertebra] = measurement
+
+            _save_frame_transactionally(
+                session, annotation, mutate_visibility
+            )
+            synthetic = {
+                **MissingRecord(
+                    vertebra=vertebra,
+                    reason=reason,
+                    position="measured",
+                    direction=direction,
+                    note=str(note),
+                    anchor=anchor,
+                    review_state=measurement.review_state,
+                    source=str(source),
+                ).to_dict(),
+                "vertebra": vertebra,
+            }
+            detail = _frame_detail(session.frame, session.store, image_path)
+            return {
+                "ok": True,
+                "subject": root.name,
+                "series": entry.name,
+                "frame": image_path.name,
+                "vertebra": vertebra,
+                "kind": "direction_only",
+                "measurement": {
+                    **measurement.to_dict(),
+                    "vertebra": vertebra,
+                },
+                "missing": synthetic,
+                "frame": detail,
+                "frame_status": frame_status(session.frame),
+                **_repeat_payload_fields(session),
+            }
+
         record = MissingRecord(
             vertebra=vertebra,
             reason=reason,
@@ -1090,10 +1333,642 @@ def _mark_missing_payload(
             "series": entry.name,
             "frame": image_path.name,
             "vertebra": vertebra,
+            "kind": "missing",
             "missing": {**record.to_dict(), "vertebra": vertebra},
             "frame": detail,
             "frame_status": frame_status(session.frame),
+            **_repeat_payload_fields(session),
         }
+
+
+def _clear_missing_payload(
+    state: ApiState, body: dict[str, Any]
+) -> dict[str, Any]:
+    subject = _body_required_str(body, "subject")
+    series = _body_required_str(body, "series")
+    frame = _body_required_str(body, "frame")
+    vertebra = _require_vertebra(body)
+    repeat = _parse_repeat(body.get("repeat"), "field 'repeat'")
+    with state.mutation_lock:
+        root, entry, image_path, session, annotation, _dims = (
+            _load_frame_session(state, subject, series, frame, repeat=repeat)
+        )
+        measurement = annotation.vertebrae.get(vertebra)
+        record = annotation.missing.get(vertebra)
+        needs_measurement_clear = measurement is not None and (
+            measurement.position_status != "measured"
+            or measurement.direction_status != "measured"
+            or measurement.missing_reason is not None
+            or bool(measurement.missing_note)
+        )
+        cleared = record is not None or needs_measurement_clear
+
+        if cleared:
+            def mutate_clear() -> None:
+                annotation.missing.pop(vertebra, None)
+                if measurement is not None:
+                    measurement.position_status = "measured"
+                    measurement.direction_status = "measured"
+                    measurement.missing_reason = None
+                    measurement.missing_note = ""
+                    annotation.vertebrae[vertebra] = measurement
+
+            _save_frame_transactionally(session, annotation, mutate_clear)
+        detail = _frame_detail(session.frame, session.store, image_path)
+        return {
+            "ok": True,
+            "subject": root.name,
+            "series": entry.name,
+            "frame": image_path.name,
+            "vertebra": vertebra,
+            "cleared": bool(cleared),
+            "frame": detail,
+            "frame_status": frame_status(session.frame),
+            **_repeat_payload_fields(session),
+        }
+
+
+def _save_template_payload(
+    state: ApiState, body: dict[str, Any]
+) -> dict[str, Any]:
+    subject = _body_required_str(body, "subject")
+    series = _body_required_str(body, "series")
+    frame = _body_required_str(body, "frame")
+    vertebra = _require_vertebra(body)
+    points = _parse_contour(body.get("contour"))
+    indices = _parse_arc_indices(body.get("arc_indices"), len(points))
+    long_arc = _body_bool(body, "long_arc", default=False)
+    sign_raw = body.get("sign")
+
+    with state.mutation_lock:
+        root = mcp_ops.resolve_subject(subject, state.data_root)
+        entry = mcp_ops._resolve_series(root, series)
+        image_path = mcp_ops._resolve_frame(entry, frame)
+        session = Session(root)
+        existing = session.template(vertebra)
+        default_sign = (
+            int(existing.endplate.sign) if existing is not None else 1
+        )
+        sign = mcp_ops._normalize_sign(
+            sign_raw, default_sign, context="template"
+        )
+        try:
+            ordered = geometry.arc_indices(
+                points, indices[0], indices[1], long=long_arc
+            )
+        except ValueError as exc:
+            raise ApiError(
+                400, f"invalid endplate arc: {exc}", str(exc)
+            ) from exc
+        if len(ordered) < 2:
+            raise ApiError(
+                400,
+                "endplate arc is too short",
+                f"resolved arc indices: {ordered}",
+            )
+        source_image = session.store.rel(image_path)
+        try:
+            template = Template.build(
+                vertebra,
+                points,
+                ordered,
+                source_image=source_image,
+                sign=sign,
+            )
+        except (ValueError, TypeError) as exc:
+            raise ApiError(
+                400, f"failed to build template: {exc}", str(exc)
+            ) from exc
+        saved = session.save_template(template)
+        summary = _template_summary_payload(saved, active=True)
+        return {
+            "ok": True,
+            "subject": root.name,
+            "series": entry.name,
+            "frame": image_path.name,
+            "vertebra": vertebra,
+            "template": summary,
+            "templates": _templates_payload(session),
+        }
+
+
+def _delete_template_payload(
+    state: ApiState, body: dict[str, Any]
+) -> dict[str, Any]:
+    subject = _body_required_str(body, "subject")
+    vertebra = _require_vertebra(body)
+    source_image = _body_required_str(body, "source_image")
+
+    with state.mutation_lock:
+        root = mcp_ops.resolve_subject(subject, state.data_root)
+        session = Session(root)
+        variants = session.template_variants_for(vertebra)
+        if not variants and session.template(vertebra) is not None:
+            variants = [session.template(vertebra)]
+        match = next(
+            (item for item in variants if item.source_image == source_image),
+            None,
+        )
+        if match is None:
+            key = mcp_ops._norm_source(source_image)
+            candidates = [
+                item
+                for item in variants
+                if mcp_ops._norm_source(item.source_image) == key
+            ]
+            if not candidates:
+                candidates = [
+                    item
+                    for item in variants
+                    if mcp_ops._template_matches_source(item, key)
+                ]
+            if len(candidates) == 1:
+                match = candidates[0]
+            elif len(candidates) > 1:
+                raise ApiError(
+                    400,
+                    f"{vertebra}: ambiguous template source",
+                    f"matches: {[item.source_image for item in candidates]}",
+                )
+        if match is None:
+            available = [
+                {
+                    "version": int(item.version),
+                    "source_image": item.source_image,
+                }
+                for item in variants
+            ]
+            raise ApiError(
+                404,
+                f"{vertebra}: template variant not found",
+                f"source_image={source_image!r}; available={available}",
+            )
+        session.delete_template(vertebra, match.source_image)
+        return {
+            "ok": True,
+            "subject": root.name,
+            "vertebra": vertebra,
+            "deleted": match.source_image,
+            "templates": _templates_payload(session),
+        }
+
+
+def _batch_apply_payload(
+    state: ApiState, body: dict[str, Any]
+) -> dict[str, Any]:
+    subject = _body_required_str(body, "subject")
+    series = _body_required_str(body, "series")
+    frame = _body_required_str(body, "frame")
+    vertebra = _require_vertebra(body)
+    count = _body_required_int(body, "count")
+    if count <= 0:
+        raise ApiError(
+            400, "field 'count' must be > 0", f"got {count}"
+        )
+
+    with state.mutation_lock:
+        root, entry, image_path, session, annotation, (width, height) = (
+            _load_frame_session(state, subject, series, frame)
+        )
+        template = session.template(vertebra)
+        if template is None:
+            raise ApiError(
+                400,
+                f"{vertebra} has no active template",
+                "create or select a template first",
+            )
+        current_index = entry.images.index(image_path)
+        target_images = entry.images[
+            current_index + 1 : current_index + 1 + count
+        ]
+
+        seed: Transform | None = None
+        current_measurement = annotation.vertebrae.get(vertebra)
+        if (
+            current_measurement is not None
+            and current_measurement.transform is not None
+        ):
+            seed = Transform.from_dict(
+                current_measurement.transform.to_dict()
+            )
+        elif current_index > 0:
+            previous_image = entry.images[current_index - 1]
+            previous_frame = session.store.load_frame(
+                previous_image, width, height
+            )
+            previous_measurement = previous_frame.vertebrae.get(vertebra)
+            if (
+                previous_measurement is not None
+                and previous_measurement.transform is not None
+            ):
+                seed = Transform.from_dict(
+                    previous_measurement.transform.to_dict()
+                )
+        if seed is None:
+            seed = Transform(
+                cx=float(width) * 0.5,
+                cy=float(height) * 0.5,
+                lam=1.0,
+                phi_deg=0.0,
+            )
+
+        target_frames: list[tuple[Path, FrameAnnotation]] = []
+        for image in target_images:
+            target = session.store.load_frame(image, width, height)
+            if target.width <= 0:
+                target.width = width
+            if target.height <= 0:
+                target.height = height
+            target_frames.append((image, target))
+
+        created = 0
+        skipped = 0
+        failed = 0
+        anchor_names: list[str] = []
+        pending: list[tuple[int, Path, FrameAnnotation]] = []
+        aborted = False
+        seed_pos = -1
+
+        def write_draft(
+            image: Path, target: FrameAnnotation, placement: Transform
+        ) -> bool:
+            nonlocal created, failed
+            measurement = Measurement.from_template(template, placement)
+            measurement.review_state = "draft"
+            target.vertebrae[vertebra] = measurement
+            try:
+                session.store.save_frame(image, target)
+            except OSError:
+                failed += 1
+                return False
+            created += 1
+            return True
+
+        for target_index, (image, target) in enumerate(target_frames):
+            existing = target.vertebrae.get(vertebra)
+            if existing is not None or vertebra in target.missing:
+                skipped += 1
+                if (
+                    existing is not None
+                    and existing.review_state == "confirmed"
+                    and existing.transform is not None
+                ):
+                    anchor_transform = Transform.from_dict(
+                        existing.transform.to_dict()
+                    )
+                    span = float(target_index - seed_pos)
+                    for pindex, pimage, pframe in pending:
+                        step = float(pindex - seed_pos) / span
+                        placement = seed.interpolate(
+                            anchor_transform, step
+                        )
+                        if not write_draft(pimage, pframe, placement):
+                            aborted = True
+                            break
+                    pending = []
+                    if aborted:
+                        break
+                    anchor_names.append(image.name)
+                    seed = anchor_transform
+                    seed_pos = target_index
+                continue
+            pending.append((target_index, image, target))
+
+        if not aborted:
+            for _pindex, pimage, pframe in pending:
+                placement = Transform.from_dict(seed.to_dict())
+                if not write_draft(pimage, pframe, placement):
+                    break
+
+        detail = _frame_detail(annotation, session.store, image_path)
+        return {
+            "ok": True,
+            "subject": root.name,
+            "series": entry.name,
+            "frame": image_path.name,
+            "vertebra": vertebra,
+            "count": count,
+            "targets": [image.name for image in target_images],
+            "created": created,
+            "skipped": skipped,
+            "failed": failed,
+            "anchors": anchor_names,
+            "frame": detail,
+            "frame_status": frame_status(annotation),
+        }
+
+
+def _carry_payload(
+    state: ApiState, body: dict[str, Any]
+) -> dict[str, Any]:
+    subject = _body_required_str(body, "subject")
+    series = _body_required_str(body, "series")
+    frame = _body_required_str(body, "frame")
+
+    with state.mutation_lock:
+        root, entry, image_path, session, annotation, (width, height) = (
+            _load_frame_session(state, subject, series, frame)
+        )
+        current_index = entry.images.index(image_path)
+        copies: dict[str, Measurement] = {}
+        skipped = 0
+        previous_name: str | None = None
+        if current_index > 0:
+            previous_image = entry.images[current_index - 1]
+            previous_name = previous_image.name
+            previous_frame = session.store.load_frame(
+                previous_image, width, height
+            )
+            for vertebra in VERTEBRAE:
+                source = previous_frame.vertebrae.get(vertebra)
+                if source is None:
+                    continue
+                if (
+                    vertebra in annotation.vertebrae
+                    or vertebra in annotation.missing
+                ):
+                    skipped += 1
+                    continue
+                copied = Measurement.from_dict(
+                    vertebra, source.to_dict()
+                )
+                copied.review_state = "draft"
+                copied.source = "carry"
+                copies[vertebra] = copied
+        if copies:
+            def mutate_carry() -> None:
+                annotation.vertebrae.update(copies)
+
+            _save_frame_transactionally(session, annotation, mutate_carry)
+        detail = _frame_detail(session.frame, session.store, image_path)
+        return {
+            "ok": True,
+            "subject": root.name,
+            "series": entry.name,
+            "frame": image_path.name,
+            "previous_frame": previous_name,
+            "copied": list(copies.keys()),
+            "created": len(copies),
+            "skipped": skipped,
+            "frame": detail,
+            "frame_status": frame_status(session.frame),
+        }
+
+
+def _branch_rows(branches: list[Branch]) -> list[dict[str, Any]]:
+    return [
+        {**branch.to_dict(), "label": branch.label}
+        for branch in branches
+    ]
+
+
+def _branches_payload(
+    state: ApiState, query: dict[str, list[str]]
+) -> dict[str, Any]:
+    subject = _query_value(query, "subject", required=True)
+    series = _query_value(query, "series", required=True)
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    entry = mcp_ops._resolve_series(root, series)
+    session = Session(root)
+    meta = session.series_meta_for(entry.name)
+    return {
+        "subject": root.name,
+        "series": entry.name,
+        "branches": _branch_rows(meta.branches),
+    }
+
+
+def _validate_branch_fields(action: str, phase: str) -> None:
+    action_values = {value for _label, value in ACTIONS}
+    phase_values = {value for _label, value in PHASES}
+    if action not in action_values:
+        raise ApiError(
+            400,
+            f"invalid action: {action!r}",
+            f"available: {', '.join(sorted(action_values))}",
+        )
+    if phase not in phase_values:
+        raise ApiError(
+            400,
+            f"invalid phase: {phase!r}",
+            f"available: {', '.join(sorted(phase_values))}",
+        )
+
+
+def _resolve_branch_stem(entry: Any, value: str) -> tuple[str, int]:
+    stems = {image.stem: index for index, image in enumerate(entry.images)}
+    names = {image.name: image.stem for image in entry.images}
+    if value in stems:
+        return value, stems[value]
+    if value in names:
+        stem = names[value]
+        return stem, stems[stem]
+    stem = Path(value).stem
+    if stem in stems:
+        return stem, stems[stem]
+    raise ApiError(
+        400,
+        f"frame not found in series {entry.name}: {value}",
+        f"available stems: {', '.join(stems)}",
+    )
+
+
+def _save_branch_payload(
+    state: ApiState, body: dict[str, Any]
+) -> dict[str, Any]:
+    subject = _body_required_str(body, "subject")
+    series = _body_required_str(body, "series")
+    action = _body_required_str(body, "action")
+    phase = _body_required_str(body, "phase")
+    start = _body_required_str(body, "start")
+    end = _body_required_str(body, "end")
+    index = _body_optional_int(body, "index")
+    _validate_branch_fields(action, phase)
+
+    with state.mutation_lock:
+        root = mcp_ops.resolve_subject(subject, state.data_root)
+        entry = mcp_ops._resolve_series(root, series)
+        start_stem, start_index = _resolve_branch_stem(entry, start)
+        end_stem, end_index = _resolve_branch_stem(entry, end)
+        if end_index < start_index:
+            start_stem, end_stem = end_stem, start_stem
+        branch = Branch(
+            action=action,
+            phase=phase,
+            start=start_stem,
+            end=end_stem,
+        )
+        session = Session(root)
+        meta = session.series_meta_for(entry.name)
+        if index is not None:
+            if index < 0 or index >= len(meta.branches):
+                raise ApiError(
+                    404,
+                    f"branch index not found: {index}",
+                    f"branches: {len(meta.branches)}",
+                )
+            meta.branches[index] = branch
+            saved_index = int(index)
+            created = False
+        else:
+            meta.branches.append(branch)
+            saved_index = len(meta.branches) - 1
+            created = True
+        session.save_series_meta(meta)
+        return {
+            "ok": True,
+            "subject": root.name,
+            "series": entry.name,
+            "index": saved_index,
+            "created": created,
+            "branch": {**branch.to_dict(), "label": branch.label},
+            "branches": _branch_rows(meta.branches),
+        }
+
+
+def _delete_branch_payload(
+    state: ApiState, body: dict[str, Any]
+) -> dict[str, Any]:
+    subject = _body_required_str(body, "subject")
+    series = _body_required_str(body, "series")
+    index = _body_required_int(body, "index")
+
+    with state.mutation_lock:
+        root = mcp_ops.resolve_subject(subject, state.data_root)
+        entry = mcp_ops._resolve_series(root, series)
+        session = Session(root)
+        meta = session.series_meta_for(entry.name)
+        if index < 0 or index >= len(meta.branches):
+            raise ApiError(
+                404,
+                f"branch index not found: {index}",
+                f"branches: {len(meta.branches)}",
+            )
+        removed = meta.branches.pop(index)
+        session.save_series_meta(meta)
+        return {
+            "ok": True,
+            "subject": root.name,
+            "series": entry.name,
+            "index": index,
+            "deleted": {**removed.to_dict(), "label": removed.label},
+            "branches": _branch_rows(meta.branches),
+        }
+
+
+def _qc_payload(
+    state: ApiState, query: dict[str, list[str]]
+) -> dict[str, Any]:
+    subject = _query_value(query, "subject", required=True)
+    limit = _query_int(query, "limit", default=100)
+    if limit is None:
+        limit = 100
+    if limit <= 0:
+        raise ApiError(
+            400, "query parameter 'limit' must be > 0", f"got {limit}"
+        )
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    issues = scan_subject_qc(root)
+    return {
+        "subject": root.name,
+        "count": len(issues),
+        "issues": [issue.to_dict() for issue in issues[:limit]],
+    }
+
+
+def _export_response(
+    state: ApiState, query: dict[str, list[str]]
+) -> tuple[bytes, str]:
+    subject = _query_value(query, "subject", required=True)
+    format_name = _query_value(
+        query, "format", required=False, default="all"
+    )
+    if format_name not in {"csv", "labelme", "branches", "all"}:
+        raise ApiError(
+            400,
+            f"invalid format: {format_name!r}",
+            "available: csv, labelme, branches, all",
+        )
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    temp_parent = Path(tempfile.mkdtemp(prefix="lumbarlabel_export_"))
+    try:
+        out_dir = temp_parent / "export"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        if format_name == "csv":
+            core_export.export_csv(root, out_dir)
+        elif format_name == "labelme":
+            core_export.export_labelme(root, out_dir)
+        elif format_name == "branches":
+            core_export.export_branch_csv(root, out_dir)
+        else:
+            core_export.export_all(root, out_dir)
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for path in sorted(out_dir.rglob("*")):
+                if path.is_file():
+                    archive.write(
+                        path, path.relative_to(out_dir).as_posix()
+                    )
+        return buffer.getvalue(), f"{root.name}_export.zip"
+    finally:
+        shutil.rmtree(temp_parent, ignore_errors=True)
+
+
+def _repeats_payload(
+    state: ApiState, query: dict[str, list[str]]
+) -> dict[str, Any]:
+    subject = _query_value(query, "subject", required=True)
+    series = _query_value(query, "series", required=True)
+    frame = _query_value(query, "frame", required=True)
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    entry = mcp_ops._resolve_series(root, series)
+    image_path = mcp_ops._resolve_frame(entry, frame)
+    session = Session(root)
+    return {
+        "subject": root.name,
+        "series": entry.name,
+        "frame": image_path.name,
+        "repeat_ids": session.store.list_repeats(image_path),
+    }
+
+
+def _repeat_compare_payload(
+    state: ApiState, query: dict[str, list[str]]
+) -> dict[str, Any]:
+    subject = _query_value(query, "subject", required=True)
+    series = _query_value(query, "series", required=True)
+    frame = _query_value(query, "frame", required=True)
+    repeat = _parse_repeat(
+        _query_value(query, "repeat", required=True),
+        "query parameter 'repeat'",
+    )
+    assert repeat is not None
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    entry = mcp_ops._resolve_series(root, series)
+    image_path = mcp_ops._resolve_frame(entry, frame)
+    session = Session(root)
+    repeat_ids = session.store.list_repeats(image_path)
+    if repeat not in repeat_ids:
+        raise ApiError(
+            404,
+            f"repeat not found: {repeat}",
+            f"available repeat_ids: {repeat_ids}",
+        )
+    with Image.open(image_path) as image:
+        width, height = image.size
+    primary = session.store.load_frame(image_path, width, height)
+    repeated = session.store.load_repeat(
+        image_path, repeat, width, height
+    )
+    return compare_frames(primary, repeated)
+
+
+def _repeat_aggregate_payload(
+    state: ApiState, query: dict[str, list[str]]
+) -> dict[str, Any]:
+    subject = _query_value(query, "subject", required=True)
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    return aggregate_repeatability(root)
 
 
 # ---------------------------------------------------------------------------
@@ -1344,6 +2219,33 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
                 200, data, content_type, {"Cache-Control": "no-store"}
             )
             return
+        if path == "/api/branches":
+            self._send_json(200, _branches_payload(state, query))
+            return
+        if path == "/api/qc":
+            self._send_json(200, _qc_payload(state, query))
+            return
+        if path == "/api/export":
+            data, filename = _export_response(state, query)
+            self._send_bytes(
+                200,
+                data,
+                "application/zip",
+                {
+                    "Content-Disposition": _content_disposition(filename),
+                    "Cache-Control": "no-store",
+                },
+            )
+            return
+        if path == "/api/repeats":
+            self._send_json(200, _repeats_payload(state, query))
+            return
+        if path == "/api/repeats/compare":
+            self._send_json(200, _repeat_compare_payload(state, query))
+            return
+        if path == "/api/repeats/aggregate":
+            self._send_json(200, _repeat_aggregate_payload(state, query))
+            return
         raise ApiError(404, "not found", f"unknown API endpoint: {path}")
 
     def _handle_api_post(self, path: str, body: dict[str, Any]) -> None:
@@ -1360,12 +2262,33 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/measurements/delete":
             self._send_json(200, _delete_payload(state, body))
             return
+        if path == "/api/measurements/batch_apply":
+            self._send_json(200, _batch_apply_payload(state, body))
+            return
+        if path == "/api/measurements/carry":
+            self._send_json(200, _carry_payload(state, body))
+            return
         if path == "/api/missing":
             self._send_json(200, _mark_missing_payload(state, body))
+            return
+        if path == "/api/missing/clear":
+            self._send_json(200, _clear_missing_payload(state, body))
+            return
+        if path == "/api/templates":
+            self._send_json(200, _save_template_payload(state, body))
+            return
+        if path == "/api/templates/delete":
+            self._send_json(200, _delete_template_payload(state, body))
             return
         if path == "/api/templates/select":
             with state.mutation_lock:
                 self._send_json(200, _select_template_payload(state, body))
+            return
+        if path == "/api/branches":
+            self._send_json(200, _save_branch_payload(state, body))
+            return
+        if path == "/api/branches/delete":
+            self._send_json(200, _delete_branch_payload(state, body))
             return
         raise ApiError(404, "not found", f"unknown API endpoint: {path}")
 

@@ -3,6 +3,7 @@ export type Vertebra = (typeof VERTEBRAE)[number];
 
 export type FrameStatus = 'none' | 'partial' | 'draft' | 'confirmed';
 export type ReviewState = 'draft' | 'confirmed';
+export type VisibilityStatus = 'measured' | 'missing' | 'not_attempted';
 export type Point = [number, number];
 
 export interface HealthResponse {
@@ -128,6 +129,14 @@ export interface BranchInfo {
   label?: string;
 }
 
+export interface BranchRecord extends BranchInfo {
+  action: string;
+  phase: string;
+  start: string;
+  end: string;
+  label?: string;
+}
+
 export interface FrameDetail {
   width?: number;
   height?: number;
@@ -161,6 +170,8 @@ export interface ContextResponse {
   templates?: Record<string, TemplateVariant[]>;
   frame_detail?: FrameDetail;
   branches?: BranchInfo[];
+  active_repeat?: string | null;
+  repeat_ids?: string[];
   series_meta?: {
     branches?: BranchInfo[];
   } & Record<string, unknown>;
@@ -178,6 +189,7 @@ export interface SaveMeasurementRequest {
   review_state?: ReviewState;
   source?: string;
   overwrite_confirmed?: boolean;
+  repeat?: string;
 }
 
 export interface SaveMeasurementResponse {
@@ -191,6 +203,7 @@ export interface ConfirmRequest {
   series: string;
   frame: string;
   vertebrae?: string[];
+  repeat?: string;
 }
 
 export interface DeleteRequest {
@@ -198,6 +211,7 @@ export interface DeleteRequest {
   series: string;
   frame: string;
   vertebra: string;
+  repeat?: string;
 }
 
 export interface MissingRequest {
@@ -209,7 +223,18 @@ export interface MissingRequest {
   note?: string;
   position?: string;
   direction?: string;
+  position_status?: string;
+  direction_status?: string;
   review_state?: ReviewState;
+  repeat?: string;
+}
+
+export interface MissingClearRequest {
+  subject: string;
+  series: string;
+  frame: string;
+  vertebra: string;
+  repeat?: string;
 }
 
 export interface ImageRequest {
@@ -222,6 +247,7 @@ export interface ImageRequest {
   denoise?: boolean;
   temporal_window?: number;
   nonce?: number;
+  repeat?: string;
 }
 
 export interface TemplateSelectRequest {
@@ -232,3 +258,181 @@ export interface TemplateSelectRequest {
   template_version: number;
   template_source: string;
 }
+
+export interface TemplateCreateRequest {
+  subject: string;
+  series: string;
+  frame: string;
+  vertebra: Vertebra | string;
+  contour: Point[];
+  arc_indices: [number, number];
+  long_arc?: boolean;
+  sign?: number;
+}
+
+export interface TemplateCreateResponse {
+  ok: boolean;
+  template: TemplateVariant;
+  templates: Record<string, TemplateVariant[]>;
+}
+
+export interface TemplateDeleteRequest {
+  subject: string;
+  vertebra: Vertebra | string;
+  source_image: string;
+}
+
+export interface TemplatesResponse {
+  ok?: boolean;
+  templates: Record<string, TemplateVariant[]>;
+}
+
+export interface BatchApplyRequest {
+  subject: string;
+  series: string;
+  frame: string;
+  vertebra: Vertebra | string;
+  count: number;
+}
+
+export interface BatchApplyResponse {
+  ok?: boolean;
+  created?: number;
+  skipped?: number;
+  failed?: number;
+  anchors?: string[];
+  frame?: FrameDetail;
+}
+
+export interface CarryRequest {
+  subject: string;
+  series: string;
+  frame: string;
+}
+
+export interface CarryResponse {
+  ok?: boolean;
+  created?: number;
+  skipped?: number;
+  frame?: FrameDetail;
+  [key: string]: unknown;
+}
+
+export interface BranchesResponse {
+  subject: string;
+  series: string;
+  branches: BranchRecord[];
+}
+
+export interface BranchSaveRequest {
+  subject: string;
+  series: string;
+  action: string;
+  phase: string;
+  start: string;
+  end: string;
+  index?: number;
+}
+
+export interface BranchDeleteRequest {
+  subject: string;
+  series: string;
+  index: number;
+}
+
+export interface QCIssue {
+  series: string;
+  frame: string;
+  vertebra: string;
+  kind: string;
+  value: number;
+  reference: string;
+  message: string;
+}
+
+export interface QCResponse {
+  subject: string;
+  count: number;
+  issues: QCIssue[];
+}
+
+export interface RepeatsResponse {
+  subject: string;
+  series: string;
+  frame: string;
+  repeat_ids: string[];
+}
+
+export interface RepeatCompareRequest {
+  subject: string;
+  series: string;
+  frame: string;
+  repeat: string;
+}
+
+export interface RepeatCompareRow {
+  vertebra: string;
+  status: string;
+  distance_px?: number | null;
+  angle_diff_deg?: number | null;
+  area_ratio?: number | null;
+  primary_angle?: number | null;
+  repeat_angle?: number | null;
+  sign_match?: boolean | null;
+  sign_mismatch?: boolean | null;
+  primary_review?: string;
+  repeat_review?: string;
+}
+
+export interface RepeatCompareSummary {
+  n?: number;
+  mean_distance_px?: number | null;
+  max_distance_px?: number | null;
+  mean_angle_diff_deg?: number | null;
+  max_angle_diff_deg?: number | null;
+  mean_area_ratio?: number | null;
+  missing_in_repeat?: number;
+  missing_in_primary?: number;
+  sign_mismatch?: number;
+  [key: string]: unknown;
+}
+
+export interface RepeatCompareResponse {
+  rows: RepeatCompareRow[];
+  summary: RepeatCompareSummary;
+}
+
+export interface RepeatStats {
+  n: number;
+  mean: number | null;
+  std: number | null;
+  max: number | null;
+}
+
+export interface RepeatAggregateResponse {
+  summary: {
+    frames?: number;
+    repeats?: number;
+    pairs?: number;
+    distance?: RepeatStats;
+    angle?: RepeatStats;
+    area_ratio?: RepeatStats;
+    missing_in_repeat?: number;
+    missing_in_primary?: number;
+    sign_mismatch?: number;
+    [key: string]: unknown;
+  };
+  by_vertebra?: Record<
+    string,
+    {
+      pairs?: number;
+      sign_mismatch?: number;
+      distance?: RepeatStats;
+      angle?: RepeatStats;
+      area_ratio?: RepeatStats;
+    }
+  >;
+  rows?: Array<Record<string, unknown>>;
+}
+
+export type ExportFormat = 'csv' | 'labelme' | 'branches' | 'all';

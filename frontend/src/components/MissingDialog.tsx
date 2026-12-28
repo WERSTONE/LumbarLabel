@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { Measurement, MissingRecord, Vertebra } from '../api/types';
-import { MISSING_REASONS } from '../state';
+import { MISSING_REASONS, VISIBILITY_OPTIONS } from '../state';
 import { Dropdown } from './Dropdown';
 import { Modal } from './Modal';
 
@@ -9,9 +9,16 @@ interface MissingDialogProps {
   record: MissingRecord | null;
   measurement: Measurement | null;
   onClose: () => void;
-  onSubmit: (value: { reason: string; note: string }) => Promise<string | null>;
+  onSubmit: (value: {
+    reason: string;
+    note: string;
+    position: string;
+    direction: string;
+  }) => Promise<string | null>;
   onClear: () => Promise<string | null>;
 }
+
+const POSITION_OPTIONS = VISIBILITY_OPTIONS;
 
 export function MissingDialog({
   vertebra,
@@ -21,19 +28,41 @@ export function MissingDialog({
   onSubmit,
   onClear,
 }: MissingDialogProps) {
+  const initialPosition =
+    record?.position ??
+    measurement?.position_status ??
+    'missing';
+  const initialDirection =
+    record?.direction ??
+    measurement?.direction_status ??
+    'missing';
+  const [position, setPosition] = useState(initialPosition);
+  const [direction, setDirection] = useState(initialDirection);
   const [reason, setReason] = useState(
     record?.reason ?? measurement?.missing_reason ?? 'occluded',
   );
-  const [note, setNote] = useState(record?.note ?? '');
+  const [note, setNote] = useState(record?.note ?? measurement?.missing_note ?? '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const hasPartialFlags = Boolean(
+    measurement &&
+      ((measurement.position_status && measurement.position_status !== 'measured') ||
+        (measurement.direction_status && measurement.direction_status !== 'measured')),
+  );
+  const canClear = Boolean(record) || hasPartialFlags;
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (submitting) return;
     setSubmitting(true);
     setError(null);
-    const result = await onSubmit({ reason, note: note.trim() });
+    const result = await onSubmit({
+      reason,
+      note: note.trim(),
+      position,
+      direction,
+    });
     setSubmitting(false);
     if (result) {
       setError(result);
@@ -57,23 +86,62 @@ export function MissingDialog({
 
   return (
     <Modal
-      title={`${vertebra} · 标记缺失`}
+      title={`${vertebra} · 可见性与缺失`}
       onClose={onClose}
       closeDisabled={submitting}
-      width={390}
+      width={410}
     >
       <form className="dialog-form" onSubmit={handleSubmit}>
         <div className="dialog-intro">
-          {measurement ? (
+          {position !== 'measured' && measurement ? (
             <p className="dialog-warning">
-              当前帧已有 {vertebra} 的测量（
-              {measurement.review_state === 'draft' ? '草稿' : '已确认'}）。标记缺失会移除该测量并保存缺失记录。
+              位置设为“缺失/未尝试”会移除当前 {vertebra} 的测量，并保存缺失记录。
+            </p>
+          ) : position === 'measured' && direction !== 'measured' ? (
+            <p className="dialog-warning">
+              仅将方向设为缺失：保留轮廓与质心，隐藏方向箭头；可随时用“清除/恢复”还原。
+            </p>
+          ) : position === 'measured' && direction === 'measured' && !measurement ? (
+            <p className="dialog-hint">
+              当前没有 {vertebra} 的测量几何；标记为已测量前请先应用模板完成标注。
             </p>
           ) : (
             <p className="dialog-hint">
-              将 {vertebra} 在当前帧记录为缺失；原因与备注会随标注一起保存。
+              记录 {vertebra} 在当前帧的位置/方向可见性；原因与备注会随标注保存。
             </p>
           )}
+        </div>
+
+        <div className="field-grid">
+          <div className="field">
+            <label className="field-label" htmlFor={`missing-position-${vertebra}`}>
+              位置可见性
+            </label>
+            <Dropdown
+              id={`missing-position-${vertebra}`}
+              value={position}
+              options={POSITION_OPTIONS}
+              onChange={setPosition}
+              ariaLabel="位置可见性"
+              className="field-dropdown"
+              disabled={submitting}
+              dataAutofocus
+            />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor={`missing-direction-${vertebra}`}>
+              方向可见性
+            </label>
+            <Dropdown
+              id={`missing-direction-${vertebra}`}
+              value={direction}
+              options={POSITION_OPTIONS}
+              onChange={setDirection}
+              ariaLabel="方向可见性"
+              className="field-dropdown"
+              disabled={submitting}
+            />
+          </div>
         </div>
 
         <div className="field">
@@ -88,7 +156,6 @@ export function MissingDialog({
             ariaLabel="缺失原因"
             className="field-dropdown"
             disabled={submitting}
-            dataAutofocus
           />
         </div>
 
@@ -115,15 +182,15 @@ export function MissingDialog({
         ) : null}
 
         <div className="modal-actions">
-          {record ? (
+          {canClear ? (
             <button
               type="button"
-              className="btn btn-danger modal-action-left"
+              className="btn modal-action-left"
               disabled={submitting}
-              title="移除该椎体的缺失记录"
+              title="清除缺失记录并恢复为已测量"
               onClick={handleClear}
             >
-              清除缺失
+              清除 / 恢复
             </button>
           ) : null}
           <span className="modal-actions-spacer" />
@@ -136,7 +203,7 @@ export function MissingDialog({
             取消
           </button>
           <button type="submit" className="btn btn-primary" disabled={submitting}>
-            {submitting ? '保存中…' : '标记缺失'}
+            {submitting ? '保存中…' : '保存'}
           </button>
         </div>
       </form>

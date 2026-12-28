@@ -2,13 +2,22 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE } from './api/client';
 import { VERTEBRAE, type FrameStatus, type Vertebra } from './api/types';
 import { clamp, normalizeDeg } from './geometry';
+import { BatchDialog } from './components/BatchDialog';
+import { BranchesDialog } from './components/BranchesDialog';
 import { Canvas, type CanvasHandle } from './components/Canvas';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { EmptyCard } from './components/EmptyState';
+import { ExportDialog } from './components/ExportDialog';
 import { Filmstrip } from './components/Filmstrip';
 import { Icon } from './components/Icons';
 import { Inspector } from './components/Inspector';
 import { MissingDialog } from './components/MissingDialog';
+import { QcDialog } from './components/QcDialog';
+import {
+  RepeatAggregateDialog,
+  RepeatCompareDialog,
+  RepeatsDialog,
+} from './components/RepeatDialogs';
 import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { Sidebar, type SidebarHandle } from './components/Sidebar';
 import { Titlebar } from './components/Titlebar';
@@ -19,6 +28,15 @@ import { useAppState } from './hooks/useAppState';
 type DialogState =
   | { type: 'missing'; vertebra: Vertebra }
   | { type: 'delete'; vertebra: Vertebra }
+  | { type: 'deleteTemplate'; vertebra: Vertebra; sourceImage: string }
+  | { type: 'batch'; vertebra: Vertebra }
+  | { type: 'carry' }
+  | { type: 'branches' }
+  | { type: 'qc' }
+  | { type: 'export' }
+  | { type: 'repeats' }
+  | { type: 'repeatCompare'; repeat: string }
+  | { type: 'repeatAggregate' }
   | { type: 'shortcuts' }
   | null;
 
@@ -57,6 +75,10 @@ export default function App() {
       current.showToast('请先确认或按 Esc 取消当前操作，再标记缺失', 'error');
       return;
     }
+    if (current.templateDraft) {
+      current.showToast('请先保存或取消模板编辑，再修改可见性', 'error');
+      return;
+    }
     if (!current.context || !current.frame) return;
     setDialog({ type: 'missing', vertebra: current.vertebra });
   }, []);
@@ -67,9 +89,69 @@ export default function App() {
       current.showToast('请先确认或按 Esc 取消当前操作，再删除', 'info');
       return;
     }
+    if (current.templateDraft) {
+      current.showToast('请先保存或取消模板编辑，再删除', 'info');
+      return;
+    }
     if (!current.selected) return;
     if (!current.selectedMeasurement && !current.selectedMissing) return;
     setDialog({ type: 'delete', vertebra: current.selected });
+  }, []);
+
+  const requestDeleteTemplate = useCallback(() => {
+    const current = stateRef.current;
+    if (current.candidate || current.templateDraft) {
+      current.showToast('请先完成或取消当前操作，再删除模板', 'error');
+      return;
+    }
+    const template = current.activeTemplate;
+    if (!template) {
+      current.showToast('当前椎体没有可删除的活动模板', 'info');
+      return;
+    }
+    setDialog({
+      type: 'deleteTemplate',
+      vertebra: current.vertebra,
+      sourceImage: template.source_image,
+    });
+  }, []);
+
+  const requestBatch = useCallback(() => {
+    const current = stateRef.current;
+    if (current.candidate || current.templateDraft) {
+      current.showToast('请先完成或取消当前操作，再批量应用', 'error');
+      return;
+    }
+    if (current.activeRepeat) {
+      current.showToast('盲标模式下不支持批量应用', 'info');
+      return;
+    }
+    if (!current.context) return;
+    setDialog({ type: 'batch', vertebra: current.vertebra });
+  }, []);
+
+  const requestCarry = useCallback(() => {
+    const current = stateRef.current;
+    if (current.candidate || current.templateDraft) {
+      current.showToast('请先完成或取消当前操作，再沿用上一帧', 'error');
+      return;
+    }
+    if (current.activeRepeat) {
+      current.showToast('盲标模式下不支持沿用上一帧', 'info');
+      return;
+    }
+    if (!current.context) return;
+    setDialog({ type: 'carry' });
+  }, []);
+
+  const requestBranches = useCallback(() => {
+    const current = stateRef.current;
+    if (current.candidate || current.templateDraft) {
+      current.showToast('请先完成或取消当前操作，再管理分支', 'error');
+      return;
+    }
+    if (!current.series) return;
+    setDialog({ type: 'branches' });
   }, []);
 
   // Global keyboard shortcuts. Dialogs handle their own Escape/Tab.
@@ -114,6 +196,16 @@ export default function App() {
           canvasRef.current?.actualSize();
           return;
         }
+        if (
+          lower === 'z' &&
+          !shift &&
+          s.templateDraft &&
+          s.templateDraft.stage === 'contour'
+        ) {
+          event.preventDefault();
+          s.popDraftPoint();
+          return;
+        }
         return;
       }
       if (event.altKey) return;
@@ -129,6 +221,12 @@ export default function App() {
       }
 
       if (key === 'Escape') {
+        if (s.templateDraft) {
+          event.preventDefault();
+          if (s.templateDraft.stage === 'ready') s.rewindDraftToEndplate();
+          else s.cancelTemplateDraft(true);
+          return;
+        }
         if (s.candidate) {
           event.preventDefault();
           s.cancelCandidate(true);
@@ -159,6 +257,32 @@ export default function App() {
       if (lower === 'm') {
         event.preventDefault();
         requestMissing();
+        return;
+      }
+
+      const draft = s.templateDraft;
+      if (draft) {
+        if (key === 'Enter') {
+          event.preventDefault();
+          if (draft.stage === 'contour') s.closeDraftContour();
+          else if (draft.stage === 'ready') void s.saveTemplateDraft();
+          return;
+        }
+        if (key === 'Backspace') {
+          event.preventDefault();
+          if (draft.stage === 'contour') s.popDraftPoint();
+          return;
+        }
+        if (lower === 'f') {
+          event.preventDefault();
+          s.flipAction();
+          return;
+        }
+        if (key === 'Tab' || lower === 'x') {
+          event.preventDefault();
+          s.toggleDraftArcLong();
+          return;
+        }
         return;
       }
 
@@ -383,35 +507,64 @@ export default function App() {
 
   const hasFrame = Boolean(state.subject && state.series && state.frame);
   const candidateActive = Boolean(state.candidate);
+  const templateDraft = state.templateDraft;
+  const templateActive = Boolean(templateDraft);
   const selectedDraft = Boolean(
     state.selectedMeasurement?.review_state === 'draft' ||
       state.selectedMissing?.review_state === 'draft',
   );
   const busy = Boolean(state.busy);
   const canPlaceTemplate = Boolean(
-    hasFrame && state.activeTemplate && !candidateActive && !busy,
+    hasFrame && state.activeTemplate && !candidateActive && !templateActive && !busy,
   );
   const canSaveDraft = Boolean(state.candidate) && !busy;
   const canConfirmAny = !busy && Boolean(state.candidate || selectedDraft);
   const canConfirmFrame =
-    !busy && !candidateActive && state.stats.drafts > 0;
+    !busy && !candidateActive && !templateActive && state.stats.drafts > 0;
   const canDelete =
     !busy &&
     !candidateActive &&
+    !templateActive &&
     Boolean(state.selectedMeasurement || state.selectedMissing);
-  const canMissing = !busy && !candidateActive && Boolean(state.context);
+  const canMissing =
+    !busy && !candidateActive && !templateActive && Boolean(state.context);
   const canEdit =
-    !busy && !candidateActive && Boolean(state.selectedMeasurement);
+    !busy && !candidateActive && !templateActive && Boolean(state.selectedMeasurement);
   const canFlip =
     !busy &&
     Boolean(
       state.candidate ||
+        templateDraft ||
         (state.selectedMeasurement &&
           (state.selectedMeasurement.direction_status == null ||
             state.selectedMeasurement.direction_status === 'measured')),
     );
+  const canSaveTemplate = Boolean(
+    templateDraft &&
+      templateDraft.closed &&
+      templateDraft.stage === 'ready' &&
+      templateDraft.arcStart !== null &&
+      templateDraft.arcEnd !== null &&
+      templateDraft.arcStart !== templateDraft.arcEnd,
+  );
+  const canToggleArcLong = Boolean(
+    templateDraft &&
+      templateDraft.arcStart !== null &&
+      templateDraft.arcEnd !== null,
+  );
+  const workflowLocked =
+    busy || candidateActive || templateActive || Boolean(state.activeRepeat);
+  const canBatch = !workflowLocked && hasFrame && Boolean(state.context);
+  const canCarry = !workflowLocked && hasFrame && Boolean(state.context);
 
-  const dialogVertebra = dialog && dialog.type !== 'shortcuts' ? dialog.vertebra : null;
+  const dialogVertebra =
+    dialog &&
+    (dialog.type === 'missing' ||
+      dialog.type === 'delete' ||
+      dialog.type === 'deleteTemplate' ||
+      dialog.type === 'batch')
+      ? dialog.vertebra
+      : null;
   const dialogMeasurement =
     dialogVertebra && state.context
       ? state.context.frame_detail?.vertebrae?.[dialogVertebra] ?? null
@@ -426,7 +579,11 @@ export default function App() {
       <Titlebar
         contextText={contextText}
         status={frameStatus}
+        repeatActive={state.activeRepeat}
         onOpenShortcuts={() => setDialog({ type: 'shortcuts' })}
+        onOpenRepeats={() => setDialog({ type: 'repeats' })}
+        onOpenQc={() => setDialog({ type: 'qc' })}
+        onOpenExport={() => setDialog({ type: 'export' })}
       />
       <Toolbar
         hasFrame={hasFrame}
@@ -434,9 +591,12 @@ export default function App() {
         onSelectVertebra={state.selectVertebra}
         templateSet={state.templateSet}
         recordedSet={state.recordedSet}
-        candidateActive={candidateActive}
-        candidateVertebra={state.candidate?.vertebra ?? null}
+        candidateActive={candidateActive || templateActive}
+        candidateVertebra={state.candidate?.vertebra ?? templateDraft?.vertebra ?? null}
+        templateDraft={templateDraft}
         hasTemplate={Boolean(state.activeTemplate)}
+        canSaveTemplate={canSaveTemplate}
+        canToggleArcLong={canToggleArcLong}
         canSaveDraft={canSaveDraft}
         canConfirm={canConfirmAny}
         canDelete={canDelete}
@@ -444,6 +604,10 @@ export default function App() {
         canFlip={canFlip}
         busy={state.busy}
         onPlaceTemplate={state.enterPlacement}
+        onNewTemplate={() => state.startNewTemplate()}
+        onSaveTemplate={() => void state.saveTemplateDraft()}
+        onCancelDraft={() => state.cancelTemplateDraft(true)}
+        onToggleArcLong={state.toggleDraftArcLong}
         onCancelCandidate={() => state.cancelCandidate(true)}
         onFlip={state.flipAction}
         invert={state.invert}
@@ -496,6 +660,8 @@ export default function App() {
             crosshair={state.crosshair}
             labelMode={state.labelMode}
             candidate={state.candidate}
+            templateDraft={templateDraft}
+            activeRepeat={state.activeRepeat}
             imageNonce={state.imageNonce}
             contextLoading={state.contextLoading}
             contextError={state.contextError}
@@ -508,6 +674,12 @@ export default function App() {
             onCandidateTransform={state.updateCandidateTransform}
             onCandidateStage={state.updateCandidateStage}
             onZoomChange={setZoom}
+            onDraftAddPoint={state.addDraftPoint}
+            onDraftCloseContour={state.closeDraftContour}
+            onDraftDragVertex={state.dragDraftVertex}
+            onDraftInsertVertex={state.insertDraftVertex}
+            onDraftDeleteVertex={state.deleteDraftVertex}
+            onDraftPickArcVertex={state.pickDraftArcVertex}
           />
         </main>
 
@@ -539,6 +711,20 @@ export default function App() {
           onConfirmFrame={() => void state.confirmFrame()}
           onDelete={requestDelete}
           onMissing={requestMissing}
+          templateDraft={templateDraft}
+          templateDraftGeometry={state.templateDraftGeometry}
+          onNewTemplate={() => state.startNewTemplate()}
+          onEditTemplate={() => void state.editActiveTemplate()}
+          onDeleteTemplate={requestDeleteTemplate}
+          onToggleDraftArc={state.toggleDraftArcLong}
+          onRewindDraft={state.rewindDraftToEndplate}
+          onSaveTemplate={() => void state.saveTemplateDraft()}
+          onCancelDraft={() => state.cancelTemplateDraft(true)}
+          canSaveTemplate={canSaveTemplate}
+          canBatch={canBatch}
+          canCarry={canCarry}
+          onBatchApply={requestBatch}
+          onCarryPrevious={requestCarry}
         />
       </div>
 
@@ -549,7 +735,10 @@ export default function App() {
           frames={state.frames}
           currentFrame={state.frame}
           context={state.context}
+          branches={state.branches}
+          activeRepeat={state.activeRepeat}
           onSelectFrame={state.selectFrame}
+          onManageBranches={requestBranches}
         />
       ) : null}
 
@@ -581,6 +770,107 @@ export default function App() {
             setDialog(null);
             void state.deleteSelected();
           }}
+        />
+      ) : null}
+
+      {dialog?.type === 'deleteTemplate' ? (
+        <ConfirmDialog
+          title={`删除 ${dialog.vertebra} 模板变体？`}
+          message={`将删除来源为 ${dialog.sourceImage} 的活动模板变体；其他来源的模板会保留，已标注帧不受影响。`}
+          confirmLabel="删除模板"
+          danger
+          onCancel={() => setDialog(null)}
+          onConfirm={() => {
+            const target = dialog.vertebra;
+            const source = dialog.sourceImage;
+            setDialog(null);
+            void state.deleteTemplateVariant(target, source);
+          }}
+        />
+      ) : null}
+
+      {dialog?.type === 'batch' ? (
+        <BatchDialog
+          vertebra={dialog.vertebra}
+          onClose={() => setDialog(null)}
+          onSubmit={(count) => state.batchApply(dialog.vertebra, count)}
+        />
+      ) : null}
+
+      {dialog?.type === 'carry' ? (
+        <ConfirmDialog
+          title="沿用上一帧标注？"
+          message="将上一帧的全部椎体标注复制到当前帧作为草稿，仅填充当前帧未记录的椎体。"
+          confirmLabel="沿用"
+          onCancel={() => setDialog(null)}
+          onConfirm={() => {
+            setDialog(null);
+            void state.carryPrevious();
+          }}
+        />
+      ) : null}
+
+      {dialog?.type === 'branches' && state.subject && state.series ? (
+        <BranchesDialog
+          subject={state.subject}
+          series={state.series}
+          branches={state.branches}
+          frames={state.frames}
+          currentFrame={state.frame}
+          onClose={() => setDialog(null)}
+          onRefresh={state.refreshBranches}
+          onSave={state.saveBranch}
+          onDelete={state.deleteBranch}
+          onJump={(frameName) => state.selectFrame(frameName)}
+        />
+      ) : null}
+
+      {dialog?.type === 'qc' && state.subject ? (
+        <QcDialog
+          subject={state.subject}
+          onClose={() => setDialog(null)}
+          loadIssues={state.runQc}
+          onJump={(issue) => void state.jumpToQcIssue(issue)}
+        />
+      ) : null}
+
+      {dialog?.type === 'export' && state.subject ? (
+        <ExportDialog
+          subject={state.subject}
+          onClose={() => setDialog(null)}
+          onExport={state.exportData}
+        />
+      ) : null}
+
+      {dialog?.type === 'repeats' && state.subject ? (
+        <RepeatsDialog
+          frameLabel={`${state.subject} · ${state.series ?? ''} · ${state.frame ?? ''}`}
+          activeRepeat={state.activeRepeat}
+          repeatIds={state.repeatIds}
+          onClose={() => setDialog(null)}
+          onSwitch={state.selectRepeat}
+          onStart={state.startRepeat}
+          onRefresh={state.refreshRepeatIds}
+          onOpenCompare={(repeat) => setDialog({ type: 'repeatCompare', repeat })}
+          onOpenAggregate={() => setDialog({ type: 'repeatAggregate' })}
+        />
+      ) : null}
+
+      {dialog?.type === 'repeatCompare' ? (
+        <RepeatCompareDialog
+          frameLabel={`${state.subject ?? ''} · ${state.series ?? ''} · ${state.frame ?? ''}`}
+          repeatIds={state.repeatIds}
+          initialRepeat={dialog.repeat}
+          onClose={() => setDialog(null)}
+          onLoad={state.getRepeatCompare}
+        />
+      ) : null}
+
+      {dialog?.type === 'repeatAggregate' && state.subject ? (
+        <RepeatAggregateDialog
+          subject={state.subject}
+          onClose={() => setDialog(null)}
+          onLoad={state.getRepeatAggregate}
         />
       ) : null}
 

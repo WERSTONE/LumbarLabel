@@ -280,3 +280,228 @@ export function fmtSigned(value: number, digits = 1): string {
 export function fmtLambda(value: number): string {
   return `×${Number(value).toFixed(3)}`;
 }
+
+// ---------------------------------------------------------------------------
+// Template authoring helpers
+// ---------------------------------------------------------------------------
+
+/** Ordered contour indices from a to b along the polygon boundary. */
+export function arcIndices(
+  points: readonly Point[],
+  a: number,
+  b: number,
+  long = false,
+): number[] {
+  const n = points.length;
+  if (n < 2) return [];
+  const start = ((Math.trunc(a) % n) + n) % n;
+  const end = ((Math.trunc(b) % n) + n) % n;
+  const forwardCount = ((end - start) % n + n) % n;
+  const backwardCount = ((start - end) % n + n) % n;
+  const forward: number[] = [];
+  for (let k = 0; k <= forwardCount; k += 1) forward.push((start + k) % n);
+  const backward: number[] = [];
+  for (let k = 0; k <= backwardCount; k += 1) backward.push(((start - k) % n + n) % n);
+  const lengthOf = (indices: number[]): number => {
+    let total = 0;
+    for (let i = 1; i < indices.length; i += 1) {
+      const p = points[indices[i - 1]];
+      const q = points[indices[i]];
+      total += Math.hypot(q[0] - p[0], q[1] - p[1]);
+    }
+    return total;
+  };
+  const shorter = lengthOf(forward) <= lengthOf(backward) ? forward : backward;
+  const chosen = long ? (shorter === forward ? backward : forward) : shorter;
+  return chosen;
+}
+
+export function arcPoints(points: readonly Point[], indices: readonly number[]): Point[] {
+  return indices.map((index) => points[index]).filter((point): point is Point => Boolean(point));
+}
+
+export interface LineFitResult {
+  center: Point;
+  angleDeg: number;
+  rms: number;
+  span: number;
+}
+
+/** Total-least-squares (PCA) line fit. Mirrors geometry.fit_line for endplate previews. */
+export function fitLine(points: readonly Point[]): LineFitResult | null {
+  if (points.length < 2) return null;
+  let cx = 0;
+  let cy = 0;
+  for (const [x, y] of points) {
+    cx += x;
+    cy += y;
+  }
+  cx /= points.length;
+  cy /= points.length;
+  let sxx = 0;
+  let sxy = 0;
+  let syy = 0;
+  let distinct = false;
+  for (const [x, y] of points) {
+    const dx = x - cx;
+    const dy = y - cy;
+    sxx += dx * dx;
+    sxy += dx * dy;
+    syy += dy * dy;
+    if (Math.hypot(dx, dy) > 1e-9) distinct = true;
+  }
+  if (!distinct || sxx + syy < 1e-12) return null;
+  const theta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  const ux = Math.cos(theta);
+  const uy = Math.sin(theta);
+  const nx = -uy;
+  const ny = ux;
+  let minProj = Infinity;
+  let maxProj = -Infinity;
+  let residSum = 0;
+  for (const [x, y] of points) {
+    const dx = x - cx;
+    const dy = y - cy;
+    const proj = dx * ux + dy * uy;
+    if (proj < minProj) minProj = proj;
+    if (proj > maxProj) maxProj = proj;
+    const resid = dx * nx + dy * ny;
+    residSum += resid * resid;
+  }
+  return {
+    center: [cx, cy],
+    angleDeg: wrapDeg(theta * RAD),
+    rms: Math.sqrt(residSum / points.length),
+    span: maxProj - minProj,
+  };
+}
+
+export interface DraftGeometryInput {
+  contour: readonly Point[];
+  closed?: boolean;
+  arcStart: number | null;
+  arcEnd: number | null;
+  arcLong?: boolean;
+  sign?: number;
+}
+
+export interface DraftArcGeometry {
+  indices: number[];
+  points: Point[];
+  angle_deg: number;
+  rms_px: number;
+  span_px: number;
+  center: Point;
+}
+
+export interface TemplateDraftGeometry {
+  area_px2: number;
+  centroid: Point | null;
+  arc: DraftArcGeometry | null;
+  angle_deg: number | null;
+  directed_angle_deg: number | null;
+  sign: number;
+}
+
+export function buildTemplateDraftGeometry(
+  draft: DraftGeometryInput,
+): TemplateDraftGeometry {
+  const contour = draft.contour.map((point): Point => [point[0], point[1]]);
+  const hasPolygon = contour.length >= 3;
+  const area = hasPolygon ? polygonArea(contour) : 0;
+  let centroid: Point | null = null;
+  if (contour.length > 0) {
+    if (hasPolygon) {
+      centroid = polygonCentroid(contour);
+    } else {
+      let sx = 0;
+      let sy = 0;
+      for (const [x, y] of contour) {
+        sx += x;
+        sy += y;
+      }
+      centroid = [sx / contour.length, sy / contour.length];
+    }
+  }
+  let arc: DraftArcGeometry | null = null;
+  if (
+    draft.closed &&
+    draft.arcStart !== null &&
+    draft.arcEnd !== null &&
+    draft.arcStart !== draft.arcEnd &&
+    contour.length >= 2
+  ) {
+    const indices = arcIndices(contour, draft.arcStart, draft.arcEnd, Boolean(draft.arcLong));
+    const points = arcPoints(contour, indices);
+    const fit = fitLine(points);
+    if (fit) {
+      arc = {
+        indices,
+        points,
+        angle_deg: fit.angleDeg,
+        rms_px: fit.rms,
+        span_px: fit.span,
+        center: fit.center,
+      };
+    }
+  }
+  const sign = Number(draft.sign ?? 1) < 0 ? -1 : 1;
+  return {
+    area_px2: area,
+    centroid,
+    arc,
+    angle_deg: arc ? arc.angle_deg : null,
+    directed_angle_deg: arc ? directedAngleDeg(arc.angle_deg, sign) : null,
+    sign,
+  };
+}
+
+export function nearestVertexIndex(
+  points: readonly Point[],
+  point: Point,
+): { index: number; distance: number } | null {
+  if (points.length === 0) return null;
+  let best = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < points.length; i += 1) {
+    const dist = Math.hypot(points[i][0] - point[0], points[i][1] - point[1]);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = i;
+    }
+  }
+  return { index: best, distance: bestDist };
+}
+
+export interface NearestEdgeResult {
+  /** Edge starting vertex index (edge runs from index to (index + 1) % n). */
+  index: number;
+  point: Point;
+  distance: number;
+}
+
+export function nearestEdgePoint(
+  points: readonly Point[],
+  point: Point,
+  closed = true,
+): NearestEdgeResult | null {
+  const n = points.length;
+  if (n < 2) return null;
+  const edgeCount = closed ? n : n - 1;
+  let best: NearestEdgeResult | null = null;
+  for (let i = 0; i < edgeCount; i += 1) {
+    const a = points[i];
+    const b = points[(i + 1) % n];
+    const vx = b[0] - a[0];
+    const vy = b[1] - a[1];
+    const lenSq = vx * vx + vy * vy;
+    let t = lenSq > 1e-12 ? ((point[0] - a[0]) * vx + (point[1] - a[1]) * vy) / lenSq : 0;
+    t = clamp(t, 0, 1);
+    const projected: Point = [a[0] + vx * t, a[1] + vy * t];
+    const distance = Math.hypot(point[0] - projected[0], point[1] - projected[1]);
+    if (!best || distance < best.distance) {
+      best = { index: i, point: projected, distance };
+    }
+  }
+  return best;
+}

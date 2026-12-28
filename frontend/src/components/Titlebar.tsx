@@ -7,7 +7,11 @@ import { Icon } from './Icons';
 interface TitlebarProps {
   contextText: string;
   status?: FrameStatus | null;
+  repeatActive?: string | null;
   onOpenShortcuts?: () => void;
+  onOpenRepeats?: () => void;
+  onOpenQc?: () => void;
+  onOpenExport?: () => void;
 }
 
 async function currentWindow() {
@@ -15,7 +19,15 @@ async function currentWindow() {
   return mod.getCurrentWindow();
 }
 
-export function Titlebar({ contextText, status, onOpenShortcuts }: TitlebarProps) {
+export function Titlebar({
+  contextText,
+  status,
+  repeatActive,
+  onOpenShortcuts,
+  onOpenRepeats,
+  onOpenQc,
+  onOpenExport,
+}: TitlebarProps) {
   const tauri = isTauriRuntime();
 
   const trafficAction = async (action: 'close' | 'minimize' | 'maximize') => {
@@ -107,6 +119,43 @@ export function Titlebar({ contextText, status, onOpenShortcuts }: TitlebarProps
       </div>
 
       <div className="titlebar-right">
+        {onOpenRepeats ? (
+          <button
+            type="button"
+            className={`titlebar-repeat-btn ${repeatActive ? 'is-active' : ''}`}
+            data-no-drag
+            aria-label={repeatActive ? `盲标 ${repeatActive}` : '盲标重复性'}
+            title="盲标 / 重复性管理"
+            onClick={onOpenRepeats}
+          >
+            <Icon name="layers" size={14} />
+            <span>{repeatActive ? `盲标 ${repeatActive}` : '盲标'}</span>
+          </button>
+        ) : null}
+        {onOpenExport ? (
+          <button
+            type="button"
+            className="icon-btn titlebar-help"
+            data-no-drag
+            aria-label="导出结果"
+            title="导出结果（CSV / LabelMe / 分支 / 全部）"
+            onClick={onOpenExport}
+          >
+            <Icon name="download" size={15} />
+          </button>
+        ) : null}
+        {onOpenQc ? (
+          <button
+            type="button"
+            className="icon-btn titlebar-help"
+            data-no-drag
+            aria-label="可疑帧检查"
+            title="可疑帧检查（QC）"
+            onClick={onOpenQc}
+          >
+            <Icon name="qc" size={15} />
+          </button>
+        ) : null}
         {onOpenShortcuts ? (
           <button
             type="button"

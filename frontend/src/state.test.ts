@@ -4,6 +4,13 @@ import {
   branchColor,
   branchLabel,
   filterFrames,
+  formatQcValue,
+  nextRepeatId,
+  normalizeBranches,
+  normalizeRepeatIds,
+  parseTemplateSource,
+  qcKindLabel,
+  templateArcEndpoints,
   frameStats,
   isTemplateMismatch,
   normalizeContext,
@@ -274,5 +281,89 @@ describe('frame transforms and stats', () => {
     expect(stats.drafts).toBe(1);
     expect(stats.unrecorded).toEqual(['L4', 'L5', 'S1']);
     expect(frameStats(null).recorded).toBe(0);
+  });
+});
+
+describe('phase 2 helpers', () => {
+  it('parses template source paths into series/frame', () => {
+    expect(parseTemplateSource('高剂量X线/R01.jpg')).toEqual({
+      series: '高剂量X线',
+      frame: 'R01.jpg',
+    });
+    expect(parseTemplateSource('D:/x/high_dose/R01.jpg')).toEqual({
+      series: 'D:/x/high_dose',
+      frame: 'R01.jpg',
+    });
+    expect(parseTemplateSource('R01.jpg')).toEqual({ series: null, frame: 'R01.jpg' });
+  });
+
+  it('recovers template arc endpoints and long-arc flag', () => {
+    const template = makeTemplate({
+      contour: [
+        [0, 0],
+        [10, 0],
+        [10, 10],
+        [0, 10],
+      ],
+      endplate: {
+        angle_deg: 0,
+        sign: 1,
+        arc_indices: [0, 3, 2],
+        arc_points: [
+          [0, 0],
+          [0, 10],
+          [10, 10],
+        ],
+      },
+    });
+    expect(templateArcEndpoints(template)).toEqual({ start: 0, end: 2, long: true });
+    const shortTemplate = makeTemplate({
+      contour: template.contour,
+      endplate: {
+        angle_deg: 0,
+        sign: 1,
+        arc_indices: [0, 1, 2],
+        arc_points: template.endplate!.arc_points,
+      },
+    });
+    expect(templateArcEndpoints(shortTemplate)).toEqual({ start: 0, end: 2, long: false });
+    expect(templateArcEndpoints(makeTemplate({ endplate: undefined }))).toBeNull();
+  });
+
+  it('normalizes repeat ids, branches and next repeat id', () => {
+    expect(normalizeRepeatIds(['R2', ' R3 ', '', 4, 'R2'])).toEqual(['R2', 'R3']);
+    expect(nextRepeatId([])).toBe('R2');
+    expect(nextRepeatId(['R2', 'R4'])).toBe('R5');
+    const branches = normalizeBranches([
+      { action: 'flexion', phase: 'outbound', start: 'f1', end: 'f5', label: '前屈去程' },
+      null,
+      { start: 'f2' },
+    ]);
+    expect(branches).toHaveLength(2);
+    expect(branches[0].label).toBe('前屈去程');
+    expect(branches[1]).toMatchObject({ action: 'other', phase: 'whole', start: 'f2', end: '' });
+  });
+
+  it('normalizes context repeat metadata', () => {
+    const context = normalizeContext(
+      makeContext({
+        active_repeat: 'R2',
+        repeat_ids: ['R2', 'R3'],
+      }),
+    );
+    expect(context.active_repeat).toBe('R2');
+    expect(context.repeat_ids).toEqual(['R2', 'R3']);
+    const plain = normalizeContext(makeContext());
+    expect(plain.active_repeat).toBeNull();
+    expect(plain.repeat_ids).toEqual([]);
+  });
+
+  it('formats QC values by issue kind', () => {
+    expect(qcKindLabel('angle_jump')).toBe('角度跳变');
+    expect(formatQcValue({ kind: 'angle_jump', value: 12.34 })).toBe('12.3°');
+    expect(formatQcValue({ kind: 'centroid_shift', value: 41.6 })).toBe('42 px');
+    expect(formatQcValue({ kind: 'lambda_jump', value: 1.2 })).toBe('×1.200');
+    expect(formatQcValue({ kind: 'low_edge_score', value: 0.123 })).toBe('0.12');
+    expect(formatQcValue({ kind: 'sign_flip', value: 180 })).toBe('反向');
   });
 });

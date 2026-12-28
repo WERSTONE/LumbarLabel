@@ -1,43 +1,69 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
+  batchApplyMeasurements,
+  carryPreviousFrame,
+  clearMissing as clearMissingApi,
   confirmMeasurements,
+  createTemplate,
+  deleteBranch as deleteBranchApi,
   deleteMeasurement,
+  deleteTemplate as deleteTemplateApi,
+  downloadExport,
   errorMessage,
+  fetchBranches,
   fetchContext,
   fetchFrames,
+  fetchQc,
+  fetchRepeatAggregate,
+  fetchRepeatCompare,
+  fetchRepeats,
   fetchSeries,
   fetchSubjects,
   markMissing,
+  saveBranch as saveBranchApi,
   saveMeasurement,
   trySelectTemplate,
 } from '../api/client';
 import {
+  VERTEBRAE,
+  type BranchRecord,
   type ContextResponse,
+  type ExportFormat,
   type FrameInfo,
   type FrameStatus,
   type Measurement,
   type MissingRecord,
+  type Point,
+  type QCIssue,
+  type RepeatAggregateResponse,
+  type RepeatCompareResponse,
   type SeriesInfo,
   type SubjectSummary,
   type TemplateVariant,
   type Transform,
   type Vertebra,
 } from '../api/types';
+import { buildTemplateDraftGeometry } from '../geometry';
 import {
   isTemplateMismatch,
   frameStats,
+  normalizeBranches,
   normalizeContext,
+  normalizeRepeatIds,
   normalizeSourcePath,
+  parseTemplateSource,
   resolveTemplateVariant,
+  templateArcEndpoints,
   updateFrameStatus,
   variantLabel,
   type Candidate,
   type LabelMode,
   type TemplateChoice,
+  type TemplateDraft,
 } from '../state';
 
-export type { Candidate, LabelMode, TemplateChoice };
+export type { Candidate, LabelMode, TemplateChoice, TemplateDraft };
 export type AppPhase = 'booting' | 'ready' | 'empty' | 'boot-error';
 export type ToastTone = 'info' | 'success' | 'error';
 
@@ -128,6 +154,12 @@ function frameSignatureHas(
   return Boolean(detail.vertebrae?.[vertebra] || detail.missing?.[vertebra]);
 }
 
+function countOf(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (Array.isArray(value)) return value.length;
+  return null;
+}
+
 export function useAppState() {
   const [subjects, setSubjects] = useState<SubjectSummary[]>([]);
   const [subject, setSubject] = useState<string | null>(null);
@@ -156,6 +188,10 @@ export function useAppState() {
   const [toast, setToast] = useState<ToastState | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [imageNonce, setImageNonce] = useState(0);
+  const [templateDraft, setTemplateDraft] = useState<TemplateDraft | null>(null);
+  const [activeRepeat, setActiveRepeat] = useState<string | null>(null);
+  const [repeatIds, setRepeatIds] = useState<string[]>([]);
+  const [branches, setBranches] = useState<BranchRecord[]>([]);
 
   // Refs mirror state for async actions and request guards.
   const subjectRef = useRef<string | null>(subject);
@@ -174,6 +210,10 @@ export function useAppState() {
   const contextTokenRef = useRef(0);
   const toastIdRef = useRef(0);
   const lastTransformsRef = useRef<Map<string, Transform>>(new Map());
+  const templateDraftRef = useRef<TemplateDraft | null>(templateDraft);
+  const activeRepeatRef = useRef<string | null>(activeRepeat);
+  const repeatIdsRef = useRef<string[]>(repeatIds);
+  const branchesRef = useRef<BranchRecord[]>(branches);
 
   subjectRef.current = subject;
   seriesRef.current = series;
@@ -185,6 +225,10 @@ export function useAppState() {
   candidateRef.current = candidate;
   templateChoicesRef.current = templateChoices;
   busyRef.current = busy;
+  templateDraftRef.current = templateDraft;
+  activeRepeatRef.current = activeRepeat;
+  repeatIdsRef.current = repeatIds;
+  branchesRef.current = branches;
 
   const showToast = useCallback((message: string, tone: ToastTone = 'info') => {
     const id = toastIdRef.current + 1;
@@ -222,6 +266,25 @@ export function useAppState() {
     setCandidate(next);
   }, []);
 
+  const applyTemplateDraft = useCallback((next: TemplateDraft | null) => {
+    templateDraftRef.current = next;
+    setTemplateDraft(next);
+  }, []);
+
+  const setRepeatState = useCallback((next: string | null) => {
+    activeRepeatRef.current = next;
+    setActiveRepeat(next);
+  }, []);
+
+  const setRepeatIdsBoth = useCallback((ids: string[]) => {
+    repeatIdsRef.current = ids;
+    setRepeatIds(ids);
+  }, []);
+
+  const applyBranches = useCallback((raw: unknown) => {
+    setBranches(normalizeBranches(raw));
+  }, []);
+
   const setSelection = useCallback((value: Vertebra | null) => {
     selectedRef.current = value;
     setSelected(value);
@@ -241,10 +304,12 @@ export function useAppState() {
       subjectName: string,
       seriesName: string,
       frameName: string,
-      options?: { preserveSelection?: boolean },
+      options?: { preserveSelection?: boolean; repeat?: string | null },
     ): Promise<ContextResponse | null> => {
       const token = contextTokenRef.current + 1;
       contextTokenRef.current = token;
+      const repeat =
+        options && 'repeat' in options ? options.repeat : activeRepeatRef.current;
       setContextLoading(true);
       setContextError(null);
       try {
@@ -252,15 +317,24 @@ export function useAppState() {
           subject: subjectName,
           series: seriesName,
           frame: frameName,
+          repeat: repeat || undefined,
         });
         if (token !== contextTokenRef.current) return null;
         const normalized = normalizeContext(raw);
         contextRef.current = normalized;
         setContext(normalized);
         setContextLoading(false);
-        setFrames((previous) =>
-          updateFrameStatus(previous, frameName, normalized.frame_status),
-        );
+        const normalizedRepeatIds = normalizeRepeatIds(normalized.repeat_ids);
+        if (repeat && !normalizedRepeatIds.includes(repeat)) {
+          normalizedRepeatIds.push(repeat);
+        }
+        setRepeatIdsBoth(normalizedRepeatIds);
+        applyBranches(normalized.branches ?? []);
+        if (!repeat) {
+          setFrames((previous) =>
+            updateFrameStatus(previous, frameName, normalized.frame_status),
+          );
+        }
         if (!options?.preserveSelection) {
           selectedRef.current = null;
           setSelected(null);
@@ -282,7 +356,7 @@ export function useAppState() {
         return null;
       }
     },
-    [],
+    [applyBranches, setRepeatIdsBoth],
   );
 
   const clearOpenFrame = useCallback(() => {
@@ -307,6 +381,10 @@ export function useAppState() {
       setFrames([]);
       clearOpenFrame();
       applyCandidate(null);
+      applyTemplateDraft(null);
+      setRepeatState(null);
+      setRepeatIdsBoth([]);
+      setBranches([]);
       try {
         const response = await fetchFrames({
           subject: subjectName,
@@ -330,7 +408,7 @@ export function useAppState() {
         setFramesError(errorMessage(error));
       }
     },
-    [applyCandidate, clearOpenFrame, loadContextFor],
+    [applyBranches, applyCandidate, applyTemplateDraft, clearOpenFrame, loadContextFor, setRepeatIdsBoth, setRepeatState],
   );
 
   const openSubject = useCallback(
@@ -460,11 +538,92 @@ export function useAppState() {
     [loadContextFor],
   );
 
+  const openSeriesFrame = useCallback(
+    async (seriesName: string, frameName: string): Promise<ContextResponse | null> => {
+      const subjectName = subjectRef.current;
+      if (!subjectName) return null;
+      const seriesChanged = seriesName !== seriesRef.current;
+      framesTokenRef.current += 1;
+      contextTokenRef.current += 1;
+      applyCandidate(null);
+      applyTemplateDraft(null);
+      setRepeatState(null);
+      setContextError(null);
+      if (seriesChanged) {
+        const token = framesTokenRef.current;
+        seriesRef.current = seriesName;
+        setSeries(seriesName);
+        frameRef.current = null;
+        setFrame(null);
+        contextRef.current = null;
+        setContext(null);
+        selectedRef.current = null;
+        setSelected(null);
+        setContextLoading(false);
+        framesRef.current = [];
+        setFrames([]);
+        setFramesLoading(true);
+        setFramesError(null);
+        try {
+          const response = await fetchFrames({
+            subject: subjectName,
+            series: seriesName,
+            offset: 0,
+            limit: 5000,
+          });
+          if (token !== framesTokenRef.current) return null;
+          const list = normalizeFrameList(response.frames);
+          framesRef.current = list;
+          setFrames(list);
+          setFramesLoading(false);
+          if (!list.some((item) => item.name === frameName)) return null;
+          frameRef.current = frameName;
+          setFrame(frameName);
+          return await loadContextFor(subjectName, seriesName, frameName, {
+            repeat: null,
+            preserveSelection: false,
+          });
+        } catch (error) {
+          if (token !== framesTokenRef.current) return null;
+          setFramesLoading(false);
+          setFramesError(errorMessage(error));
+          return null;
+        }
+      }
+      const currentFrames = framesRef.current;
+      const exists =
+        currentFrames.length === 0 ||
+        currentFrames.some((item) => item.name === frameName || item.stem === frameName);
+      if (!exists) return null;
+      frameRef.current = frameName;
+      setFrame(frameName);
+      contextRef.current = null;
+      setContext(null);
+      setContextLoading(false);
+      selectedRef.current = null;
+      setSelected(null);
+      return await loadContextFor(subjectName, seriesName, frameName, {
+        repeat: null,
+        preserveSelection: false,
+      });
+    },
+    [
+      applyCandidate,
+      applyTemplateDraft,
+      loadContextFor,
+      setRepeatState,
+    ],
+  );
+
   const selectSubject = useCallback(
     (name: string) => {
       if (name === subjectRef.current) return;
       if (candidateRef.current) {
         showToast('请先确认或按 Esc 取消当前操作，再切换对象', 'error');
+        return;
+      }
+      if (templateDraftRef.current) {
+        showToast('请先保存或取消模板编辑，再切换对象', 'error');
         return;
       }
       if (busyRef.current) return;
@@ -482,6 +641,10 @@ export function useAppState() {
         showToast('请先确认或按 Esc 取消当前操作，再切换序列', 'error');
         return;
       }
+      if (templateDraftRef.current) {
+        showToast('请先保存或取消模板编辑，再切换序列', 'error');
+        return;
+      }
       if (busyRef.current) return;
       seriesRef.current = name;
       setSeries(name);
@@ -497,6 +660,10 @@ export function useAppState() {
       if (!subjectName || !seriesName) return;
       if (candidateRef.current) {
         showToast('请先确认或按 Esc 取消当前操作，再切换帧', 'error');
+        return;
+      }
+      if (templateDraftRef.current) {
+        showToast('请先保存或取消模板编辑，再切换帧', 'error');
         return;
       }
       if (busyRef.current) return;
@@ -517,6 +684,10 @@ export function useAppState() {
     (delta: number) => {
       if (candidateRef.current) {
         showToast('请先确认或按 Esc 取消当前操作，再切换帧', 'error');
+        return;
+      }
+      if (templateDraftRef.current) {
+        showToast('请先保存或取消模板编辑，再切换帧', 'error');
         return;
       }
       if (busyRef.current) return;
@@ -551,6 +722,12 @@ export function useAppState() {
         }
         return;
       }
+      if (templateDraftRef.current) {
+        if (templateDraftRef.current.vertebra !== next) {
+          showToast('请先保存或取消模板编辑，再切换椎体', 'error');
+        }
+        return;
+      }
       setActiveVertebra(next);
       const ctxData = contextRef.current;
       if (ctxData && frameSignatureHas(ctxData.frame_detail, next)) {
@@ -564,6 +741,10 @@ export function useAppState() {
     (next: Vertebra) => {
       if (candidateRef.current) {
         showToast('请先确认或按 Esc 取消当前操作，再切换选择', 'error');
+        return;
+      }
+      if (templateDraftRef.current) {
+        showToast('请先保存或取消模板编辑，再切换选择', 'error');
         return;
       }
       setActiveVertebra(next);
@@ -609,6 +790,10 @@ export function useAppState() {
       return;
     }
     if (candidateRef.current) return;
+    if (templateDraftRef.current) {
+      showToast('请先保存或取消模板编辑，再放置模板', 'error');
+      return;
+    }
     const level = vertebraRef.current;
     const variants = ctxData.templates?.[level] ?? [];
     const template = resolveTemplateVariant(variants, templateChoicesRef.current[level]);
@@ -640,6 +825,10 @@ export function useAppState() {
       const ctxData = contextRef.current;
       if (!ctxData || !frameRef.current) return;
       if (candidateRef.current) return;
+      if (templateDraftRef.current) {
+        showToast('请先保存或取消模板编辑，再编辑标注', 'error');
+        return;
+      }
       const level = explicitVertebra ?? selectedRef.current;
       if (!level) {
         showToast('请先在表格或画布上选择一个已标注椎体', 'info');
@@ -706,6 +895,410 @@ export function useAppState() {
     [applyCandidate, showToast],
   );
 
+  const mutateDraft = useCallback(
+    (updater: (draft: TemplateDraft) => TemplateDraft | null) => {
+      const current = templateDraftRef.current;
+      if (!current) return null;
+      const copy: TemplateDraft = {
+        ...current,
+        contour: current.contour.map((point): Point => [point[0], point[1]]),
+      };
+      const next = updater(copy);
+      if (next) {
+        templateDraftRef.current = next;
+        setTemplateDraft(next);
+      }
+      return next;
+    },
+    [],
+  );
+
+  const beginEditDraft = useCallback(
+    (variant: TemplateVariant, level: Vertebra, sourceImage: string) => {
+      const endpoints = templateArcEndpoints(variant);
+      const contour = variant.contour.map((point): Point => [point[0], point[1]]);
+      const draft: TemplateDraft = {
+        vertebra: level,
+        sourceImage,
+        contour,
+        closed: contour.length >= 3,
+        arcStart: endpoints?.start ?? null,
+        arcEnd: endpoints?.end ?? null,
+        arcLong: endpoints?.long ?? false,
+        sign: variant.sign ?? variant.endplate?.sign ?? 1,
+        stage: endpoints ? 'ready' : 'endplate',
+        editingSource: variant.source_image,
+      };
+      setActiveVertebra(level);
+      setSelection(null);
+      applyTemplateDraft(draft);
+      showToast(
+        `编辑 ${level} 模板：${variantLabel(variant)} · 拖顶点 / Tab 切换弧段 / F 反转 / 回车保存`,
+        'info',
+      );
+    },
+    [applyTemplateDraft, setActiveVertebra, setSelection, showToast],
+  );
+
+  const startNewTemplate = useCallback(
+    (explicitVertebra?: Vertebra) => {
+      if (busyRef.current) return;
+      if (candidateRef.current) {
+        showToast('请先完成或取消当前放置，再创建模板', 'error');
+        return;
+      }
+      if (templateDraftRef.current) return;
+      const subjectName = subjectRef.current;
+      const seriesName = seriesRef.current;
+      const frameName = frameRef.current;
+      if (!subjectName || !seriesName || !frameName || !contextRef.current) {
+        showToast('请先选择一帧', 'info');
+        return;
+      }
+      const level = explicitVertebra ?? vertebraRef.current;
+      setActiveVertebra(level);
+      setSelection(null);
+      applyTemplateDraft({
+        vertebra: level,
+        sourceImage: `${seriesName}/${frameName}`,
+        contour: [],
+        closed: false,
+        arcStart: null,
+        arcEnd: null,
+        arcLong: false,
+        sign: 1,
+        stage: 'contour',
+        editingSource: null,
+      });
+      showToast(`新建 ${level} 模板：点击图像逐点绘制轮廓，点击起点/双击/回车闭合`, 'info');
+    },
+    [applyTemplateDraft, setActiveVertebra, setSelection, showToast],
+  );
+
+  const editActiveTemplate = useCallback(
+    async (explicitVertebra?: Vertebra): Promise<void> => {
+      if (busyRef.current || candidateRef.current || templateDraftRef.current) return;
+      const level = explicitVertebra ?? vertebraRef.current;
+      const ctxData = contextRef.current;
+      if (!ctxData) return;
+      const variants = ctxData.templates?.[level] ?? [];
+      const template = resolveTemplateVariant(variants, templateChoicesRef.current[level]);
+      if (!template) {
+        showToast(`${level} 还没有可编辑的模板`, 'info');
+        return;
+      }
+      const parsed = parseTemplateSource(template.source_image);
+      const targetSeries = parsed.series ?? seriesRef.current;
+      const targetFrame = parsed.frame;
+      if (!subjectRef.current || !targetSeries || !targetFrame) {
+        showToast('模板来源图像信息不完整，无法编辑', 'error');
+        return;
+      }
+      if (!beginBusy('template-edit')) return;
+      try {
+        const sameFrame =
+          seriesRef.current === targetSeries &&
+          frameRef.current === targetFrame &&
+          Boolean(contextRef.current);
+        let loaded: ContextResponse | null = contextRef.current;
+        if (!sameFrame) {
+          loaded = await openSeriesFrame(targetSeries, targetFrame);
+        }
+        if (!loaded) {
+          showToast(`无法打开模板来源帧：${targetFrame}`, 'error');
+          return;
+        }
+        const sourceImage = `${targetSeries}/${targetFrame}`;
+        beginEditDraft(template, level, sourceImage);
+      } finally {
+        endBusy();
+      }
+    },
+    [
+      beginBusy,
+      beginEditDraft,
+      endBusy,
+      openSeriesFrame,
+      showToast,
+    ],
+  );
+
+  const addDraftPoint = useCallback(
+    (point: Point) => {
+      mutateDraft((draft) => {
+        if (draft.stage !== 'contour' || draft.closed) return null;
+        draft.contour.push([point[0], point[1]]);
+        return draft;
+      });
+    },
+    [mutateDraft],
+  );
+
+  const popDraftPoint = useCallback(() => {
+    const next = mutateDraft((draft) => {
+      if (draft.stage !== 'contour' || draft.closed || draft.contour.length === 0) {
+        return null;
+      }
+      draft.contour.pop();
+      return draft;
+    });
+    return Boolean(next);
+  }, [mutateDraft]);
+
+  const closeDraftContour = useCallback(() => {
+    const current = templateDraftRef.current;
+    if (!current || current.stage !== 'contour' || current.closed) return;
+    let contour = current.contour.map((point): Point => [point[0], point[1]]);
+    while (
+      contour.length >= 2 &&
+      Math.hypot(
+        contour[contour.length - 1][0] - contour[contour.length - 2][0],
+        contour[contour.length - 1][1] - contour[contour.length - 2][1],
+      ) < 2
+    ) {
+      contour.pop();
+    }
+    if (contour.length < 3) {
+      showToast('轮廓至少需要 3 个顶点', 'info');
+      return;
+    }
+    const next: TemplateDraft = {
+      ...current,
+      contour,
+      closed: true,
+      stage: 'endplate',
+      arcStart: null,
+      arcEnd: null,
+    };
+    templateDraftRef.current = next;
+    setTemplateDraft(next);
+  }, [showToast]);
+
+  const dragDraftVertex = useCallback(
+    (index: number, point: Point) => {
+      mutateDraft((draft) => {
+        if (!draft.closed || draft.stage === 'contour') return null;
+        if (index < 0 || index >= draft.contour.length) return null;
+        draft.contour[index] = [point[0], point[1]];
+        return draft;
+      });
+    },
+    [mutateDraft],
+  );
+
+  const insertDraftVertex = useCallback(
+    (edgeIndex: number, point: Point) => {
+      mutateDraft((draft) => {
+        if (!draft.closed || draft.stage === 'contour') return null;
+        const count = draft.contour.length;
+        if (edgeIndex < 0 || edgeIndex >= count) return null;
+        const insertAt = edgeIndex + 1;
+        draft.contour.splice(insertAt, 0, [point[0], point[1]]);
+        if (draft.arcStart !== null && draft.arcStart >= insertAt) draft.arcStart += 1;
+        if (draft.arcEnd !== null && draft.arcEnd >= insertAt) draft.arcEnd += 1;
+        return draft;
+      });
+    },
+    [mutateDraft],
+  );
+
+  const deleteDraftVertex = useCallback(
+    (index: number) => {
+      mutateDraft((draft) => {
+        if (!draft.closed || draft.stage === 'contour') return null;
+        if (draft.contour.length <= 3) {
+          showToast('轮廓至少保留 3 个顶点', 'info');
+          return null;
+        }
+        if (index < 0 || index >= draft.contour.length) return null;
+        draft.contour.splice(index, 1);
+        const adjust = (value: number | null): number | null => {
+          if (value === null) return null;
+          if (value === index) return null;
+          return value > index ? value - 1 : value;
+        };
+        draft.arcStart = adjust(draft.arcStart);
+        draft.arcEnd = adjust(draft.arcEnd);
+        if (
+          draft.arcStart === null ||
+          draft.arcEnd === null ||
+          draft.arcStart === draft.arcEnd
+        ) {
+          draft.arcStart = null;
+          draft.arcEnd = null;
+          draft.stage = 'endplate';
+        }
+        return draft;
+      });
+    },
+    [mutateDraft, showToast],
+  );
+
+  const pickDraftArcVertex = useCallback(
+    (index: number) => {
+      mutateDraft((draft) => {
+        if (!draft.closed || draft.stage !== 'endplate') return null;
+        if (index < 0 || index >= draft.contour.length) return null;
+        if (draft.arcStart === null) {
+          draft.arcStart = index;
+          draft.arcEnd = null;
+          draft.arcLong = false;
+        } else if (index !== draft.arcStart) {
+          draft.arcEnd = index;
+          draft.arcLong = false;
+          draft.stage = 'ready';
+        }
+        return draft;
+      });
+    },
+    [mutateDraft],
+  );
+
+  const toggleDraftArcLong = useCallback(() => {
+    mutateDraft((draft) => {
+      if (draft.arcStart === null || draft.arcEnd === null || draft.arcStart === draft.arcEnd) {
+        return null;
+      }
+      draft.arcLong = !draft.arcLong;
+      return draft;
+    });
+  }, [mutateDraft]);
+
+  const rewindDraftToEndplate = useCallback(() => {
+    mutateDraft((draft) => {
+      if (!draft.closed) return null;
+      draft.arcStart = null;
+      draft.arcEnd = null;
+      draft.arcLong = false;
+      draft.stage = 'endplate';
+      return draft;
+    });
+  }, [mutateDraft]);
+
+  const cancelTemplateDraft = useCallback(
+    (announce = true) => {
+      if (!templateDraftRef.current) return;
+      applyTemplateDraft(null);
+      if (announce) showToast('已取消模板编辑', 'info');
+    },
+    [applyTemplateDraft, showToast],
+  );
+
+  const saveTemplateDraft = useCallback(async (): Promise<void> => {
+    const draft = templateDraftRef.current;
+    const subjectName = subjectRef.current;
+    const seriesName = seriesRef.current;
+    const frameName = frameRef.current;
+    if (!draft) return;
+    if (
+      !draft.closed ||
+      draft.stage !== 'ready' ||
+      draft.contour.length < 3 ||
+      draft.arcStart === null ||
+      draft.arcEnd === null ||
+      draft.arcStart === draft.arcEnd
+    ) {
+      showToast('请先完成轮廓与上终板端点选择', 'info');
+      return;
+    }
+    if (!subjectName || !seriesName || !frameName) return;
+    if (!beginBusy('template-save')) return;
+    try {
+      const response = await createTemplate({
+        subject: subjectName,
+        series: seriesName,
+        frame: frameName,
+        vertebra: draft.vertebra,
+        contour: draft.contour.map((point): Point => [point[0], point[1]]),
+        arc_indices: [draft.arcStart, draft.arcEnd],
+        long_arc: draft.arcLong,
+        sign: draft.sign,
+      });
+      const savedTemplate = response.template;
+      const choice: TemplateChoice = {
+        source_image: savedTemplate.source_image,
+        version: savedTemplate.version,
+      };
+      templateChoicesRef.current = {
+        ...templateChoicesRef.current,
+        [draft.vertebra]: choice,
+      };
+      setTemplateChoices((previous) => ({ ...previous, [draft.vertebra]: choice }));
+      applyTemplateDraft(null);
+      setActiveVertebra(draft.vertebra);
+      setSelection(draft.vertebra);
+      const reloaded = await loadContextFor(subjectName, seriesName, frameName, {
+        preserveSelection: true,
+      });
+      if (reloaded) {
+        showToast(
+          `${draft.vertebra} 模板已保存（v${savedTemplate.version}）`,
+          'success',
+        );
+      } else {
+        showToast('模板已保存，但重新载入上下文失败', 'error');
+      }
+    } catch (error) {
+      showToast(`保存模板失败：${errorMessage(error)}`, 'error');
+    } finally {
+      endBusy();
+    }
+  }, [
+    applyTemplateDraft,
+    beginBusy,
+    endBusy,
+    loadContextFor,
+    setActiveVertebra,
+    setSelection,
+    showToast,
+  ]);
+
+  const deleteTemplateVariant = useCallback(
+    async (explicitVertebra?: Vertebra, sourceImage?: string): Promise<string | null> => {
+      if (candidateRef.current || templateDraftRef.current) {
+        return '请先完成或取消当前操作，再删除模板。';
+      }
+      if (!beginBusy('template-delete')) return '正在处理其他操作，请稍候。';
+      const subjectName = subjectRef.current;
+      const level = explicitVertebra ?? vertebraRef.current;
+      const ctxData = contextRef.current;
+      const variants = ctxData?.templates?.[level] ?? [];
+      const template = resolveTemplateVariant(variants, templateChoicesRef.current[level]);
+      const source = sourceImage ?? template?.source_image;
+      if (!subjectName || !source) {
+        endBusy();
+        return '没有可删除的活动模板。';
+      }
+      try {
+        await deleteTemplateApi({
+          subject: subjectName,
+          vertebra: level,
+          source_image: source,
+        });
+        const nextChoices = { ...templateChoicesRef.current };
+        delete nextChoices[level];
+        templateChoicesRef.current = nextChoices;
+        setTemplateChoices(nextChoices);
+        const seriesName = seriesRef.current;
+        const frameName = frameRef.current;
+        if (seriesName && frameName) {
+          await loadContextFor(subjectName, seriesName, frameName, {
+            preserveSelection: true,
+          });
+        }
+        showToast(`${level} 模板变体已删除`, 'success');
+        return null;
+      } catch (error) {
+        const message = errorMessage(error);
+        showToast(`删除模板失败：${message}`, 'error');
+        return message;
+      } finally {
+        endBusy();
+      }
+    },
+    [beginBusy, endBusy, loadContextFor, showToast],
+  );
+
   const updateCandidateTransform = useCallback(
     (transform: Transform) => {
       const current = candidateRef.current;
@@ -729,6 +1322,14 @@ export function useAppState() {
   }, []);
 
   const flipAction = useCallback(() => {
+    const draft = templateDraftRef.current;
+    if (draft) {
+      mutateDraft((current) => {
+        current.sign = -current.sign;
+        return current;
+      });
+      return;
+    }
     const cand = candidateRef.current;
     if (cand) {
       const next: Candidate = { ...cand, sign: -cand.sign };
@@ -773,6 +1374,7 @@ export function useAppState() {
           template_source: measurement.template_source ?? '',
           review_state: measurement.review_state ?? 'confirmed',
           source: 'web',
+          repeat: activeRepeatRef.current ?? undefined,
         });
         const reloaded = await loadContextFor(subjectName, seriesName, frameName, {
           preserveSelection: true,
@@ -785,7 +1387,7 @@ export function useAppState() {
         endBusy();
       }
     })();
-  }, [beginBusy, endBusy, loadContextFor, showToast]);
+  }, [beginBusy, endBusy, loadContextFor, mutateDraft, showToast]);
 
   const saveDraft = useCallback(
     async (advance = false): Promise<void> => {
@@ -807,6 +1409,7 @@ export function useAppState() {
           template_source: cand.template.source_image,
           review_state: 'draft',
           source: 'web',
+          repeat: activeRepeatRef.current ?? undefined,
         });
         rememberTransform(subjectName, seriesName, cand.vertebra, cand.transform);
         applyCandidate(null);
@@ -867,6 +1470,7 @@ export function useAppState() {
               template_source: cand.template.source_image,
               review_state: 'confirmed',
               source: 'web',
+              repeat: activeRepeatRef.current ?? undefined,
             });
             saved = true;
           } else {
@@ -881,6 +1485,7 @@ export function useAppState() {
               template_source: cand.template.source_image,
               review_state: 'draft',
               source: 'web',
+              repeat: activeRepeatRef.current ?? undefined,
             });
             saved = true;
             await confirmMeasurements({
@@ -888,6 +1493,7 @@ export function useAppState() {
               series: seriesName,
               frame: frameName,
               vertebrae: [cand.vertebra],
+              repeat: activeRepeatRef.current ?? undefined,
             });
           }
           rememberTransform(subjectName, seriesName, cand.vertebra, cand.transform);
@@ -941,6 +1547,7 @@ export function useAppState() {
           series: seriesName,
           frame: frameName,
           vertebrae: [level],
+          repeat: activeRepeatRef.current ?? undefined,
         });
         const reloaded = await loadContextFor(subjectName, seriesName, frameName, {
           preserveSelection: true,
@@ -978,6 +1585,7 @@ export function useAppState() {
         subject: subjectName,
         series: seriesName,
         frame: frameName,
+        repeat: activeRepeatRef.current ?? undefined,
       });
       const reloaded = await loadContextFor(subjectName, seriesName, frameName, {
         preserveSelection: true,
@@ -996,6 +1604,10 @@ export function useAppState() {
       showToast('请先确认或按 Esc 取消当前操作，再删除', 'info');
       return;
     }
+    if (templateDraftRef.current) {
+      showToast('请先保存或取消模板编辑，再删除', 'info');
+      return;
+    }
     if (!beginBusy('delete')) return;
     const subjectName = subjectRef.current;
     const seriesName = seriesRef.current;
@@ -1011,6 +1623,7 @@ export function useAppState() {
         series: seriesName,
         frame: frameName,
         vertebra: level,
+        repeat: activeRepeatRef.current ?? undefined,
       });
       setSelection(null);
       const reloaded = await loadContextFor(subjectName, seriesName, frameName, {
@@ -1026,7 +1639,13 @@ export function useAppState() {
   }, [beginBusy, endBusy, loadContextFor, setSelection, showToast]);
 
   const submitMissing = useCallback(
-    async (payload: { reason: string; note: string }): Promise<string | null> => {
+    async (payload: {
+      reason: string;
+      note: string;
+      position: string;
+      direction: string;
+    }): Promise<string | null> => {
+      if (templateDraftRef.current) return '请先保存或取消模板编辑，再修改可见性。';
       if (!beginBusy('missing')) return '正在处理其他操作，请稍候。';
       const subjectName = subjectRef.current;
       const seriesName = seriesRef.current;
@@ -1044,24 +1663,36 @@ export function useAppState() {
           vertebra: level,
           reason: payload.reason,
           note: payload.note,
-          position: 'missing',
-          direction: 'missing',
+          position: payload.position,
+          direction: payload.direction,
+          position_status: payload.position,
+          direction_status: payload.direction,
           review_state: 'confirmed',
+          repeat: activeRepeatRef.current ?? undefined,
         });
         setSelection(level);
         const reloaded = await loadContextFor(subjectName, seriesName, frameName, {
           preserveSelection: true,
         });
         if (!reloaded) {
-          const message = '缺失已保存，但重新载入上下文失败。';
+          const message = '可见性已保存，但重新载入上下文失败。';
           showToast(message, 'error');
           return message;
         }
-        showToast(`${level} 已标记缺失`, 'success');
+        const fullMissing = payload.position !== 'measured';
+        const directionMissing = payload.direction !== 'measured';
+        showToast(
+          fullMissing
+            ? `${level} 已标记缺失`
+            : directionMissing
+              ? `${level} 方向已设为缺失`
+              : `${level} 可见性已更新`,
+          'success',
+        );
         return null;
       } catch (error) {
         const message = errorMessage(error);
-        showToast(`标记缺失失败：${message}`, 'error');
+        showToast(`更新可见性失败：${message}`, 'error');
         return message;
       } finally {
         endBusy();
@@ -1081,18 +1712,19 @@ export function useAppState() {
         return '没有可用的当前帧。';
       }
       try {
-        await deleteMeasurement({
+        await clearMissingApi({
           subject: subjectName,
           series: seriesName,
           frame: frameName,
           vertebra: level,
+          repeat: activeRepeatRef.current ?? undefined,
         });
-        if (selectedRef.current === level) setSelection(null);
+        setSelection(level);
         const reloaded = await loadContextFor(subjectName, seriesName, frameName, {
           preserveSelection: true,
         });
         if (!reloaded) {
-          const message = '缺失已清除，但重新载入上下文失败。';
+          const message = '可见性已清除，但重新载入上下文失败。';
           showToast(message, 'error');
           return message;
         }
@@ -1111,8 +1743,13 @@ export function useAppState() {
 
   const reloadFrame = useCallback(async (): Promise<void> => {
     if (busyRef.current) return;
+    if (templateDraftRef.current) {
+      showToast('请先保存或取消模板编辑，再重新载入', 'info');
+      return;
+    }
     const hadCandidate = Boolean(candidateRef.current);
     if (hadCandidate) applyCandidate(null);
+    const repeat = activeRepeatRef.current;
     const subjectName = subjectRef.current;
     const seriesName = seriesRef.current;
     const currentFrame = frameRef.current;
@@ -1127,7 +1764,12 @@ export function useAppState() {
     try {
       const [framesResponse, rawContext] = await Promise.all([
         fetchFrames({ subject: subjectName, series: seriesName, offset: 0, limit: 5000 }),
-        fetchContext({ subject: subjectName, series: seriesName, frame: currentFrame }),
+        fetchContext({
+          subject: subjectName,
+          series: seriesName,
+          frame: currentFrame,
+          repeat: repeat ?? undefined,
+        }),
       ]);
       if (token !== contextTokenRef.current) return;
       const list = normalizeFrameList(framesResponse.frames);
@@ -1136,7 +1778,15 @@ export function useAppState() {
       const normalized = normalizeContext(rawContext);
       contextRef.current = normalized;
       setContext(normalized);
-      setFrames(updateFrameStatus(list, currentFrame, normalized.frame_status));
+      setFrames(
+        repeat
+          ? list
+          : updateFrameStatus(list, currentFrame, normalized.frame_status),
+      );
+      const currentRepeatIds = normalizeRepeatIds(normalized.repeat_ids);
+      if (repeat && !currentRepeatIds.includes(repeat)) currentRepeatIds.push(repeat);
+      setRepeatIdsBoth(currentRepeatIds);
+      applyBranches(normalized.branches ?? []);
       setContextLoading(false);
       setImageNonce((value) => value + 1);
       const currentSelected = selectedRef.current;
@@ -1149,7 +1799,10 @@ export function useAppState() {
         setFrame(first);
         contextRef.current = null;
         setContext(null);
-        await loadContextFor(subjectName, seriesName, first, { preserveSelection: true });
+        await loadContextFor(subjectName, seriesName, first, {
+          preserveSelection: true,
+          repeat,
+        });
       }
       showToast(
         hadCandidate ? '已取消未保存的调整并重新载入当前帧' : '已重新载入当前帧',
@@ -1162,7 +1815,430 @@ export function useAppState() {
       setContextError(message);
       showToast(`重新载入失败：${message}`, 'error');
     }
-  }, [applyCandidate, initialize, loadContextFor, setSelection, showToast]);
+  }, [applyBranches, applyCandidate, initialize, loadContextFor, setSelection, setRepeatIdsBoth, showToast]);
+
+  // ------------------------------------------------------------------
+  // Phase 2 actions: repeats, batch/carry, branches, QC, export
+  // ------------------------------------------------------------------
+  const refreshRepeatIds = useCallback(async (): Promise<string[]> => {
+    const subjectName = subjectRef.current;
+    const seriesName = seriesRef.current;
+    const frameName = frameRef.current;
+    if (!subjectName || !seriesName || !frameName) return repeatIdsRef.current;
+    try {
+      const response = await fetchRepeats({
+        subject: subjectName,
+        series: seriesName,
+        frame: frameName,
+      });
+      const ids = normalizeRepeatIds(response.repeat_ids);
+      setRepeatIdsBoth(ids);
+      return ids;
+    } catch {
+      return repeatIdsRef.current;
+    }
+  }, [setRepeatIdsBoth]);
+
+  const selectRepeat = useCallback(
+    (next: string | null) => {
+      if (candidateRef.current) {
+        showToast('请先确认或按 Esc 取消当前操作，再切换盲标', 'error');
+        return;
+      }
+      if (templateDraftRef.current) {
+        showToast('请先保存或取消模板编辑，再切换盲标', 'error');
+        return;
+      }
+      if (busyRef.current) return;
+      const normalized = next && next.trim() ? next.trim() : null;
+      if ((activeRepeatRef.current ?? null) === normalized) return;
+      const subjectName = subjectRef.current;
+      const seriesName = seriesRef.current;
+      const frameName = frameRef.current;
+      if (!subjectName || !seriesName || !frameName) return;
+      setRepeatState(normalized);
+      applyCandidate(null);
+      applyTemplateDraft(null);
+      contextRef.current = null;
+      setContext(null);
+      setContextError(null);
+      setSelection(null);
+      if (normalized) {
+        setRepeatIdsBoth([...new Set([...repeatIdsRef.current, normalized])]);
+      }
+      void loadContextFor(subjectName, seriesName, frameName, {
+        repeat: normalized,
+        preserveSelection: false,
+      }).then((loaded) => {
+        if (loaded) {
+          showToast(
+            normalized ? `已切换到盲标 ${normalized}` : '已返回原始标注',
+            'success',
+          );
+        }
+      });
+    },
+    [
+      applyCandidate,
+      applyTemplateDraft,
+      loadContextFor,
+      setRepeatIdsBoth,
+      setRepeatState,
+      setSelection,
+      showToast,
+    ],
+  );
+
+  const startRepeat = useCallback(
+    async (rawId: string): Promise<string | null> => {
+      if (candidateRef.current || templateDraftRef.current) {
+        return '请先完成或取消当前操作，再开始盲标。';
+      }
+      if (busyRef.current) return '正在处理其他操作，请稍候。';
+      const id = rawId.trim();
+      if (!id) return '请输入盲标 ID（如 R2）。';
+      if (!/^[A-Za-z0-9_-]{1,32}$/.test(id)) {
+        return '盲标 ID 仅支持字母、数字、下划线和连字符。';
+      }
+      const subjectName = subjectRef.current;
+      const seriesName = seriesRef.current;
+      const frameName = frameRef.current;
+      if (!subjectName || !seriesName || !frameName) return '没有可用的当前帧。';
+      setRepeatState(id);
+      applyCandidate(null);
+      applyTemplateDraft(null);
+      contextRef.current = null;
+      setContext(null);
+      setContextError(null);
+      setSelection(null);
+      setRepeatIdsBoth([...new Set([...repeatIdsRef.current, id])]);
+      const loaded = await loadContextFor(subjectName, seriesName, frameName, {
+        repeat: id,
+        preserveSelection: false,
+      });
+      if (!loaded) return '进入盲标失败，请检查 API 是否支持盲标重复。';
+      showToast(`已进入盲标 ${id}（与原始标注隔离）`, 'success');
+      return null;
+    },
+    [
+      applyCandidate,
+      applyTemplateDraft,
+      loadContextFor,
+      setRepeatIdsBoth,
+      setRepeatState,
+      setSelection,
+      showToast,
+    ],
+  );
+
+  const getRepeatCompare = useCallback(
+    async (repeatId: string): Promise<RepeatCompareResponse> => {
+      const subjectName = subjectRef.current;
+      const seriesName = seriesRef.current;
+      const frameName = frameRef.current;
+      if (!subjectName || !seriesName || !frameName) {
+        throw new Error('没有可用的当前帧。');
+      }
+      try {
+        return await fetchRepeatCompare({
+          subject: subjectName,
+          series: seriesName,
+          frame: frameName,
+          repeat: repeatId,
+        });
+      } catch (error) {
+        showToast(`盲标对比失败：${errorMessage(error)}`, 'error');
+        throw error;
+      }
+    },
+    [showToast],
+  );
+
+  const getRepeatAggregate = useCallback(async (): Promise<RepeatAggregateResponse> => {
+    const subjectName = subjectRef.current;
+    if (!subjectName) throw new Error('没有当前对象。');
+    try {
+      return await fetchRepeatAggregate(subjectName);
+    } catch (error) {
+      showToast(`盲标汇总失败：${errorMessage(error)}`, 'error');
+      throw error;
+    }
+  }, [showToast]);
+
+  const batchApply = useCallback(
+    async (level: Vertebra, count: number): Promise<string | null> => {
+      if (candidateRef.current || templateDraftRef.current) {
+        return '请先完成或取消当前操作，再批量应用。';
+      }
+      if (activeRepeatRef.current) return '盲标模式下不支持批量应用。';
+      const rounded = Math.trunc(count);
+      if (!Number.isFinite(rounded) || rounded < 1 || rounded > 50) {
+        return '后续帧数需在 1–50 之间。';
+      }
+      if (!beginBusy('batch')) return '正在处理其他操作，请稍候。';
+      const subjectName = subjectRef.current;
+      const seriesName = seriesRef.current;
+      const frameName = frameRef.current;
+      if (!subjectName || !seriesName || !frameName) {
+        endBusy();
+        return '没有可用的当前帧。';
+      }
+      try {
+        const response = await batchApplyMeasurements({
+          subject: subjectName,
+          series: seriesName,
+          frame: frameName,
+          vertebra: level,
+          count: rounded,
+        });
+        const framesRes = await fetchFrames({
+          subject: subjectName,
+          series: seriesName,
+          offset: 0,
+          limit: 5000,
+        });
+        const list = normalizeFrameList(framesRes.frames);
+        framesRef.current = list;
+        setFrames(list);
+        const reloaded = await loadContextFor(subjectName, seriesName, frameName, {
+          preserveSelection: true,
+        });
+        if (reloaded) {
+          setFrames((previous) =>
+            updateFrameStatus(previous, frameName, reloaded.frame_status),
+          );
+        }
+        const created = countOf(response.created) ?? 0;
+        const skipped = countOf(response.skipped) ?? 0;
+        const failed = countOf(response.failed) ?? 0;
+        const parts = [`生成 ${created} 帧草稿`];
+        if (skipped) parts.push(`跳过 ${skipped}`);
+        if (failed) parts.push(`失败 ${failed}`);
+        showToast(
+          `批量应用 ${level}：${parts.join('，')}`,
+          created > 0 ? 'success' : 'info',
+        );
+        return null;
+      } catch (error) {
+        const message = errorMessage(error);
+        showToast(`批量应用失败：${message}`, 'error');
+        return message;
+      } finally {
+        endBusy();
+      }
+    },
+    [beginBusy, endBusy, loadContextFor, showToast],
+  );
+
+  const carryPrevious = useCallback(async (): Promise<string | null> => {
+    if (candidateRef.current || templateDraftRef.current) {
+      return '请先完成或取消当前操作，再沿用上一帧。';
+    }
+    if (activeRepeatRef.current) return '盲标模式下不支持沿用上一帧。';
+    if (!beginBusy('carry')) return '正在处理其他操作，请稍候。';
+    const subjectName = subjectRef.current;
+    const seriesName = seriesRef.current;
+    const frameName = frameRef.current;
+    if (!subjectName || !seriesName || !frameName) {
+      endBusy();
+      return '没有可用的当前帧。';
+    }
+    try {
+      const response = await carryPreviousFrame({
+        subject: subjectName,
+        series: seriesName,
+        frame: frameName,
+      });
+      const reloaded = await loadContextFor(subjectName, seriesName, frameName, {
+        preserveSelection: true,
+      });
+      const created =
+        countOf(response.created) ??
+        countOf((response as Record<string, unknown>).copied) ??
+        countOf((response as Record<string, unknown>).vertebrae);
+      if (reloaded) {
+        showToast(
+          created !== null
+            ? created > 0
+              ? `已沿用上一帧 ${created} 个椎体草稿`
+              : '上一帧没有可沿用的标注'
+            : '已沿用上一帧标注',
+          created === 0 ? 'info' : 'success',
+        );
+      } else {
+        showToast('已沿用上一帧，但重新载入上下文失败', 'error');
+      }
+      return null;
+    } catch (error) {
+      const message = errorMessage(error);
+      showToast(`沿用上一帧失败：${message}`, 'error');
+      return message;
+    } finally {
+      endBusy();
+    }
+  }, [beginBusy, endBusy, loadContextFor, showToast]);
+
+  const refreshBranches = useCallback(async (): Promise<BranchRecord[]> => {
+    const subjectName = subjectRef.current;
+    const seriesName = seriesRef.current;
+    if (!subjectName || !seriesName) return branchesRef.current;
+    try {
+      const response = await fetchBranches({ subject: subjectName, series: seriesName });
+      applyBranches(response.branches);
+      return normalizeBranches(response.branches);
+    } catch {
+      return branchesRef.current;
+    }
+  }, [applyBranches]);
+
+  const saveBranch = useCallback(
+    async (input: {
+      action: string;
+      phase: string;
+      start: string;
+      end: string;
+      index?: number;
+    }): Promise<string | null> => {
+      if (candidateRef.current || templateDraftRef.current) {
+        return '请先完成或取消当前操作，再编辑分支。';
+      }
+      if (!input.start || !input.end) return '请选择起止帧。';
+      if (!beginBusy('branch')) return '正在处理其他操作，请稍候。';
+      const subjectName = subjectRef.current;
+      const seriesName = seriesRef.current;
+      if (!subjectName || !seriesName) {
+        endBusy();
+        return '没有可用的当前序列。';
+      }
+      try {
+        const response = await saveBranchApi({
+          subject: subjectName,
+          series: seriesName,
+          action: input.action,
+          phase: input.phase,
+          start: input.start,
+          end: input.end,
+          index: input.index,
+        });
+        applyBranches(response.branches);
+        showToast(input.index !== undefined ? '动作分支已更新' : '动作分支已新建', 'success');
+        return null;
+      } catch (error) {
+        const message = errorMessage(error);
+        showToast(`保存分支失败：${message}`, 'error');
+        return message;
+      } finally {
+        endBusy();
+      }
+    },
+    [applyBranches, beginBusy, endBusy, showToast],
+  );
+
+  const deleteBranch = useCallback(
+    async (index: number): Promise<string | null> => {
+      if (candidateRef.current || templateDraftRef.current) {
+        return '请先完成或取消当前操作，再删除分支。';
+      }
+      if (!beginBusy('branch')) return '正在处理其他操作，请稍候。';
+      const subjectName = subjectRef.current;
+      const seriesName = seriesRef.current;
+      if (!subjectName || !seriesName) {
+        endBusy();
+        return '没有可用的当前序列。';
+      }
+      try {
+        const response = await deleteBranchApi({
+          subject: subjectName,
+          series: seriesName,
+          index,
+        });
+        applyBranches(response.branches);
+        showToast('动作分支已删除', 'success');
+        return null;
+      } catch (error) {
+        const message = errorMessage(error);
+        showToast(`删除分支失败：${message}`, 'error');
+        return message;
+      } finally {
+        endBusy();
+      }
+    },
+    [applyBranches, beginBusy, endBusy, showToast],
+  );
+
+  const runQc = useCallback(
+    async (limit = 100): Promise<QCIssue[]> => {
+      const subjectName = subjectRef.current;
+      if (!subjectName) throw new Error('没有当前对象。');
+      try {
+        const response = await fetchQc({ subject: subjectName, limit });
+        return Array.isArray(response.issues) ? response.issues : [];
+      } catch (error) {
+        showToast(`载入可疑帧失败：${errorMessage(error)}`, 'error');
+        throw error;
+      }
+    },
+    [showToast],
+  );
+
+  const jumpToQcIssue = useCallback(
+    async (issue: QCIssue): Promise<void> => {
+      if (candidateRef.current || templateDraftRef.current) {
+        showToast('请先完成或取消当前操作，再跳转到 QC 帧', 'error');
+        return;
+      }
+      if (!beginBusy('qc-jump')) return;
+      try {
+        const loaded = await openSeriesFrame(issue.series, issue.frame);
+        if (!loaded) {
+          showToast(`无法跳转到 ${issue.series}/${issue.frame}`, 'error');
+          return;
+        }
+        const level = VERTEBRAE.includes(issue.vertebra as Vertebra)
+          ? (issue.vertebra as Vertebra)
+          : null;
+        if (level) {
+          setActiveVertebra(level);
+          if (frameSignatureHas(contextRef.current?.frame_detail, level)) {
+            setSelection(level);
+          }
+        }
+        showToast(`已跳转到 ${issue.frame}`, 'info');
+      } finally {
+        endBusy();
+      }
+    },
+    [beginBusy, endBusy, openSeriesFrame, setActiveVertebra, setSelection, showToast],
+  );
+
+  const exportData = useCallback(
+    async (format: ExportFormat): Promise<string | null> => {
+      const subjectName = subjectRef.current;
+      if (!subjectName) return '没有当前对象。';
+      if (!beginBusy('export')) return '正在处理其他操作，请稍候。';
+      try {
+        const { blob, filename } = await downloadExport(subjectName, format);
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = filename;
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast(`已导出 ${filename}`, 'success');
+        return null;
+      } catch (error) {
+        const message = errorMessage(error);
+        showToast(`导出失败：${message}`, 'error');
+        return message;
+      } finally {
+        endBusy();
+      }
+    },
+    [beginBusy, endBusy, showToast],
+  );
 
   const toggleInvert = useCallback(() => setInvert((value) => !value), []);
   const toggleOverlay = useCallback(() => setOverlay((value) => !value), []);
@@ -1214,6 +2290,11 @@ export function useAppState() {
     [selectedMeasurement, activeTemplate],
   );
 
+  const templateDraftGeometry = useMemo(
+    () => (templateDraft ? buildTemplateDraftGeometry(templateDraft) : null),
+    [templateDraft],
+  );
+
   return {
     // data
     subjects,
@@ -1250,6 +2331,11 @@ export function useAppState() {
     toast,
     busy,
     imageNonce,
+    templateDraft,
+    templateDraftGeometry,
+    activeRepeat,
+    repeatIds,
+    branches,
     // navigation
     initialize,
     selectSubject,
@@ -1262,6 +2348,7 @@ export function useAppState() {
     selectVertebra,
     selectMeasurement,
     clearSelection,
+    openSeriesFrame,
     // template / candidate
     selectTemplateVariant,
     enterPlacement,
@@ -1270,6 +2357,20 @@ export function useAppState() {
     updateCandidateTransform,
     updateCandidateStage,
     flipAction,
+    startNewTemplate,
+    editActiveTemplate,
+    deleteTemplateVariant,
+    addDraftPoint,
+    popDraftPoint,
+    closeDraftContour,
+    dragDraftVertex,
+    insertDraftVertex,
+    deleteDraftVertex,
+    pickDraftArcVertex,
+    toggleDraftArcLong,
+    rewindDraftToEndplate,
+    cancelTemplateDraft,
+    saveTemplateDraft,
     // persistence
     saveDraft,
     confirmCurrent,
@@ -1277,6 +2378,20 @@ export function useAppState() {
     deleteSelected,
     submitMissing,
     clearMissing,
+    // phase 2 workflows
+    refreshRepeatIds,
+    selectRepeat,
+    startRepeat,
+    getRepeatCompare,
+    getRepeatAggregate,
+    batchApply,
+    carryPrevious,
+    refreshBranches,
+    saveBranch,
+    deleteBranch,
+    runQc,
+    jumpToQcIssue,
+    exportData,
     // display toggles / toast
     toggleInvert,
     toggleOverlay,

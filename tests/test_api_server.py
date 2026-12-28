@@ -8,6 +8,7 @@ from pathlib import Path
 import threading
 from types import SimpleNamespace
 from urllib.parse import urlencode
+import zipfile
 
 import numpy as np
 from PIL import Image
@@ -820,3 +821,875 @@ def test_template_select_endpoint_and_conflict_validation(api):
     )
     assert error_response.status == 404
     assert "template variant not found" in error_response.json()["error"]
+
+
+def test_template_create_update_long_arc_validation_and_delete(api):
+    base = {
+        "subject": "0001",
+        "series": "高剂量X线",
+        "frame": "R01.jpg",
+        "vertebra": "L1",
+    }
+    contour = [[20, 20], [60, 20], [80, 20], [80, 80], [20, 80]]
+    created = api.client.post(
+        "/api/templates",
+        {
+            **base,
+            "contour": contour,
+            "arc_indices": [0, 2],
+            "long_arc": False,
+            "sign": -1,
+        },
+    )
+    assert created.status == 200
+    created_data = created.json()
+    assert created_data["ok"] is True
+    template = created_data["template"]
+    assert template["version"] == 1
+    assert template["source_image"] == "高剂量X线/R01.jpg"
+    assert template["active"] is True
+    assert template["sign"] == -1
+    assert template["angle_deg"] == pytest.approx(0.0)
+    assert template["area_px2"] == pytest.approx(3600.0)
+    assert template["centroid"] == [
+        pytest.approx(50.0),
+        pytest.approx(50.0),
+    ]
+    assert template["bbox"] == [20.0, 20.0, 80.0, 80.0]
+    assert len(template["contour"]) == 5
+    assert template["endplate"]["arc_indices"] == [0, 1, 2]
+    assert len(template["endplate"]["arc_points"]) == 3
+    assert len(created_data["templates"]["L1"]) == 1
+    assert created_data["templates"]["L1"][0]["version"] == 1
+
+    # Re-saving the same source variant increments version and keeps one variant.
+    updated = api.client.post(
+        "/api/templates",
+        {
+            **base,
+            "contour": contour,
+            "arc_indices": [0, 2],
+            "long_arc": True,
+            "sign": 1,
+        },
+    )
+    assert updated.status == 200
+    updated_template = updated.json()["template"]
+    assert updated_template["version"] == 2
+    assert updated_template["source_image"] == "高剂量X线/R01.jpg"
+    assert updated_template["sign"] == 1
+    assert updated_template["endplate"]["arc_indices"] == [0, 4, 3, 2]
+    assert len(updated.json()["templates"]["L1"]) == 1
+    assert updated.json()["templates"]["L1"][0]["active"] is True
+
+    session = Session(api.subject)
+    assert session.template("L1") is not None
+    assert session.template("L1").version == 2
+    assert len(session.template_variants_for("L1")) == 1
+
+    # Upload contour / arc validation.
+    bad_cases = [
+        {"contour": [[0, 0], [10, 0]], "arc_indices": [0, 1]},
+        {"contour": [[0, 0], [10, 0], [20, 0]], "arc_indices": [0, 1]},
+        {
+            "contour": [[0, 0], [10, 10], [0, 10], [10, 0]],
+            "arc_indices": [0, 1],
+        },
+        {"contour": contour, "arc_indices": [0, 9]},
+        {"contour": contour, "arc_indices": [1, 1]},
+        {"contour": contour, "arc_indices": [0], "sign": 1},
+        {"contour": contour, "arc_indices": [0, 1], "sign": 0},
+        {
+            "contour": [[0, 0], [float("nan"), 0], [0, 10]],
+            "arc_indices": [0, 1],
+        },
+    ]
+    for extra in bad_cases:
+        response = api.client.post("/api/templates", {**base, **extra})
+        assert response.status == 400
+        assert set(response.json()) >= {"error", "detail"}
+
+    missing_frame = api.client.post(
+        "/api/templates",
+        {**base, "frame": "missing.jpg", "contour": contour, "arc_indices": [0, 1]},
+    )
+    assert missing_frame.status == 404
+    assert set(missing_frame.json()) >= {"error", "detail"}
+
+    deleted = api.client.post(
+        "/api/templates/delete",
+        {
+            "subject": "0001",
+            "vertebra": "L1",
+            "source_image": "高剂量X线/R01.jpg",
+        },
+    )
+    assert deleted.status == 200
+    assert deleted.json()["ok"] is True
+    assert deleted.json()["deleted"] == "高剂量X线/R01.jpg"
+    assert deleted.json()["templates"]["L1"] == []
+    assert Session(api.subject).template("L1") is None
+
+    delete_again = api.client.post(
+        "/api/templates/delete",
+        {
+            "subject": "0001",
+            "vertebra": "L1",
+            "source_image": "高剂量X线/R01.jpg",
+        },
+    )
+    assert delete_again.status == 404
+    assert set(delete_again.json()) >= {"error", "detail"}
+
+    # Deleting one L3 variant keeps the other variant active/present.
+    delete_l3_v1 = api.client.post(
+        "/api/templates/delete",
+        {
+            "subject": "0001",
+            "vertebra": "L3",
+            "source_image": "高剂量X线/R01.jpg",
+        },
+    )
+    assert delete_l3_v1.status == 200
+    variants = delete_l3_v1.json()["templates"]["L3"]
+    assert len(variants) == 1
+    assert variants[0]["version"] == 2
+    assert variants[0]["source_image"] == "高剂量X线/R02.jpg"
+    assert variants[0]["active"] is True
+
+
+def test_partial_visibility_missing_and_clear(api):
+    base = {
+        "subject": "0001",
+        "series": "低剂量X线序列",
+        "frame": "f0001.jpg",
+    }
+    saved = api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "vertebra": "L2",
+            "transform": {"cx": 80.0, "cy": 60.0, "lam": 0.5, "phi_deg": 5.0},
+            "sign": -1,
+            "review_state": "draft",
+        },
+    )
+    assert saved.status == 200
+    original = saved.json()["measurement"]
+
+    direction_only = api.client.post(
+        "/api/missing",
+        {
+            **base,
+            "vertebra": "L2",
+            "position": "measured",
+            "direction": "missing",
+            "reason": "endplate_not_visible",
+            "note": "plate hidden",
+            "review_state": "confirmed",
+        },
+    )
+    assert direction_only.status == 200
+    data = direction_only.json()
+    assert data["ok"] is True
+    assert data["kind"] == "direction_only"
+    frame = data["frame"]
+    assert "L2" in frame["vertebrae"]
+    assert "L2" not in frame["missing"]
+    measurement = frame["vertebrae"]["L2"]
+    assert measurement["position_status"] == "measured"
+    assert measurement["direction_status"] == "missing"
+    assert measurement["missing_reason"] == "endplate_not_visible"
+    assert measurement["missing_note"] == "plate hidden"
+    assert measurement["review_state"] == "confirmed"
+    assert measurement["contour"] == original["contour"]
+    assert measurement["centroid"] == pytest.approx(original["centroid"])
+    assert measurement["transform"]["cx"] == pytest.approx(80.0)
+    assert data["frame_status"] == "partial"
+
+    no_measurement = api.client.post(
+        "/api/missing",
+        {
+            **base,
+            "vertebra": "L5",
+            "position": "measured",
+            "direction": "missing",
+        },
+    )
+    assert no_measurement.status == 400
+    assert set(no_measurement.json()) >= {"error", "detail"}
+
+    # Alias fields position_status/direction_status are accepted.
+    alias = api.client.post(
+        "/api/missing",
+        {
+            **base,
+            "vertebra": "L2",
+            "position_status": "measured",
+            "direction_status": "not_attempted",
+            "reason": "blurred",
+            "note": "alias",
+        },
+    )
+    assert alias.status == 200
+    alias_measurement = alias.json()["frame"]["vertebrae"]["L2"]
+    assert alias_measurement["position_status"] == "measured"
+    assert alias_measurement["direction_status"] == "not_attempted"
+    assert alias_measurement["missing_reason"] == "blurred"
+    assert alias_measurement["missing_note"] == "alias"
+    # review_state omitted on direction-only update preserves measurement state.
+    assert alias_measurement["review_state"] == "confirmed"
+    assert alias_measurement["contour"] == original["contour"]
+
+    cleared = api.client.post(
+        "/api/missing/clear", {**base, "vertebra": "L2"}
+    )
+    assert cleared.status == 200
+    assert cleared.json()["cleared"] is True
+    restored = cleared.json()["frame"]["vertebrae"]["L2"]
+    assert restored["position_status"] == "measured"
+    assert restored["direction_status"] == "measured"
+    assert restored["missing_reason"] is None
+    assert restored["missing_note"] == ""
+    assert restored["contour"] == original["contour"]
+
+    cleared_again = api.client.post(
+        "/api/missing/clear", {**base, "vertebra": "L2"}
+    )
+    assert cleared_again.status == 200
+    assert cleared_again.json()["cleared"] is False
+
+    full_missing = api.client.post(
+        "/api/missing",
+        {
+            **base,
+            "vertebra": "L4",
+            "position": "not_attempted",
+            "direction": "not_attempted",
+            "reason": "out_of_view",
+        },
+    )
+    assert full_missing.status == 200
+    full_data = full_missing.json()
+    assert full_data["kind"] == "missing"
+    assert "L4" in full_data["frame"]["missing"]
+    assert full_data["frame"]["missing"]["L4"]["position"] == "not_attempted"
+    assert full_data["frame"]["missing"]["L4"]["direction"] == "not_attempted"
+    assert full_data["frame"]["missing"]["L4"]["review_state"] == "confirmed"
+    assert full_data["frame_status"] == "partial"
+
+    cleared_missing = api.client.post(
+        "/api/missing/clear", {**base, "vertebra": "L4"}
+    )
+    assert cleared_missing.status == 200
+    assert cleared_missing.json()["cleared"] is True
+    assert "L4" not in cleared_missing.json()["frame"]["missing"]
+
+    # Full missing removes an existing measurement; clear does not resurrect it.
+    removed_measurement = api.client.post(
+        "/api/missing",
+        {**base, "vertebra": "L2", "position": "missing", "direction": "missing"},
+    )
+    assert removed_measurement.status == 200
+    assert "L2" not in removed_measurement.json()["frame"]["vertebrae"]
+    assert "L2" in removed_measurement.json()["frame"]["missing"]
+    cleared_full = api.client.post(
+        "/api/missing/clear", {**base, "vertebra": "L2"}
+    )
+    assert cleared_full.status == 200
+    assert "L2" not in cleared_full.json()["frame"]["missing"]
+    assert "L2" not in cleared_full.json()["frame"]["vertebrae"]
+
+    invalid = api.client.post(
+        "/api/missing",
+        {**base, "vertebra": "L2", "position": "bogus"},
+    )
+    assert invalid.status == 400
+
+
+def test_batch_apply_interpolates_to_confirmed_anchor(api):
+    base = {
+        "subject": "0001",
+        "series": "低剂量X线序列",
+    }
+
+    seed = api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 40.0, "cy": 40.0, "lam": 0.5, "phi_deg": 0.0},
+            "review_state": "confirmed",
+        },
+    )
+    assert seed.status == 200
+    anchor = api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0003.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 80.0, "cy": 60.0, "lam": 1.0, "phi_deg": 20.0},
+            "review_state": "confirmed",
+        },
+    )
+    assert anchor.status == 200
+
+    result = api.client.post(
+        "/api/measurements/batch_apply",
+        {
+            **base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "count": 2,
+        },
+    )
+    assert result.status == 200
+    data = result.json()
+    assert data["ok"] is True
+    assert data["created"] == 1
+    assert data["skipped"] == 1
+    assert data["failed"] == 0
+    assert data["anchors"] == ["f0003.jpg"]
+    assert data["targets"] == ["f0002.jpg", "f0003.jpg"]
+    current_measurement = data["frame"]["vertebrae"]["L2"]
+    assert current_measurement["review_state"] == "confirmed"
+    assert current_measurement["transform"]["cx"] == pytest.approx(40.0)
+
+    f0002 = api.client.get(
+        "/api/context",
+        {**base, "frame": "f0002.jpg"},
+    ).json()
+    assert f0002["frame_status"] == "draft"
+    interpolated = f0002["frame_detail"]["vertebrae"]["L2"]
+    assert interpolated["review_state"] == "draft"
+    assert interpolated["transform"]["cx"] == pytest.approx(60.0)
+    assert interpolated["transform"]["cy"] == pytest.approx(50.0)
+    assert interpolated["transform"]["lam"] == pytest.approx(0.75)
+    assert interpolated["transform"]["phi_deg"] == pytest.approx(10.0)
+
+    f0003 = api.client.get(
+        "/api/context",
+        {**base, "frame": "f0003.jpg"},
+    ).json()
+    assert f0003["frame_detail"]["vertebrae"]["L2"]["review_state"] == "confirmed"
+    assert f0003["frame_detail"]["vertebrae"]["L2"]["transform"]["cx"] == pytest.approx(80.0)
+
+    # Re-running skips both the existing draft target and the confirmed anchor.
+    rerun = api.client.post(
+        "/api/measurements/batch_apply",
+        {**base, "frame": "f0001.jpg", "vertebra": "L2", "count": 2},
+    )
+    assert rerun.status == 200
+    assert rerun.json()["created"] == 0
+    assert rerun.json()["skipped"] == 2
+    assert rerun.json()["failed"] == 0
+    assert rerun.json()["anchors"] == ["f0003.jpg"]
+
+    invalid_count = api.client.post(
+        "/api/measurements/batch_apply",
+        {**base, "frame": "f0001.jpg", "vertebra": "L2", "count": 0},
+    )
+    assert invalid_count.status == 400
+    assert set(invalid_count.json()) >= {"error", "detail"}
+
+    no_template = api.client.post(
+        "/api/measurements/batch_apply",
+        {**base, "frame": "f0001.jpg", "vertebra": "L1", "count": 1},
+    )
+    assert no_template.status == 400
+    assert set(no_template.json()) >= {"error", "detail"}
+
+
+def test_carry_previous_frame(api):
+    base = {
+        "subject": "0001",
+        "series": "低剂量X线序列",
+    }
+    saved = api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 70.0, "cy": 55.0, "lam": 0.7, "phi_deg": 8.0},
+            "review_state": "confirmed",
+        },
+    )
+    assert saved.status == 200
+    missing = api.client.post(
+        "/api/missing",
+        {**base, "frame": "f0001.jpg", "vertebra": "L5", "reason": "occluded"},
+    )
+    assert missing.status == 200
+
+    first_frame = api.client.post(
+        "/api/measurements/carry",
+        {**base, "frame": "f0001.jpg"},
+    )
+    assert first_frame.status == 200
+    first_data = first_frame.json()
+    assert first_data["previous_frame"] is None
+    assert first_data["copied"] == []
+    assert first_data["created"] == 0
+    assert first_data["skipped"] == 0
+
+    carried = api.client.post(
+        "/api/measurements/carry",
+        {**base, "frame": "f0002.jpg"},
+    )
+    assert carried.status == 200
+    data = carried.json()
+    assert data["ok"] is True
+    assert data["previous_frame"] == "f0001.jpg"
+    assert data["copied"] == ["L2"]
+    assert data["created"] == 1
+    assert data["skipped"] == 0
+    assert data["frame_status"] == "draft"
+    copied = data["frame"]["vertebrae"]["L2"]
+    assert copied["review_state"] == "draft"
+    assert copied["source"] == "carry"
+    assert copied["transform"]["cx"] == pytest.approx(70.0)
+    assert copied["transform"]["lam"] == pytest.approx(0.7)
+    assert data["frame"]["missing"] == {}
+
+    # Primary f0001 remains confirmed and its missing record is untouched.
+    primary = api.client.get(
+        "/api/context", {**base, "frame": "f0001.jpg"}
+    ).json()
+    assert primary["frame_detail"]["vertebrae"]["L2"]["review_state"] == "confirmed"
+    assert "L5" in primary["frame_detail"]["missing"]
+
+    again = api.client.post(
+        "/api/measurements/carry",
+        {**base, "frame": "f0002.jpg"},
+    )
+    assert again.status == 200
+    assert again.json()["copied"] == []
+    assert again.json()["created"] == 0
+    assert again.json()["skipped"] == 1
+
+
+def test_branches_crud_validation_and_context(api):
+    query = {"subject": "0001", "series": "低剂量X线序列"}
+    initial = api.client.get("/api/branches", query)
+    assert initial.status == 200
+    assert initial.json() == {
+        "subject": "0001",
+        "series": "低剂量X线序列",
+        "branches": [],
+    }
+
+    created = api.client.post(
+        "/api/branches",
+        {
+            **query,
+            "action": "flexion",
+            "phase": "outbound",
+            "start": "f0001",
+            "end": "f0003",
+        },
+    )
+    assert created.status == 200
+    created_data = created.json()
+    assert created_data["ok"] is True
+    assert created_data["index"] == 0
+    assert created_data["created"] is True
+    branch = created_data["branches"][0]
+    assert branch["action"] == "flexion"
+    assert branch["phase"] == "outbound"
+    assert branch["start"] == "f0001"
+    assert branch["end"] == "f0003"
+    assert branch["label"] == "前屈去程"
+    assert created_data["branch"] == branch
+
+    second = api.client.post(
+        "/api/branches",
+        {
+            **query,
+            "action": "extension",
+            "phase": "return",
+            "start": "f0001.jpg",
+            "end": "f0002.jpg",
+        },
+    )
+    assert second.status == 200
+    assert second.json()["index"] == 1
+    assert len(second.json()["branches"]) == 2
+    assert second.json()["branches"][1]["start"] == "f0001"
+    assert second.json()["branches"][1]["end"] == "f0002"
+    assert second.json()["branches"][1]["label"] == "后伸回程"
+
+    listed = api.client.get("/api/branches", query)
+    assert listed.status == 200
+    assert len(listed.json()["branches"]) == 2
+
+    context = api.client.get(
+        "/api/context",
+        {**query, "frame": "f0002.jpg"},
+    ).json()
+    assert len(context["branches"]) == 2
+    assert len(context["active_branches"]) == 2
+
+    updated = api.client.post(
+        "/api/branches",
+        {
+            **query,
+            "action": "neutral",
+            "phase": "whole",
+            "start": "f0003",
+            "end": "f0001",
+            "index": 0,
+        },
+    )
+    assert updated.status == 200
+    assert updated.json()["created"] is False
+    assert updated.json()["branch"]["label"] == "中立整体"
+    assert updated.json()["branch"]["start"] == "f0001"
+    assert updated.json()["branch"]["end"] == "f0003"
+    assert len(updated.json()["branches"]) == 2
+
+    for bad_payload in (
+        {"action": "bogus", "phase": "outbound", "start": "f0001", "end": "f0002"},
+        {"action": "flexion", "phase": "bogus", "start": "f0001", "end": "f0002"},
+        {"action": "flexion", "phase": "outbound", "start": "missing", "end": "f0002"},
+    ):
+        bad = api.client.post("/api/branches", {**query, **bad_payload})
+        assert bad.status == 400
+        assert set(bad.json()) >= {"error", "detail"}
+
+    bad_update = api.client.post(
+        "/api/branches",
+        {
+            **query,
+            "action": "flexion",
+            "phase": "outbound",
+            "start": "f0001",
+            "end": "f0002",
+            "index": 99,
+        },
+    )
+    assert bad_update.status == 404
+
+    deleted = api.client.post(
+        "/api/branches/delete", {**query, "index": 0}
+    )
+    assert deleted.status == 200
+    assert len(deleted.json()["branches"]) == 1
+    assert deleted.json()["branches"][0]["action"] == "extension"
+    assert deleted.json()["deleted"]["label"] == "中立整体"
+
+    bad_delete = api.client.post(
+        "/api/branches/delete", {**query, "index": 5}
+    )
+    assert bad_delete.status == 404
+    assert len(api.client.get("/api/branches", query).json()["branches"]) == 1
+
+
+def test_qc_and_export_zip_endpoints(api):
+    base = {
+        "subject": "0001",
+        "series": "低剂量X线序列",
+    }
+    initial_qc = api.client.get("/api/qc", {"subject": "0001"})
+    assert initial_qc.status == 200
+    assert initial_qc.json() == {
+        "subject": "0001",
+        "count": 0,
+        "issues": [],
+    }
+
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 70.0, "cy": 60.0, "lam": 0.5, "phi_deg": 0.0},
+            "review_state": "confirmed",
+        },
+    ).status == 200
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0002.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 70.0, "cy": 60.0, "lam": 0.5, "phi_deg": 60.0},
+            "review_state": "confirmed",
+        },
+    ).status == 200
+    assert api.client.post(
+        "/api/missing",
+        {**base, "frame": "f0001.jpg", "vertebra": "L4", "reason": "occluded"},
+    ).status == 200
+    assert api.client.post(
+        "/api/branches",
+        {
+            **base,
+            "action": "flexion",
+            "phase": "outbound",
+            "start": "f0001",
+            "end": "f0002",
+        },
+    ).status == 200
+
+    qc = api.client.get("/api/qc", {"subject": "0001", "limit": 100})
+    assert qc.status == 200
+    qc_data = qc.json()
+    assert qc_data["subject"] == "0001"
+    assert qc_data["count"] >= 1
+    assert len(qc_data["issues"]) == qc_data["count"]
+    angle_issue = next(
+        issue
+        for issue in qc_data["issues"]
+        if issue["kind"] == "angle_jump"
+        and issue["frame"] == "f0002.jpg"
+        and issue["vertebra"] == "L2"
+    )
+    assert set(angle_issue) >= {
+        "series",
+        "frame",
+        "vertebra",
+        "kind",
+        "value",
+        "reference",
+        "message",
+    }
+    assert angle_issue["value"] == pytest.approx(60.0, abs=1e-3)
+
+    limited = api.client.get("/api/qc", {"subject": "0001", "limit": 1})
+    assert limited.status == 200
+    assert limited.json()["count"] == qc_data["count"]
+    assert len(limited.json()["issues"]) == 1
+
+    bad_limit = api.client.get("/api/qc", {"subject": "0001", "limit": 0})
+    assert bad_limit.status == 400
+
+    def get_export(fmt: str):
+        response = api.client.get(
+            "/api/export", {"subject": "0001", "format": fmt}
+        )
+        assert response.status == 200
+        assert response.content_type == "application/zip"
+        assert (
+            response.headers.get("content-disposition")
+            == 'attachment; filename="0001_export.zip"'
+        )
+        archive = zipfile.ZipFile(io.BytesIO(response.body))
+        return archive
+
+    csv_zip = get_export("csv")
+    assert csv_zip.namelist() == ["annotations.csv"]
+    csv_text = csv_zip.read("annotations.csv").decode("utf-8-sig")
+    assert "L2" in csv_text
+    assert "L4" in csv_text
+
+    labelme_zip = get_export("labelme")
+    labelme_names = set(labelme_zip.namelist())
+    assert "labelme/低剂量X线序列/f0001.json" in labelme_names
+    assert "labelme/低剂量X线序列/f0002.json" in labelme_names
+    labelme_doc = json.loads(
+        labelme_zip.read("labelme/低剂量X线序列/f0001.json").decode("utf-8")
+    )
+    assert labelme_doc["flags"]["missing_L4"] is True
+
+    branch_zip = get_export("branches")
+    assert set(branch_zip.namelist()) == {"branches.csv", "branch_u.csv"}
+    branch_text = branch_zip.read("branch_u.csv").decode("utf-8-sig")
+    assert "flexion" in branch_text
+
+    all_zip = get_export("all")
+    all_names = set(all_zip.namelist())
+    assert {
+        "annotations.csv",
+        "branches.csv",
+        "branch_u.csv",
+    } <= all_names
+    assert any(name.startswith("labelme/") for name in all_names)
+
+    bad_format = api.client.get(
+        "/api/export", {"subject": "0001", "format": "bogus"}
+    )
+    assert bad_format.status == 400
+    assert set(bad_format.json()) >= {"error", "detail"}
+
+
+def test_repeats_isolation_context_compare_and_aggregate(api):
+    base = {
+        "subject": "0001",
+        "series": "低剂量X线序列",
+        "frame": "f0001.jpg",
+    }
+    primary_save = api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "vertebra": "L2",
+            "transform": {"cx": 80.0, "cy": 60.0, "lam": 0.5, "phi_deg": 0.0},
+            "review_state": "draft",
+        },
+    )
+    assert primary_save.status == 200
+    assert primary_save.json()["active_repeat"] is None
+    assert primary_save.json()["repeat_ids"] == []
+
+    initial_repeats = api.client.get(
+        "/api/repeats", {**base}
+    )
+    assert initial_repeats.status == 200
+    assert initial_repeats.json() == {
+        "subject": "0001",
+        "series": "低剂量X线序列",
+        "frame": "f0001.jpg",
+        "repeat_ids": [],
+    }
+
+    repeat_save = api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "vertebra": "L2",
+            "transform": {"cx": 95.0, "cy": 60.0, "lam": 0.6, "phi_deg": 0.0},
+            "review_state": "draft",
+            "repeat": "R2",
+        },
+    )
+    assert repeat_save.status == 200
+    repeat_save_data = repeat_save.json()
+    assert repeat_save_data["active_repeat"] == "R2"
+    assert repeat_save_data["repeat_ids"] == ["R2"]
+    repeat_l2 = repeat_save_data["frame"]["vertebrae"]["L2"]
+    assert repeat_l2["centroid"][0] == pytest.approx(95.0)
+
+    repeats_list = api.client.get("/api/repeats", {**base})
+    assert repeats_list.json()["repeat_ids"] == ["R2"]
+
+    primary_ctx = api.client.get("/api/context", {**base}).json()
+    assert primary_ctx["active_repeat"] is None
+    assert primary_ctx["repeat_ids"] == ["R2"]
+    assert primary_ctx["frame_detail"]["vertebrae"]["L2"]["centroid"][0] == pytest.approx(80.0)
+    assert primary_ctx["annotations"]["L2"]["transform"]["cx"] == pytest.approx(80.0)
+
+    repeat_ctx = api.client.get(
+        "/api/context", {**base, "repeat": "R2"}
+    ).json()
+    assert repeat_ctx["active_repeat"] == "R2"
+    assert repeat_ctx["repeat_ids"] == ["R2"]
+    assert repeat_ctx["frame_detail"]["vertebrae"]["L2"]["centroid"][0] == pytest.approx(95.0)
+
+    image_with_repeat = api.client.get(
+        "/api/image",
+        {
+            **base,
+            "mode": "display",
+            "invert": "0",
+            "repeat": "R2",
+        },
+    )
+    assert image_with_repeat.status == 200
+    assert image_with_repeat.content_type == "image/png"
+    with Image.open(io.BytesIO(image_with_repeat.body)) as image:
+        assert image.size == (160, 120)
+
+    repeat_direction = api.client.post(
+        "/api/missing",
+        {
+            **base,
+            "vertebra": "L2",
+            "position": "measured",
+            "direction": "missing",
+            "reason": "blurred",
+            "note": "repeat partial",
+            "repeat": "R2",
+        },
+    )
+    assert repeat_direction.status == 200
+    assert repeat_direction.json()["active_repeat"] == "R2"
+    partial = repeat_direction.json()["frame"]["vertebrae"]["L2"]
+    assert partial["direction_status"] == "missing"
+    assert partial["position_status"] == "measured"
+    assert partial["centroid"][0] == pytest.approx(95.0)
+    primary_after_partial = api.client.get("/api/context", {**base}).json()
+    assert (
+        primary_after_partial["frame_detail"]["vertebrae"]["L2"]["direction_status"]
+        == "measured"
+    )
+
+    repeat_clear = api.client.post(
+        "/api/missing/clear",
+        {**base, "vertebra": "L2", "repeat": "R2"},
+    )
+    assert repeat_clear.status == 200
+    restored = repeat_clear.json()["frame"]["vertebrae"]["L2"]
+    assert restored["direction_status"] == "measured"
+    assert restored["missing_reason"] is None
+    assert restored["centroid"][0] == pytest.approx(95.0)
+
+    repeat_missing = api.client.post(
+        "/api/missing",
+        {
+            **base,
+            "vertebra": "L4",
+            "reason": "occluded",
+            "repeat": "R2",
+        },
+    )
+    assert repeat_missing.status == 200
+    assert "L4" in repeat_missing.json()["frame"]["missing"]
+    primary_after_missing = api.client.get("/api/context", {**base}).json()
+    assert "L4" not in primary_after_missing["frame_detail"]["missing"]
+
+    repeat_delete_missing = api.client.post(
+        "/api/measurements/delete",
+        {**base, "vertebra": "L4", "repeat": "R2"},
+    )
+    assert repeat_delete_missing.status == 200
+    assert "L4" not in repeat_delete_missing.json()["frame"]["missing"]
+
+    repeat_confirm = api.client.post(
+        "/api/measurements/confirm",
+        {**base, "vertebrae": ["L2"], "repeat": "R2"},
+    )
+    assert repeat_confirm.status == 200
+    assert repeat_confirm.json()["active_repeat"] == "R2"
+    assert repeat_confirm.json()["frame"]["vertebrae"]["L2"]["review_state"] == "confirmed"
+    primary_after_confirm = api.client.get("/api/context", {**base}).json()
+    assert (
+        primary_after_confirm["frame_detail"]["vertebrae"]["L2"]["review_state"]
+        == "draft"
+    )
+
+    compare = api.client.get(
+        "/api/repeats/compare",
+        {**base, "repeat": "R2"},
+    )
+    assert compare.status == 200
+    compare_data = compare.json()
+    assert compare_data["summary"]["n"] == 1
+    assert compare_data["summary"]["mean_distance_px"] == pytest.approx(15.0)
+    row = next(row for row in compare_data["rows"] if row["vertebra"] == "L2")
+    assert row["status"] == "both"
+    assert row["distance_px"] == pytest.approx(15.0)
+    assert row["area_ratio"] == pytest.approx(1.44)
+    assert row["angle_diff_deg"] == pytest.approx(0.0)
+
+    missing_repeat_compare = api.client.get(
+        "/api/repeats/compare",
+        {**base, "repeat": "R99"},
+    )
+    assert missing_repeat_compare.status == 404
+    assert set(missing_repeat_compare.json()) >= {"error", "detail"}
+
+    aggregate = api.client.get("/api/repeats/aggregate", {"subject": "0001"})
+    assert aggregate.status == 200
+    aggregate_data = aggregate.json()
+    assert aggregate_data["summary"]["frames"] == 1
+    assert aggregate_data["summary"]["repeats"] == 1
+    assert aggregate_data["summary"]["pairs"] == 1
+    assert aggregate_data["summary"]["distance"]["mean"] == pytest.approx(15.0)
+    assert aggregate_data["by_vertebra"]["L2"]["angle"]["mean"] == pytest.approx(0.0)
+    assert len(aggregate_data["rows"]) == 1
+    assert aggregate_data["rows"][0]["repeat"] == "R2"
+    assert aggregate_data["rows"][0]["frame"] == "f0001.jpg"

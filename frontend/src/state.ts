@@ -1,6 +1,7 @@
 import {
   VERTEBRAE,
   type BranchInfo,
+  type BranchRecord,
   type ContextResponse,
   type EndplateInfo,
   type FrameDetail,
@@ -9,11 +10,12 @@ import {
   type Measurement,
   type MissingRecord,
   type Point,
+  type QCIssue,
   type TemplateVariant,
   type Transform,
   type Vertebra,
 } from './api/types';
-import { polygonArea, polygonCentroid } from './geometry';
+import { arcIndices, polygonArea, polygonCentroid } from './geometry';
 
 export interface TemplateChoice {
   source_image: string;
@@ -273,6 +275,12 @@ export function normalizeContext(raw: ContextResponse): ContextResponse {
     ? normalizeFrameStatus(raw.frame_status)
     : detail.frame_status;
 
+  const repeatIds = normalizeRepeatIds(raw.repeat_ids);
+  const activeRepeat =
+    typeof raw.active_repeat === 'string' && raw.active_repeat
+      ? raw.active_repeat
+      : null;
+
   return {
     ...raw,
     subject: raw.subject,
@@ -286,6 +294,8 @@ export function normalizeContext(raw: ContextResponse): ContextResponse {
     unrecorded,
     templates,
     branches,
+    active_repeat: activeRepeat,
+    repeat_ids: repeatIds,
     frame_detail: detail,
   };
 }
@@ -456,4 +466,171 @@ export interface Candidate {
   sign: number;
   stage: 'place' | 'transform';
   editing: boolean;
+}
+
+
+// ---------------------------------------------------------------------------
+// Phase 2 helpers: template authoring, branches, repeats, QC
+// ---------------------------------------------------------------------------
+
+export type TemplateStage = 'contour' | 'endplate' | 'ready';
+
+export interface TemplateDraft {
+  vertebra: Vertebra;
+  sourceImage: string;
+  contour: Point[];
+  closed: boolean;
+  arcStart: number | null;
+  arcEnd: number | null;
+  arcLong: boolean;
+  sign: number;
+  stage: TemplateStage;
+  editingSource: string | null;
+}
+
+export interface TemplateArcEndpoints {
+  start: number;
+  end: number;
+  long: boolean;
+}
+
+export function parseTemplateSource(sourceImage: string): {
+  series: string | null;
+  frame: string;
+} {
+  const normalized = normalizeSourcePath(sourceImage).replace(/^\/+/, '');
+  const slash = normalized.lastIndexOf('/');
+  if (slash <= 0) return { series: null, frame: normalized };
+  return { series: normalized.slice(0, slash), frame: normalized.slice(slash + 1) };
+}
+
+export function templateArcEndpoints(
+  variant: Pick<TemplateVariant, 'contour' | 'endplate'>,
+): TemplateArcEndpoints | null {
+  const contour = variant.contour ?? [];
+  if (contour.length < 2) return null;
+  const endplate = variant.endplate;
+  if (!endplate) return null;
+  let start: number | null = null;
+  let end: number | null = null;
+  const arcIndicesRaw = endplate.arc_indices ?? [];
+  if (arcIndicesRaw.length >= 2) {
+    const a = arcIndicesRaw[0];
+    const b = arcIndicesRaw[arcIndicesRaw.length - 1];
+    if (a >= 0 && a < contour.length && b >= 0 && b < contour.length && a !== b) {
+      start = a;
+      end = b;
+    }
+  }
+  if (start === null || end === null) {
+    const arcPoints = endplate.arc_points ?? [];
+    if (arcPoints.length >= 2) {
+      const findNearest = (point: Point): number => {
+        let best = 0;
+        let bestDist = Infinity;
+        contour.forEach((candidate, index) => {
+          const dist = Math.hypot(candidate[0] - point[0], candidate[1] - point[1]);
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = index;
+          }
+        });
+        return best;
+      };
+      start = findNearest(arcPoints[0]);
+      end = findNearest(arcPoints[arcPoints.length - 1]);
+    }
+  }
+  if (start === null || end === null || start === end) return null;
+  let long = false;
+  if (arcIndicesRaw.length >= 2) {
+    const shortIndices = arcIndices(contour, start, end, false);
+    long = !(
+      shortIndices.length === arcIndicesRaw.length &&
+      shortIndices.every((value, index) => value === arcIndicesRaw[index])
+    );
+  }
+  return { start, end, long };
+}
+
+export const BRANCH_ACTION_OPTIONS = [
+  { label: '前屈', value: 'flexion' },
+  { label: '后伸', value: 'extension' },
+  { label: '中立', value: 'neutral' },
+  { label: '其他', value: 'other' },
+];
+
+export const BRANCH_PHASE_OPTIONS = [
+  { label: '去程', value: 'outbound' },
+  { label: '回程', value: 'return' },
+  { label: '整体', value: 'whole' },
+];
+
+export const VISIBILITY_OPTIONS = [
+  { label: '已测量', value: 'measured' },
+  { label: '缺失', value: 'missing' },
+  { label: '未尝试', value: 'not_attempted' },
+];
+
+export const QC_KIND_LABELS: Record<string, string> = {
+  angle_jump: '角度跳变',
+  centroid_shift: '质心位移',
+  lambda_jump: 'λ 跳变',
+  sign_flip: '方向翻转',
+  low_edge_score: '边缘贴合低',
+};
+
+export function qcKindLabel(kind: string): string {
+  return QC_KIND_LABELS[kind] ?? kind;
+}
+
+export function formatQcValue(issue: Pick<QCIssue, 'kind' | 'value'>): string {
+  const value = Number(issue.value);
+  if (!Number.isFinite(value)) return '—';
+  if (issue.kind === 'angle_jump') return `${value.toFixed(1)}°`;
+  if (issue.kind === 'centroid_shift') return `${Math.round(value)} px`;
+  if (issue.kind === 'lambda_jump') return `×${value.toFixed(3)}`;
+  if (issue.kind === 'low_edge_score') return value.toFixed(2);
+  if (issue.kind === 'sign_flip') return '反向';
+  return value.toFixed(2);
+}
+
+export function normalizeRepeatIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const result: string[] = [];
+  for (const item of raw) {
+    const value = typeof item === 'string' ? item.trim() : '';
+    if (value && !result.includes(value)) result.push(value);
+  }
+  return result;
+}
+
+export function nextRepeatId(ids: readonly string[]): string {
+  let max = 1;
+  for (const id of ids) {
+    const match = /^R(\d+)$/i.exec(id.trim());
+    if (match) max = Math.max(max, Number(match[1]));
+  }
+  return `R${max + 1}`;
+}
+
+export function normalizeBranches(raw: unknown): BranchRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const result: BranchRecord[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const action = typeof item.action === 'string' ? item.action : 'other';
+    const phase = typeof item.phase === 'string' ? item.phase : 'whole';
+    const start = typeof item.start === 'string' ? item.start : '';
+    const end = typeof item.end === 'string' ? item.end : '';
+    const record: BranchRecord = {
+      action,
+      phase,
+      start,
+      end,
+      label: typeof item.label === 'string' ? item.label : undefined,
+    };
+    result.push(record);
+  }
+  return result;
 }

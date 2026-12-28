@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
+  arcIndices,
+  arcPoints,
   boundingBox,
+  buildTemplateDraftGeometry,
   directedAngleDeg,
   endplateEndpoints,
+  fitLine,
   handlePositions,
+  nearestEdgePoint,
+  nearestVertexIndex,
   normalizeDeg,
   pointInPolygon,
   polygonArea,
@@ -186,5 +192,96 @@ describe('polygon primitives', () => {
   it('returns null endplate endpoints for an empty arc', () => {
     expect(endplateEndpoints([])).toBeNull();
     expect(endplateEndpoints([[1, 2], [3, 4]])).toEqual([[1, 2], [3, 4]]);
+  });
+});
+
+describe('arc and template draft helpers', () => {
+  const square: Array<[number, number]> = [
+    [0, 0],
+    [10, 0],
+    [10, 10],
+    [0, 10],
+  ];
+
+  it('resolves short and long contour arcs with ordered indices', () => {
+    expect(arcIndices(square, 0, 2, false)).toEqual([0, 1, 2]);
+    expect(arcIndices(square, 0, 2, true)).toEqual([0, 3, 2]);
+    expect(arcIndices(square, 3, 1, false)).toEqual([3, 0, 1]);
+    expect(arcIndices(square, 3, 1, true)).toEqual([3, 2, 1]);
+    const arc = arcPoints(square, [0, 1, 2]);
+    expect(arc).toHaveLength(3);
+  });
+
+  it('fits a total-least-squares line and wraps the angle', () => {
+    const horizontal = fitLine([
+      [0, 0],
+      [10, 0],
+      [20, 0],
+    ]);
+    expect(horizontal).not.toBeNull();
+    expect(horizontal?.center).toEqual([10, 0]);
+    expect(horizontal?.angleDeg).toBeCloseTo(0, 6);
+    expect(horizontal?.span).toBeCloseTo(20, 6);
+    expect(horizontal?.rms).toBeCloseTo(0, 6);
+
+    const vertical = fitLine([
+      [5, 0],
+      [5, 10],
+      [5, 20],
+    ]);
+    expect(vertical?.angleDeg).toBeCloseTo(90, 6);
+
+    const diagonal = fitLine([
+      [0, 0],
+      [10, 10],
+      [20, 20],
+    ]);
+    expect(Math.abs(diagonal?.angleDeg ?? 0)).toBeCloseTo(45, 5);
+  });
+
+  it('builds draft geometry with centroid, area, arc and directed angle', () => {
+    const geometry = buildTemplateDraftGeometry({
+      contour: square,
+      closed: true,
+      arcStart: 0,
+      arcEnd: 1,
+      arcLong: false,
+      sign: -1,
+    });
+    expect(geometry.area_px2).toBeCloseTo(100, 6);
+    expect(geometry.centroid).toEqual([5, 5]);
+    expect(geometry.arc?.indices).toEqual([0, 1]);
+    expect(geometry.angle_deg).toBeCloseTo(0, 6);
+    expect(geometry.directed_angle_deg).toBeCloseTo(180, 6);
+    const longArc = buildTemplateDraftGeometry({
+      contour: square,
+      closed: true,
+      arcStart: 0,
+      arcEnd: 1,
+      arcLong: true,
+      sign: 1,
+    });
+    expect(longArc.arc?.indices).toEqual([0, 3, 2, 1]);
+  });
+
+  it('returns null arc when endpoints are incomplete', () => {
+    const geometry = buildTemplateDraftGeometry({
+      contour: square,
+      closed: true,
+      arcStart: 0,
+      arcEnd: null,
+      sign: 1,
+    });
+    expect(geometry.arc).toBeNull();
+    expect(geometry.angle_deg).toBeNull();
+  });
+
+  it('finds nearest edge projections for Alt+click insertion', () => {
+    const edge = nearestEdgePoint(square, [4, -2], true);
+    expect(edge?.index).toBe(0);
+    expect(edge?.point[0]).toBeCloseTo(4, 6);
+    expect(edge?.point[1]).toBeCloseTo(0, 6);
+    expect(edge?.distance).toBeCloseTo(2, 6);
+    expect(nearestVertexIndex(square, [0.5, 0.5])?.index).toBe(0);
   });
 });
