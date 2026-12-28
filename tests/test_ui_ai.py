@@ -383,7 +383,7 @@ def test_responsive_toolstrip_collapses_text_without_losing_controls(
         window.show()
         qapp.processEvents()
         window._update_responsive_chrome(1600)
-        assert window.annotated_label.isVisible()
+        assert not window.annotated_label.isVisible()
         assert window.tb_overlay.toolButtonStyle() == Qt.ToolButtonTextBesideIcon
         window._update_responsive_chrome(1120)
         assert not window.annotated_label.isVisible()
@@ -456,6 +456,40 @@ def test_template_variant_combo_popup_keeps_committed_value(tmp_path: Path, qapp
         combo.hidePopup()
         qapp.processEvents()
         assert combo.currentIndex() == target
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
+def test_selected_frame_scrolls_into_view_and_uses_clean_name(tmp_path: Path, qapp):
+    import shutil
+
+    from PySide6.QtCore import QPoint
+
+    root = tmp_path / "D01"
+    series_dir = root / "low_dose"
+    series_dir.mkdir(parents=True)
+    first = series_dir / "f0001.png"
+    _write_image(first)
+    for index in range(2, 36):
+        shutil.copyfile(first, series_dir / f"f{index:04d}.png")
+    session = Session(root)
+    # Populate a frame annotation so opening writes no side effects.
+    window = _window(tmp_path)
+    try:
+        window.open_subject(root)
+        window.resize(1000, 620)
+        window.show()
+        qapp.processEvents()
+        target = series_dir / "f0030.png"
+        assert window.open_image(target)
+        qapp.processEvents()
+        item = window._image_items[target]
+        assert item.text(0) == "f0030"
+        assert item.toolTip(0).startswith("f0030.png")
+        rect = window.tree.visualItemRect(item)
+        assert window.tree.viewport().rect().intersects(rect)
     finally:
         window.close()
         window.deleteLater()

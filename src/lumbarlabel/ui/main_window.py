@@ -23,6 +23,7 @@ from PySide6.QtGui import (
     QKeySequence,
 )
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QDialog,
     QComboBox,
     QFileDialog,
@@ -449,8 +450,10 @@ class MainWindow(QMainWindow):
         layout.addStretch(1)
         self.annotated_label = QLabel("已标注 0 / 0")
         self.annotated_label.setObjectName("Chip")
-        layout.addWidget(self.annotated_label)
-        layout.addSpacing(6)
+        # Progress is already shown in the filmstrip header and status bar;
+        # keep this widget hidden so the toolbar stays uncluttered.
+        self.annotated_label.setVisible(False)
+        layout.addSpacing(4)
         self.tb_film = QToolButton()
         self.tb_film.setText("胶片")
         self.tb_film.setIcon(svg_icon("film", COLORS["muted"], 16))
@@ -846,7 +849,7 @@ class MainWindow(QMainWindow):
         compact = width < 1280
         annotated = getattr(self, "annotated_label", None)
         if annotated is not None:
-            annotated.setVisible(not compact)
+            annotated.setVisible(False)
         style = Qt.ToolButtonIconOnly if compact else Qt.ToolButtonTextBesideIcon
         for button in getattr(self, "_toolbar_text_buttons", []):
             button.setToolButtonStyle(style)
@@ -1229,9 +1232,9 @@ class MainWindow(QMainWindow):
             self.tree.addTopLevelItem(top)
             images = []
             for image in entry.images:
-                item = QTreeWidgetItem([image.name])
+                item = QTreeWidgetItem([image.stem])
                 item.setData(0, Qt.UserRole, str(image))
-                item.setToolTip(0, str(image))
+                item.setToolTip(0, image.name)
                 item.setIcon(0, dot_icon(COLORS["border"]))
                 top.addChild(item)
                 self._image_items[image] = item
@@ -1524,6 +1527,7 @@ class MainWindow(QMainWindow):
         item = self._image_items.get(self.current_path)
         if item is not None:
             self.tree.setCurrentItem(item)
+            self.tree.scrollToItem(item, QAbstractItemView.PositionAtCenter)
 
     def _nav_images(self) -> list[Path]:
         if self.current_path is not None:

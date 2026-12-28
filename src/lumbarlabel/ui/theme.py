@@ -77,7 +77,7 @@ QLabel#Chip {
     padding: 2px 8px; color: @muted; font-size: 11px;
 }
 QLabel#Lambda {
-    color: @pink; font-size: 24px; font-weight: 700;
+    color: @text; font-size: 24px; font-weight: 600;
 }
 QLabel#Metric { color: @text; font-size: 11px; font-weight: 600; }
 QLabel#MetricMuted { color: @muted; font-size: 11px; }
@@ -310,23 +310,27 @@ QListWidget#Filmstrip::item:selected {
 }
 #BranchBar { background: transparent; }
 QToolButton#BranchButton, QToolButton#BranchApply {
-    background: @bg_card;
+    background: transparent;
     color: @muted;
-    border: 1px solid @border;
+    border: 1px solid transparent;
     border-radius: 6px;
-    padding: 2px 8px;
-    font-size: 10px;
+    padding: 3px 8px;
+    font-size: 11px;
 }
 QToolButton#BranchButton:hover, QToolButton#BranchApply:hover {
     color: @text;
-    border-color: #2d4157;
+    background: @bg_hover;
 }
 QToolButton#BranchButton:checked {
     background: @accent_soft;
     color: @text;
     border-color: @accent;
 }
-QToolButton#BranchApply { background: @accent_soft; color: @text; }
+QToolButton#BranchApply {
+    background: @accent_soft;
+    color: @text;
+    border-color: #2b4f86;
+}
 QLabel#BranchHint {
     color: #c4b5fd;
     background: rgba(167, 139, 250, 0.12);
