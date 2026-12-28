@@ -196,6 +196,7 @@ export function Toolbar({
           className="toolbar-dropdown"
           size="sm"
           title="轮廓标签密度"
+          leadingIcon="tag"
         />
       </div>
 

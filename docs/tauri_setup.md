@@ -4,9 +4,11 @@ The desktop shell lives in `src-tauri/` (Tauri v2, Rust). It loads the React/TS 
 (`frontend/`, Vite) and launches the Python API sidecar (`python -m lumbarlabel.api` on
 `127.0.0.1:8765`). The existing PySide desktop app (`python -m lumbarlabel`) is unchanged.
 
-> **Status note:** the current Windows machine has no Rust/Cargo toolchain, so the Rust
-> shell and `tauri.conf.json` have been statically reviewed and syntax-checked, but **not
-> compiled**. See [Validation status](#validation-status).
+> **Status note:** verified on the current Windows environment after installing Rust
+> 1.101.0, VS Build Tools 2022 (MSVC x64), WebView2 Evergreen, `@tauri-apps/cli` 2.13.1 and
+> Pillow 13.0.0 in the project Python env. `cargo check`, `tauri build --debug --no-bundle`
+> and launching the built `lumbarlabel.exe` with the Python API sidecar all succeed. See
+> [Validation status](#validation-status).
 
 ## Prerequisites
 
@@ -34,13 +36,13 @@ used: the sidecar is spawned with `std::process::Command`, which keeps capabilit
 
 ## Tauri configuration
 
-- `productName`: `LumbarLabel`, `identifier`: `com.lumbarlabel.app`, version `0.1.0`
+- `productName`: `LumbarLabel`, `identifier`: `com.lumbarlabel.desktop`, version `0.1.0`
 - Main window (`label: "main"`): 1440x920, min 1024x640, `decorations: false`,
   `title: "LumbarLabel"`, `resizable`, centered, initially visible.
 - `build.frontendDist`: `../frontend/dist`
 - `build.devUrl`: `http://localhost:5173`
-- `build.beforeDevCommand`: `npm --prefix ../frontend run dev`
-- `build.beforeBuildCommand`: `npm --prefix ../frontend run build`
+- `build.beforeDevCommand`: `npm --prefix frontend run dev`
+- `build.beforeBuildCommand`: `npm --prefix frontend run build`
 
 The Tauri CLI changes its working directory to `src-tauri/` before running
 `beforeDevCommand` / `beforeBuildCommand`, so the `../frontend` prefix resolves to
@@ -219,22 +221,26 @@ with project deps. A fully standalone installer would require packaging the API 
 
 ## Validation status
 
-Performed in this environment (no Rust toolchain, so no `cargo check` / `cargo tauri dev`):
+Verified in the current Windows environment (Rust 1.101.0, VS Build Tools 2022 MSVC x64,
+Windows SDK 10.0.26100, WebView2 Runtime 159, Node 24, `@tauri-apps/cli` 2.13.1):
 
-- `src-tauri/tauri.conf.json` and `src-tauri/capabilities/default.json` parsed with Node
-  `JSON.parse` — OK.
-- `src-tauri/Cargo.toml` parsed with Python 3.11 `tomllib` — OK.
-- `run-web.ps1` and `run-tauri.ps1` parsed with Windows PowerShell 5.1
-  `System.Management.Automation.Language.Parser` — 0 syntax errors.
-- Icons generated with Pillow 12 and reloaded/verified (PNG RGBA sizes 32/128/256/512;
-  multi-size ICO 16/24/32/48/64/128/256).
-- Rust code reviewed against Tauri v2 APIs (`Builder::setup/build/run`, `RunEvent::Exit`,
-  `AppHandle::try_state`, `core:window:*` permission identifiers), but **not compiled**.
+- `npm --prefix frontend run build` / `run test` — passed (26 frontend tests).
+- `PYTHONPATH=src python -m pytest -q` — 128 passed, including API sidecar tests.
+- `cargo check` in `src-tauri/` — passed.
+- `tauri build --debug --no-bundle` — produced `src-tauri/target/debug/lumbarlabel.exe`.
+- Launched the built Tauri binary; it spawned `python -m lumbarlabel.api` on `127.0.0.1:8765`,
+  `/api/health` returned 200, and the real desktop window displayed subject `0001` with the
+  React UI (verified via desktop screenshot).
+- Browser mode (API serving `frontend/dist`) verified at 1440×920 and 1024×640 with Edge.
+- Fixed beforeBuildCommand/beforeDevCommand paths to run `npm --prefix frontend ...` from the
+  repository root (Tauri CLI's command working directory), and added frontend boot retry for
+  the short window while the sidecar starts.
 
-Once Rust + MSVC are installed, run:
+### Packaging limitations
 
-```powershell
-cd D:\lumberlabel\src-tauri
-cargo check
-cargo tauri dev
-```
+- `tauri build` currently bundles the frontend and Rust shell but **not** Python runtime,
+  site-packages or `src/lumbarlabel`; the app expects a repo checkout (or
+  `LUMBARLABEL_REPO_ROOT`) and Python 3.11 with Pillow/numpy. Standalone packaging needs a
+  PyInstaller sidecar or equivalent (future work).
+- Installer bundling (MSI/NSIS) has not been produced yet; `--no-bundle` debug binary was
+  used for verification.

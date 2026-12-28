@@ -83,8 +83,8 @@ function TemplatePreview({ template }: { template: TemplateVariant | null }) {
     );
   }
   const W = 304;
-  const H = 112;
-  const padding = 16;
+  const H = 92;
+  const padding = 12;
   const box = boundingBox(template.contour);
   const spanX = Math.max(box.width, 1);
   const spanY = Math.max(box.height, 1);
@@ -99,7 +99,7 @@ function TemplatePreview({ template }: { template: TemplateVariant | null }) {
   const centroid = map(template.centroid);
   const arc = (template.endplate?.arc_points ?? []).map(map);
   const unit = directionUnit(template.angle_deg, template.sign);
-  const arrowLength = 26;
+  const arrowLength = 23;
   const tip: [number, number] = [
     centroid[0] + unit[0] * arrowLength,
     centroid[1] + unit[1] * arrowLength,
@@ -517,7 +517,7 @@ export function Inspector({
               </>
             ) : (
               <div className="detail-line detail-faint">
-                点击表格行或画布轮廓选择已标注椎体；{vertebra} 为当前活动椎体。
+                选择表格行或画布轮廓查看详情
               </div>
             )}
           </div>
@@ -526,6 +526,7 @@ export function Inspector({
             className={`frame-summary ${
               frameStats.unrecorded.length === 0 ? 'is-complete' : 'is-incomplete'
             }`}
+            aria-live="polite"
           >
             {frameStats.unrecorded.length === 0
               ? '本帧 6/6 椎体已记录'
@@ -537,7 +538,25 @@ export function Inspector({
         <section className="card template-card" aria-label="活动模板">
           <div className="card-head">
             <h3 className="card-title">活动模板</h3>
-            <span className="chip chip-muted">{vertebra}</span>
+            <div className="card-head-right">
+              <span className="chip chip-muted">{vertebra}</span>
+              <button
+                type="button"
+                className="btn btn-xs btn-accent-soft template-place-btn"
+                disabled={!canPlaceTemplate || locked}
+                title={
+                  canPlaceTemplate
+                    ? `在当前椎体放置模板（T）`
+                    : activeTemplate
+                      ? '请先确认或取消当前操作'
+                      : '当前椎体还没有模板'
+                }
+                onClick={onPlaceTemplate}
+              >
+                <Icon name="template" size={13} />
+                <span>放置</span>
+              </button>
+            </div>
           </div>
           {variants.length > 1 ? (
             <div className="variant-row">
@@ -578,30 +597,13 @@ export function Inspector({
                 {activeTemplate ? formatArea(activeTemplate.area_px2) : '—'}
               </span>
             </div>
-            <div className="metric-box">
-              <span className="metric-label">线性尺寸</span>
+            <div className="metric-box" title="线性尺寸">
+              <span className="metric-label">尺寸</span>
               <span className="metric-value">
                 {activeTemplate ? `${activeTemplate.linear_size_px.toFixed(1)} px` : '—'}
               </span>
             </div>
           </div>
-          <button
-            type="button"
-            className="btn btn-block"
-            disabled={!canPlaceTemplate || locked}
-            title={
-              canPlaceTemplate
-                ? '在当前椎体放置模板（T）'
-                : activeTemplate
-                  ? '请先确认或取消当前操作'
-                  : '当前椎体还没有模板'
-            }
-            onClick={onPlaceTemplate}
-          >
-            <Icon name="template" size={15} />
-            <span>放置 {vertebra} 模板</span>
-            <kbd>T</kbd>
-          </button>
         </section>
       </div>
 

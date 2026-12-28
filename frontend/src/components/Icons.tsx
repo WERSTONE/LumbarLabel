@@ -23,7 +23,8 @@ export type IconName =
   | 'folder'
   | 'refresh'
   | 'alert'
-  | 'rotate';
+  | 'rotate'
+  | 'tag';
 
 const PATHS: Record<IconName, ReactNode> = {
   search: (
@@ -130,6 +131,12 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M12.8 8a4.8 4.8 0 1 1-1.4-3.4" />
       <path d="M12.8 2.8v2.8H10" />
+    </>
+  ),
+  tag: (
+    <>
+      <path d="M2.2 8.5 8.4 2.3h3.9a1.3 1.3 0 0 1 1.3 1.3v3.9l-6.2 6.2a1 1 0 0 1-1.4 0L2.2 9.9a1 1 0 0 1 0-1.4Z" />
+      <circle cx="10.3" cy="5.7" r="1" fill="currentColor" stroke="none" />
     </>
   ),
 };

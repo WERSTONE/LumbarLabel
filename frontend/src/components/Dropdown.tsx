@@ -8,7 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Icon } from './Icons';
+import { Icon, type IconName } from './Icons';
 
 export interface DropdownOption {
   value: string;
@@ -29,6 +29,7 @@ export interface DropdownProps {
   size?: 'sm' | 'md';
   dataAutofocus?: boolean;
   id?: string;
+  leadingIcon?: IconName;
 }
 
 interface MenuPosition {
@@ -51,6 +52,7 @@ export function Dropdown({
   size = 'md',
   dataAutofocus = false,
   id,
+  leadingIcon,
 }: DropdownProps) {
   const [open, setOpen] = useState(false);
   const selectedIndex = Math.max(
@@ -234,6 +236,9 @@ export function Dropdown({
         }}
         onKeyDown={handleTriggerKeyDown}
       >
+        {leadingIcon ? (
+          <Icon name={leadingIcon} size={14} className="dropdown-leading-icon" />
+        ) : null}
         <span className={`dropdown-value ${selected ? '' : 'is-placeholder'}`}>
           {selected?.dotColor ? (
             <span

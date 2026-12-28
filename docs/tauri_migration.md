@@ -100,10 +100,10 @@ area = template.area_px2 * lam^2. Add TS unit tests for this.
 ## Tauri (`src-tauri/`)
 
 Tauri v2 (`tauri = "2"`, `tauri-build = "2"`). Config:
-- productName "LumbarLabel", identifier "com.lumbarlabel.app"
+- productName "LumbarLabel", identifier "com.lumbarlabel.desktop"
 - window 1440x920 min 1024x640, `decorations: false` (custom HTML titlebar), initial visible.
 - `build.frontendDist: "../frontend/dist"`, `build.devUrl: "http://localhost:5173"`,
-  `beforeDevCommand: "npm --prefix ../frontend run dev"`, `beforeBuildCommand: "npm --prefix ../frontend run build"`.
+  `beforeDevCommand: "npm --prefix frontend run dev"`, `beforeBuildCommand: "npm --prefix frontend run build"`.
 - Rust setup launches Python sidecar: prefer `LUMBARLABEL_PYTHON` env or `python`/project conda python,
   `-m lumbarlabel.api --host 127.0.0.1 --port 8765 --data-root <LUMBARLABEL_DATA_ROOT or D:/lumber/data/raw>`,
   env `PYTHONPATH=<repo>/src`; wait for `/api/health` up to ~8s; keep child handle and kill on exit.
@@ -112,8 +112,7 @@ Tauri v2 (`tauri = "2"`, `tauri-build = "2"`). Config:
 - Include `src-tauri/icons/icon.ico`/`icon.png` simple placeholder if needed for config; can generate with Python/Pillow.
 - Root helper scripts: `run-web.ps1` (start API + Vite or build preview) and `run-tauri.ps1`.
 
-Note: Rust/Cargo is not installed in the current Windows environment; the Tauri shell may be
-syntax/static-reviewed but not compiled here. Document that in final report.
+Note: Rust 1.101.0, VS Build Tools 2022 (MSVC x64), WebView2, `@tauri-apps/cli` 2.13.1 and Pillow 13 were installed in the current Windows environment; `cargo check`, `tauri build --debug --no-bundle` and launching the built desktop binary with the Python sidecar were verified. Installer bundling/Python runtime packaging remains future work.
 
 ## Verification
 

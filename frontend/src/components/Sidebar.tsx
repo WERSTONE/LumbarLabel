@@ -16,7 +16,7 @@ import {
 import { Dropdown } from './Dropdown';
 import { Icon } from './Icons';
 
-const FRAME_ROW_HEIGHT = 32;
+const FRAME_ROW_HEIGHT = 30;
 const OVERSCAN = 6;
 
 export interface SidebarHandle {

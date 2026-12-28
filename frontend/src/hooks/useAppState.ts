@@ -383,7 +383,25 @@ export function useAppState() {
     setFramesError(null);
     setContextError(null);
     try {
-      const response = await fetchSubjects();
+      // The Tauri shell shows the window immediately while the Python
+      // sidecar is still starting. Retry transient connection failures for a
+      // few seconds before surfacing the boot-error screen.
+      const retryDelays = [350, 500, 700, 900, 1200, 1500, 2000];
+      let response: Awaited<ReturnType<typeof fetchSubjects>> | null = null;
+      let lastError: unknown = null;
+      for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+        try {
+          response = await fetchSubjects();
+          break;
+        } catch (error) {
+          lastError = error;
+          const retryable = error instanceof ApiError && error.status === 0;
+          if (!retryable || attempt === retryDelays.length) throw error;
+          await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+          if (token !== rootTokenRef.current) return;
+        }
+      }
+      if (!response) throw lastError ?? new Error('无法连接本地 API 服务');
       if (token !== rootTokenRef.current) return;
       const list = normalizeSubjects(response.subjects);
       setSubjects(list);

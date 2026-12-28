@@ -28,7 +28,7 @@
 - 前端验证：`npm --prefix frontend run build`、`npm --prefix frontend run test`
 - Python API 测试：`tests/test_api_server.py`
 
-当前环境未安装 Rust/Cargo，因此 Tauri Rust 外壳已做静态检查但未编译；浏览器模式与 Python API 已实测通过。
+已在本机安装 Rust 1.101、VS Build Tools 2022（MSVC）、WebView2、@tauri-apps/cli 2.13.1 与 Pillow 13，已验证 `cargo check`、`tauri build --debug --no-bundle` 并实际启动 Tauri 窗口与 Python sidecar。完整打包仍需将 Python 运行时作为 sidecar 打包。
 
 ## 界面
 
