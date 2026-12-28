@@ -85,6 +85,7 @@ interface CanvasProps {
   overlay: boolean;
   invert: boolean;
   crosshair: boolean;
+  onionSkin: boolean;
   labelMode: LabelMode;
   imageMode: ImageMode;
   candidate: Candidate | null;
@@ -259,6 +260,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     overlay,
     invert,
     crosshair,
+    onionSkin,
     labelMode,
     imageMode,
     candidate,
@@ -668,6 +670,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
 
     const ctxData = activeContextRef.current;
     const draft = templateDraftRef.current;
+    if (overlay && onionSkin && ctxData && !draft) {
+      for (const measurement of Object.values(
+        ctxData.previous_annotations ?? {},
+      )) {
+        drawOnionMeasurement(ctx, measurement, currentView, project);
+      }
+    }
     if (overlay && ctxData && !draft) {
       const vertebrae = ctxData.frame_detail?.vertebrae ?? {};
       const activeCandidate = candidateRef.current;
@@ -701,6 +710,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     selected,
     overlay,
     crosshair,
+    onionSkin,
     labelMode,
     candidate,
     templateDraft,
@@ -1098,6 +1108,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
             {modeBadge}
           </div>
         ) : null}
+        {onionSkin ? (
+          <div className="canvas-pill onion-pill" role="status">
+            <span className="onion-swatch" aria-hidden="true" />
+            {activeContext?.previous_frame
+              ? `洋葱皮 · 上一帧 ${activeContext.previous_frame}`
+              : '洋葱皮 · 首帧无上一帧'}
+          </div>
+        ) : null}
         {imageLoading ? (
           <div className="canvas-pill" role="status">
             <span className="spinner spinner-sm" /> 载入图像…
@@ -1168,6 +1186,37 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     </div>
   );
 });
+
+function drawOnionMeasurement(
+  ctx: CanvasRenderingContext2D,
+  measurement: Measurement,
+  view: Viewport,
+  project: (x: number, y: number) => [number, number],
+): void {
+  if (measurement.contour.length < 2) return;
+  const points = measurement.contour.map(([x, y]) => project(x, y));
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(191, 90, 242, 0.58)';
+  ctx.lineWidth = 1.35;
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  points.forEach(([x, y], index) => {
+    if (index === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.closePath();
+  ctx.stroke();
+  const cx = measurement.centroid[0] * view.scale + view.tx;
+  const cy = measurement.centroid[1] * view.scale + view.ty;
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(191, 90, 242, 0.55)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 1.8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
 
 function drawMeasurement(
   ctx: CanvasRenderingContext2D,

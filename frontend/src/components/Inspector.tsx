@@ -1,4 +1,4 @@
-import { VERTEBRAE, type ContextResponse, type Measurement, type MissingRecord, type Point, type TemplateVariant, type Vertebra } from '../api/types';
+import { VERTEBRAE, type ContextResponse, type GuidanceSuggestion, type Measurement, type MissingRecord, type Point, type TemplateVariant, type Vertebra } from '../api/types';
 import {
   boundingBox,
   directionUnit,
@@ -39,6 +39,9 @@ interface InspectorProps {
   canEdit: boolean;
   canFlip: boolean;
   busy: string | null;
+  guidance: (GuidanceSuggestion & { key: string }) | null;
+  onApplyGuidance: () => void;
+  onDismissGuidance: () => void;
   onSelectMeasurement: (vertebra: Vertebra) => void;
   onSelectVariant: (variant: TemplateVariant) => void;
   onPlaceTemplate: () => void;
@@ -226,6 +229,9 @@ export function Inspector({
   canEdit,
   canFlip,
   busy,
+  guidance,
+  onApplyGuidance,
+  onDismissGuidance,
   onSelectMeasurement,
   onSelectVariant,
   onPlaceTemplate,
@@ -354,6 +360,34 @@ export function Inspector({
               </div>
             ) : null}
           </div>
+          {guidance && candidate ? (
+            <div className="guidance-row" role="status" aria-live="polite">
+              <span className="guidance-title">贴合建议</span>
+              <span className="guidance-detail">
+                dx {guidance.dx > 0 ? '+' : ''}
+                {guidance.dx} · dy {guidance.dy > 0 ? '+' : ''}
+                {guidance.dy} · 增益 {guidance.gain.toFixed(3)}
+              </span>
+              <button
+                type="button"
+                className="btn btn-xs btn-accent-soft"
+                disabled={locked}
+                title="应用贴合建议（A），不会自动保存"
+                onClick={onApplyGuidance}
+              >
+                应用
+              </button>
+              <button
+                type="button"
+                className="btn-icon-plain"
+                aria-label="忽略贴合建议"
+                title="忽略贴合建议"
+                onClick={onDismissGuidance}
+              >
+                <Icon name="x" size={12} />
+              </button>
+            </div>
+          ) : null}
         </section>
 
         <section className="card measurements-card" aria-label="当前帧测量">

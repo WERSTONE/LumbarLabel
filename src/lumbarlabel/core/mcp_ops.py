@@ -160,6 +160,7 @@ def list_frames(
     *,
     data_root: str | None = None,
     status: str | None = None,
+    repeat: str | None = None,
     limit: int = 40,
     offset: int = 0,
 ) -> dict:
@@ -179,12 +180,43 @@ def list_frames(
     root = resolve_subject(subject, data_root)
     entry = _resolve_series(root, series)
     store = SubjectStore(root)
+    repeat_id = str(repeat).strip() if repeat is not None else None
+    if repeat_id == "":
+        repeat_id = None
     rows = []
     for image in entry.images[int(offset):]:
-        state = store.frame_status(image)
+        frame = None
+        if repeat_id is not None:
+            if repeat_id in store.list_repeats(image):
+                frame = store.load_repeat(image, repeat_id)
+        elif store.is_annotated(image):
+            frame = store.load_frame(image)
+        if frame is None:
+            state = "none"
+            drafts = 0
+            ai_drafts = 0
+        else:
+            state = frame_status(frame)
+            drafts = 0
+            ai_drafts = 0
+            records = list(frame.vertebrae.values()) + list(frame.missing.values())
+            for record in records:
+                if record.review_state != "draft":
+                    continue
+                drafts += 1
+                if str(record.source or "").lower().startswith("llm"):
+                    ai_drafts += 1
         if status and state != status:
             continue
-        rows.append({"name": image.name, "stem": image.stem, "status": state})
+        rows.append(
+            {
+                "name": image.name,
+                "stem": image.stem,
+                "status": state,
+                "drafts": drafts,
+                "ai_drafts": ai_drafts,
+            }
+        )
         if len(rows) >= max(1, int(limit)):
             break
     return {
@@ -193,6 +225,7 @@ def list_frames(
         "kind": entry.kind,
         "count": entry.count,
         "offset": int(offset),
+        "repeat": repeat_id,
         "frames": rows,
     }
 

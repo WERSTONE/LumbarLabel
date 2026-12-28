@@ -36,11 +36,13 @@ interface ToolbarProps {
   invert: boolean;
   overlay: boolean;
   crosshair: boolean;
+  onionSkin: boolean;
   labelMode: LabelMode;
   imageMode: ImageMode;
   onToggleInvert: () => void;
   onToggleOverlay: () => void;
   onToggleCrosshair: () => void;
+  onToggleOnionSkin: () => void;
   onLabelModeChange: (mode: LabelMode) => void;
   onImageModeChange: (mode: ImageMode) => void;
   zoom: number;
@@ -88,11 +90,13 @@ export function Toolbar({
   invert,
   overlay,
   crosshair,
+  onionSkin,
   labelMode,
   imageMode,
   onToggleInvert,
   onToggleOverlay,
   onToggleCrosshair,
+  onToggleOnionSkin,
   onLabelModeChange,
   onImageModeChange,
   zoom,
@@ -241,6 +245,16 @@ export function Toolbar({
           onClick={onToggleCrosshair}
         >
           <Icon name="crosshair" size={15} />
+        </button>
+        <button
+          type="button"
+          className={`btn icon-btn ${onionSkin ? 'is-active' : ''}`}
+          aria-pressed={onionSkin}
+          aria-label="洋葱皮：叠加上一帧轮廓"
+          title="洋葱皮：叠加上一帧轮廓（O）"
+          onClick={onToggleOnionSkin}
+        >
+          <Icon name="layers" size={15} />
         </button>
         <Dropdown
           value={labelMode}

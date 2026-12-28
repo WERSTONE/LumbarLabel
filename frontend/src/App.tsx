@@ -280,6 +280,11 @@ export default function App() {
         s.toggleCrosshair();
         return;
       }
+      if (lower === 'o') {
+        event.preventDefault();
+        s.toggleOnionSkin();
+        return;
+      }
       if (lower === 'm') {
         event.preventDefault();
         requestMissing();
@@ -314,6 +319,11 @@ export default function App() {
 
       const cand = s.candidate;
       if (cand) {
+        if (lower === 'a' && s.guidance) {
+          event.preventDefault();
+          s.applyGuidance();
+          return;
+        }
         const step = shift ? 10 : 1;
         const t = { ...cand.transform };
         if (key === 'ArrowLeft') {
@@ -668,11 +678,13 @@ export default function App() {
         invert={state.invert}
         overlay={state.overlay}
         crosshair={state.crosshair}
+        onionSkin={state.onionSkin}
         labelMode={state.labelMode}
         imageMode={state.imageMode}
         onToggleInvert={state.toggleInvert}
         onToggleOverlay={state.toggleOverlay}
         onToggleCrosshair={state.toggleCrosshair}
+        onToggleOnionSkin={state.toggleOnionSkin}
         onLabelModeChange={state.setLabelMode}
         onImageModeChange={state.setImageMode}
         zoom={zoom}
@@ -715,6 +727,7 @@ export default function App() {
             overlay={state.overlay}
             invert={state.invert}
             crosshair={state.crosshair}
+            onionSkin={state.onionSkin}
             labelMode={state.labelMode}
             imageMode={state.imageMode}
             candidate={state.candidate}
@@ -759,6 +772,9 @@ export default function App() {
           canEdit={canEdit}
           canFlip={canFlip}
           busy={state.busy}
+          guidance={state.guidance}
+          onApplyGuidance={state.applyGuidance}
+          onDismissGuidance={state.dismissGuidance}
           onSelectMeasurement={state.selectMeasurement}
           onSelectVariant={state.selectTemplateVariant}
           onPlaceTemplate={state.enterPlacement}
@@ -860,7 +876,9 @@ export default function App() {
           vertebra={dialog.vertebra}
           repeatId={state.activeRepeat}
           onClose={() => setDialog(null)}
-          onSubmit={(count) => state.batchApply(dialog.vertebra, count)}
+          onSubmit={(count, allTemplates) =>
+            state.batchApply(dialog.vertebra, count, allTemplates)
+          }
         />
       ) : null}
 
@@ -914,6 +932,7 @@ export default function App() {
           subject={state.subject}
           onClose={() => setDialog(null)}
           onExport={state.exportData}
+          onLoadSummary={state.runExportSummary}
         />
       ) : null}
 

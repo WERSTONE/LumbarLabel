@@ -912,11 +912,15 @@ def _frames_payload(state: ApiState, query: dict[str, list[str]]) -> dict[str, A
         status = str(status).strip()
         if status == "":
             status = None
+    repeat = _parse_repeat(
+        _query_value(query, "repeat", required=False, default=None)
+    )
     return mcp_ops.list_frames(
         subject,
         series,
         data_root=str(state.data_root),
         status=status,
+        repeat=repeat,
         limit=int(limit or 0),
         offset=int(offset or 0),
     )
@@ -937,6 +941,23 @@ def _context_payload(state: ApiState, query: dict[str, list[str]]) -> dict[str, 
     meta = session.series_meta_for(entry.name)
     order = {image.stem: idx for idx, image in enumerate(entry.images)}
     active_branches = meta.branches_for(image_path.stem, order=order)
+    previous_frame: str | None = None
+    previous_annotations: dict[str, Any] = {}
+    if index > 0:
+        previous_image = entry.images[index - 1]
+        previous_frame = previous_image.name
+        if repeat is not None:
+            previous = session.store.load_repeat(
+                previous_image, repeat, int(width), int(height)
+            )
+        else:
+            previous = session.store.load_frame(
+                previous_image, int(width), int(height)
+            )
+        previous_annotations = {
+            str(level): {**measurement.to_dict(), "vertebra": str(level)}
+            for level, measurement in previous.vertebrae.items()
+        }
     return {
         "subject": root.name,
         **_repeat_payload_fields(session),
@@ -962,6 +983,8 @@ def _context_payload(state: ApiState, query: dict[str, list[str]]) -> dict[str, 
         },
         "templates": _templates_payload(session),
         "frame_detail": _frame_detail(annotation, session.store, image_path),
+        "previous_frame": previous_frame,
+        "previous_annotations": previous_annotations,
         "branches": [
             {**branch.to_dict(), "label": branch.label}
             for branch in meta.branches
@@ -1073,6 +1096,95 @@ def _template_atlas_response(
             output_path.unlink()
         except OSError:
             pass
+
+
+def _guidance_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
+    subject = _body_required_str(body, "subject")
+    series = _body_required_str(body, "series")
+    frame = _body_required_str(body, "frame")
+    vertebra = _require_vertebra(body)
+    transform_obj = body.get("transform")
+    if not isinstance(transform_obj, dict):
+        raise ApiError(
+            400,
+            "field 'transform' must be an object",
+            f"got {type(transform_obj).__name__}",
+        )
+    for key in ("cx", "cy", "lam", "phi_deg"):
+        if key not in transform_obj or transform_obj.get(key) is None:
+            raise ApiError(
+                400,
+                f"transform missing field {key!r}",
+                "transform requires {cx, cy, lam, phi_deg}",
+            )
+    template_version = _body_optional_int(body, "template_version")
+    template_source = _body_optional_str(body, "template_source")
+    if template_source == "":
+        template_source = None
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    entry = mcp_ops._resolve_series(root, series)
+    image_path = mcp_ops._resolve_frame(entry, frame)
+    session = Session(root)
+    template = mcp_ops._pick_template(
+        session, vertebra, template_version, template_source
+    )
+    cx, cy, lam, phi = mcp_ops._normalize_transform(
+        transform_obj.get("cx"),
+        transform_obj.get("cy"),
+        transform_obj.get("lam"),
+        transform_obj.get("phi_deg"),
+        context=vertebra,
+    )
+    contour = geometry.similarity_apply(
+        template.contour_array(),
+        template.centroid_array(),
+        (cx, cy),
+        lam,
+        phi,
+    )
+    gray = imaging.load_gray(image_path)
+    suggestion = guidance.suggest_translation(gray, contour, search=8)
+    current_transform = {
+        "cx": round(float(cx), 4),
+        "cy": round(float(cy), 4),
+        "lam": round(float(lam), 6),
+        "phi_deg": round(float(phi), 4),
+    }
+    if suggestion is None:
+        return {
+            "ok": True,
+            "subject": root.name,
+            "series": entry.name,
+            "frame": image_path.name,
+            "vertebra": vertebra,
+            "applied": False,
+            "read_only": True,
+            "suggestion": None,
+            "current_transform": current_transform,
+        }
+    dx, dy, score, gain = suggestion
+    return {
+        "ok": True,
+        "subject": root.name,
+        "series": entry.name,
+        "frame": image_path.name,
+        "vertebra": vertebra,
+        "applied": False,
+        "read_only": True,
+        "suggestion": {
+            "dx": int(dx),
+            "dy": int(dy),
+            "baseline_score": round(float(score - gain), 5),
+            "best_score": round(float(score), 5),
+            "gain": round(float(gain), 5),
+        },
+        "current_transform": current_transform,
+        "suggested_transform": {
+            **current_transform,
+            "cx": round(float(cx + dx), 4),
+            "cy": round(float(cy + dy), 4),
+        },
+    }
 
 
 def _resolve_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
@@ -1842,18 +1954,32 @@ def _batch_apply_payload(
             400, "field 'count' must be > 0", f"got {count}"
         )
     repeat = _parse_repeat(body.get("repeat"), "field 'repeat'")
+    all_templates = _body_bool(body, "all_templates", default=False)
 
     with state.mutation_lock:
         root, entry, image_path, session, annotation, (width, height) = (
             _load_frame_session(state, subject, series, frame, repeat=repeat)
         )
-        template = session.template(vertebra)
-        if template is None:
-            raise ApiError(
-                400,
-                f"{vertebra} has no active template",
-                "create or select a template first",
-            )
+        if all_templates:
+            levels = [
+                level
+                for level in VERTEBRAE
+                if session.template(level) is not None
+            ]
+            if not levels:
+                raise ApiError(
+                    400,
+                    "no active templates available",
+                    "create at least one template before batch applying",
+                )
+        else:
+            if session.template(vertebra) is None:
+                raise ApiError(
+                    400,
+                    f"{vertebra} has no active template",
+                    "create or select a template first",
+                )
+            levels = [vertebra]
         current_index = entry.images.index(image_path)
         target_images = entry.images[
             current_index + 1 : current_index + 1 + count
@@ -1880,102 +2006,127 @@ def _batch_apply_payload(
                 target.height = height
             return target
 
-        seed: Transform | None = None
-        current_measurement = annotation.vertebrae.get(vertebra)
-        if (
-            current_measurement is not None
-            and current_measurement.transform is not None
-        ):
-            seed = Transform.from_dict(
-                current_measurement.transform.to_dict()
-            )
-        elif current_index > 0:
-            previous_image = entry.images[current_index - 1]
-            previous_frame = load_target_frame(previous_image)
-            previous_measurement = previous_frame.vertebrae.get(vertebra)
+        total_created = 0
+        total_skipped = 0
+        total_failed = 0
+        all_anchors: list[str] = []
+        by_vertebra: dict[str, dict[str, Any]] = {}
+
+        for level in levels:
+            template = session.template(level)
+            assert template is not None
+            seed: Transform | None = None
+            current_measurement = annotation.vertebrae.get(level)
             if (
-                previous_measurement is not None
-                and previous_measurement.transform is not None
+                current_measurement is not None
+                and current_measurement.transform is not None
             ):
                 seed = Transform.from_dict(
-                    previous_measurement.transform.to_dict()
+                    current_measurement.transform.to_dict()
                 )
-        if seed is None:
-            seed = Transform(
-                cx=float(width) * 0.5,
-                cy=float(height) * 0.5,
-                lam=1.0,
-                phi_deg=0.0,
-            )
-
-        target_frames: list[tuple[Path, FrameAnnotation]] = []
-        for image in target_images:
-            target_frames.append((image, load_target_frame(image)))
-
-        created = 0
-        skipped = 0
-        failed = 0
-        anchor_names: list[str] = []
-        pending: list[tuple[int, Path, FrameAnnotation]] = []
-        aborted = False
-        seed_pos = -1
-
-        def write_draft(
-            image: Path, target: FrameAnnotation, placement: Transform
-        ) -> bool:
-            nonlocal created, failed
-            measurement = Measurement.from_template(template, placement)
-            measurement.review_state = "draft"
-            target.vertebrae[vertebra] = measurement
-            try:
-                if repeat is not None:
-                    session.store.save_repeat(image, repeat, target)
-                else:
-                    session.store.save_frame(image, target)
-            except OSError:
-                failed += 1
-                return False
-            created += 1
-            return True
-
-        for target_index, (image, target) in enumerate(target_frames):
-            existing = target.vertebrae.get(vertebra)
-            if existing is not None or vertebra in target.missing:
-                skipped += 1
+            elif current_index > 0:
+                previous_image = entry.images[current_index - 1]
+                previous_frame = load_target_frame(previous_image)
+                previous_measurement = previous_frame.vertebrae.get(level)
                 if (
-                    existing is not None
-                    and existing.review_state == "confirmed"
-                    and existing.transform is not None
+                    previous_measurement is not None
+                    and previous_measurement.transform is not None
                 ):
-                    anchor_transform = Transform.from_dict(
-                        existing.transform.to_dict()
+                    seed = Transform.from_dict(
+                        previous_measurement.transform.to_dict()
                     )
-                    span = float(target_index - seed_pos)
-                    for pindex, pimage, pframe in pending:
-                        step = float(pindex - seed_pos) / span
-                        placement = seed.interpolate(
-                            anchor_transform, step
-                        )
-                        if not write_draft(pimage, pframe, placement):
-                            aborted = True
-                            break
-                    pending = []
-                    if aborted:
-                        break
-                    anchor_names.append(image.name)
-                    seed = anchor_transform
-                    seed_pos = target_index
-                continue
-            pending.append((target_index, image, target))
+            if seed is None:
+                seed = Transform(
+                    cx=float(width) * 0.5,
+                    cy=float(height) * 0.5,
+                    lam=1.0,
+                    phi_deg=0.0,
+                )
 
-        if not aborted:
-            for _pindex, pimage, pframe in pending:
-                placement = Transform.from_dict(seed.to_dict())
-                if not write_draft(pimage, pframe, placement):
-                    break
+            target_frames: list[tuple[Path, FrameAnnotation]] = []
+            for image in target_images:
+                target_frames.append((image, load_target_frame(image)))
+
+            created = 0
+            skipped = 0
+            failed = 0
+            anchor_names: list[str] = []
+            pending: list[tuple[int, Path, FrameAnnotation]] = []
+            aborted = False
+            seed_pos = -1
+
+            def write_draft(
+                image: Path, target: FrameAnnotation, placement: Transform
+            ) -> bool:
+                nonlocal created, failed
+                measurement = Measurement.from_template(template, placement)
+                measurement.review_state = "draft"
+                target.vertebrae[level] = measurement
+                try:
+                    if repeat is not None:
+                        session.store.save_repeat(image, repeat, target)
+                    else:
+                        session.store.save_frame(image, target)
+                except OSError:
+                    failed += 1
+                    return False
+                created += 1
+                return True
+
+            for target_index, (image, target) in enumerate(target_frames):
+                existing = target.vertebrae.get(level)
+                if existing is not None or level in target.missing:
+                    skipped += 1
+                    if (
+                        existing is not None
+                        and existing.review_state == "confirmed"
+                        and existing.transform is not None
+                    ):
+                        anchor_transform = Transform.from_dict(
+                            existing.transform.to_dict()
+                        )
+                        span = float(target_index - seed_pos)
+                        for pindex, pimage, pframe in pending:
+                            step = float(pindex - seed_pos) / span
+                            placement = seed.interpolate(
+                                anchor_transform, step
+                            )
+                            if not write_draft(pimage, pframe, placement):
+                                aborted = True
+                                break
+                        pending = []
+                        if aborted:
+                            break
+                        anchor_names.append(image.name)
+                        seed = anchor_transform
+                        seed_pos = target_index
+                    continue
+                pending.append((target_index, image, target))
+
+            if not aborted:
+                for _pindex, pimage, pframe in pending:
+                    placement = Transform.from_dict(seed.to_dict())
+                    if not write_draft(pimage, pframe, placement):
+                        break
+
+            by_vertebra[level] = {
+                "created": created,
+                "skipped": skipped,
+                "failed": failed,
+                "anchors": anchor_names,
+            }
+            total_created += created
+            total_skipped += skipped
+            total_failed += failed
+            for anchor in anchor_names:
+                if anchor not in all_anchors:
+                    all_anchors.append(anchor)
 
         _record_history(
-            state, root, f"批量应用 {vertebra}", history_before
+            state,
+            root,
+            "批量应用全部模板" if all_templates else f"批量应用 {vertebra}",
+            history_before,
         )
         detail = _frame_detail(annotation, session.store, image_path)
         return {
@@ -1984,17 +2135,19 @@ def _batch_apply_payload(
             "series": entry.name,
             "frame": image_path.name,
             "vertebra": vertebra,
+            "vertebrae": levels,
+            "all_templates": bool(all_templates),
             "count": count,
             "targets": [image.name for image in target_images],
-            "created": created,
-            "skipped": skipped,
-            "failed": failed,
-            "anchors": anchor_names,
+            "created": total_created,
+            "skipped": total_skipped,
+            "failed": total_failed,
+            "anchors": all_anchors,
+            "by_vertebra": by_vertebra,
             "frame": detail,
             "frame_status": frame_status(annotation),
             **_repeat_payload_fields(session),
         }
-
 
 def _carry_payload(
     state: ApiState, body: dict[str, Any]
@@ -2235,6 +2388,82 @@ def _qc_payload(
         "subject": root.name,
         "count": len(issues),
         "issues": [issue.to_dict() for issue in issues[:limit]],
+    }
+
+
+def _export_summary_payload(
+    state: ApiState, query: dict[str, list[str]]
+) -> dict[str, Any]:
+    subject = _query_value(query, "subject", required=True)
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    session = Session(root)
+    frame_counts = {
+        "total": 0,
+        "confirmed": 0,
+        "partial": 0,
+        "draft": 0,
+        "none": 0,
+        "with_drafts": 0,
+        "with_ai_drafts": 0,
+    }
+    measurement_counts = {
+        "total": 0,
+        "confirmed": 0,
+        "draft": 0,
+        "ai_drafts": 0,
+    }
+    missing_counts = {
+        "total": 0,
+        "confirmed": 0,
+        "draft": 0,
+        "ai_drafts": 0,
+    }
+    for series in scan_subject(root):
+        for image in series.images:
+            frame_counts["total"] += 1
+            if not session.store.is_annotated(image):
+                frame_counts["none"] += 1
+                continue
+            frame = session.store.load_frame(image)
+            status = frame_status(frame)
+            frame_counts[status] += 1
+            has_draft = False
+            has_ai_draft = False
+            for measurement in frame.vertebrae.values():
+                measurement_counts["total"] += 1
+                is_ai = str(measurement.source or "").lower().startswith("llm")
+                if measurement.review_state == "draft":
+                    measurement_counts["draft"] += 1
+                    has_draft = True
+                    if is_ai:
+                        measurement_counts["ai_drafts"] += 1
+                        has_ai_draft = True
+                else:
+                    measurement_counts["confirmed"] += 1
+            for record in frame.missing.values():
+                missing_counts["total"] += 1
+                is_ai = str(record.source or "").lower().startswith("llm")
+                if record.review_state == "draft":
+                    missing_counts["draft"] += 1
+                    has_draft = True
+                    if is_ai:
+                        missing_counts["ai_drafts"] += 1
+                        has_ai_draft = True
+                else:
+                    missing_counts["confirmed"] += 1
+            if has_draft:
+                frame_counts["with_drafts"] += 1
+            if has_ai_draft:
+                frame_counts["with_ai_drafts"] += 1
+    return {
+        "subject": root.name,
+        "frames": frame_counts,
+        "measurements": measurement_counts,
+        "missing": missing_counts,
+        "drafts_total": measurement_counts["draft"] + missing_counts["draft"],
+        "ai_drafts_total": (
+            measurement_counts["ai_drafts"] + missing_counts["ai_drafts"]
+        ),
     }
 
 
@@ -2622,6 +2851,9 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/qc":
             self._send_json(200, _qc_payload(state, query))
             return
+        if path == "/api/export/summary":
+            self._send_json(200, _export_summary_payload(state, query))
+            return
         if path == "/api/export":
             data, filename = _export_response(state, query)
             self._send_bytes(
@@ -2652,6 +2884,9 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
         state = self.api_state
         if path == "/api/resolve":
             self._send_json(200, _resolve_payload(state, body))
+            return
+        if path == "/api/guidance/suggest":
+            self._send_json(200, _guidance_payload(state, body))
             return
         if path == "/api/measurements/save":
             self._send_json(200, _save_measurement_payload(state, body))

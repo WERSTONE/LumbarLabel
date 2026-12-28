@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import type { ExportFormat } from '../api/types';
+import { useCallback, useEffect, useState } from 'react';
+import { errorMessage } from '../api/client';
+import type { ExportFormat, ExportSummary } from '../api/types';
 import { Icon } from './Icons';
 import { Modal } from './Modal';
 
@@ -7,6 +8,7 @@ interface ExportDialogProps {
   subject: string;
   onClose: () => void;
   onExport: (format: ExportFormat) => Promise<string | null>;
+  onLoadSummary: () => Promise<ExportSummary>;
 }
 
 const FORMATS: Array<{
@@ -20,9 +22,28 @@ const FORMATS: Array<{
   { format: 'all', title: '全部结果 (ZIP)', description: '包含 CSV、LabelMe、动作分支与汇总报告。' },
 ];
 
-export function ExportDialog({ subject, onClose, onExport }: ExportDialogProps) {
+export function ExportDialog({ subject, onClose, onExport, onLoadSummary }: ExportDialogProps) {
   const [busy, setBusy] = useState<ExportFormat | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [summary, setSummary] = useState<ExportSummary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(true);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+
+  const loadSummary = useCallback(async () => {
+    setSummaryLoading(true);
+    setSummaryError(null);
+    try {
+      setSummary(await onLoadSummary());
+    } catch (err) {
+      setSummaryError(errorMessage(err));
+    } finally {
+      setSummaryLoading(false);
+    }
+  }, [onLoadSummary]);
+
+  useEffect(() => {
+    void loadSummary();
+  }, [loadSummary]);
 
   const handleExport = async (format: ExportFormat) => {
     if (busy) return;
@@ -38,7 +59,69 @@ export function ExportDialog({ subject, onClose, onExport }: ExportDialogProps) 
   };
 
   return (
-    <Modal title={`导出结果 · ${subject}`} onClose={onClose} width={450} closeDisabled={busy !== null}>
+    <Modal title={`导出结果 · ${subject}`} onClose={onClose} width={470} closeDisabled={busy !== null}>
+      <div className="export-preflight" aria-live="polite">
+        {summaryLoading ? (
+          <div className="export-preflight-loading" role="status">
+            <span className="spinner spinner-sm" /> 正在统计导出范围…
+          </div>
+        ) : summaryError ? (
+          <div className="export-preflight-error" role="alert">
+            <span>{summaryError}</span>
+            <button type="button" className="btn btn-xs" onClick={() => void loadSummary()}>
+              <Icon name="refresh" size={12} /> 重试
+            </button>
+          </div>
+        ) : summary ? (
+          <>
+            <div className="export-preflight-grid">
+              <div className="export-preflight-cell">
+                <span className="metric-label">帧</span>
+                <strong>{summary.frames.total}</strong>
+                <span className="export-preflight-sub">
+                  已确认 {summary.frames.confirmed} · 部分 {summary.frames.partial} · 草稿{' '}
+                  {summary.frames.draft} · 未标注 {summary.frames.none}
+                </span>
+              </div>
+              <div className="export-preflight-cell">
+                <span className="metric-label">测量</span>
+                <strong>{summary.measurements.total}</strong>
+                <span className="export-preflight-sub">
+                  已确认 {summary.measurements.confirmed} · 草稿 {summary.measurements.draft}
+                </span>
+              </div>
+              <div className="export-preflight-cell">
+                <span className="metric-label">缺失</span>
+                <strong>{summary.missing.total}</strong>
+                <span className="export-preflight-sub">
+                  已确认 {summary.missing.confirmed} · 草稿 {summary.missing.draft}
+                </span>
+              </div>
+              <div className="export-preflight-cell">
+                <span className="metric-label">AI 草稿</span>
+                <strong>{summary.ai_drafts_total}</strong>
+                <span className="export-preflight-sub">
+                  含 AI 草稿 {summary.frames.with_ai_drafts} 帧待复核
+                </span>
+              </div>
+            </div>
+            {summary.drafts_total > 0 ? (
+              <div className="dialog-warning export-warning">
+                <Icon name="alert" size={13} />
+                <span>
+                  存在 {summary.drafts_total} 条草稿（含 AI 草稿 {summary.ai_drafts_total} 条），导出会保留 review_state=draft，不会自动确认。
+                </span>
+              </div>
+            ) : (
+              <div className="dialog-hint export-ok">已保存记录中没有草稿。</div>
+            )}
+            <div className="export-preflight-note">
+              仅统计主标注，不含盲标副本与未保存候选。
+            </div>
+          </>
+        ) : null}
+      </div>
+
       <div className="export-list">
         {FORMATS.map((item, index) => (
           <button

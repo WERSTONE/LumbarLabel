@@ -296,6 +296,18 @@ export function normalizeContext(raw: ContextResponse): ContextResponse {
       ? raw.unrecorded.map(String)
       : VERTEBRAE.filter((level) => !(level in vertebrae) && !(level in missing));
 
+  const previousAnnotations: Record<string, Measurement> = {};
+  if (isRecord(raw.previous_annotations)) {
+    for (const [key, value] of Object.entries(raw.previous_annotations)) {
+      const normalized = normalizeMeasurement(value, key);
+      if (normalized) previousAnnotations[key] = normalized;
+    }
+  }
+  const previousFrame =
+    typeof raw.previous_frame === 'string' && raw.previous_frame
+      ? raw.previous_frame
+      : null;
+
   const width = detail.width ?? 0;
   const height = detail.height ?? 0;
   const rawBranches = Array.isArray(raw.branches)
@@ -340,6 +352,8 @@ export function normalizeContext(raw: ContextResponse): ContextResponse {
     repeat_ids: repeatIds,
     frame_detail: detail,
     history: normalizeHistory(raw.history),
+    previous_frame: previousFrame,
+    previous_annotations: previousAnnotations,
   };
 }
 
@@ -419,10 +433,12 @@ export function filterFrames(
   frames: FrameInfo[],
   query: string,
   onlyIncomplete: boolean,
+  onlyAiDrafts = false,
 ): FrameInfo[] {
   const needle = query.trim().toLowerCase();
   return frames.filter((frame) => {
     if (onlyIncomplete && frame.status === 'confirmed') return false;
+    if (onlyAiDrafts && !((frame.ai_drafts ?? 0) > 0)) return false;
     if (!needle) return true;
     return (
       frame.name.toLowerCase().includes(needle) ||
@@ -431,19 +447,52 @@ export function filterFrames(
   });
 }
 
+export function frameDraftCounts(detail: FrameDetail | undefined): {
+  drafts: number;
+  ai_drafts: number;
+} {
+  let drafts = 0;
+  let aiDrafts = 0;
+  const records: Array<{ review_state?: string; source?: string }> = [
+    ...Object.values(detail?.vertebrae ?? {}),
+    ...Object.values(detail?.missing ?? {}),
+  ];
+  for (const record of records) {
+    if (record.review_state !== 'draft') continue;
+    drafts += 1;
+    if ((record.source ?? '').toLowerCase().startsWith('llm')) aiDrafts += 1;
+  }
+  return { drafts, ai_drafts: aiDrafts };
+}
+
 export function updateFrameStatus(
   frames: FrameInfo[],
   frameName: string | null | undefined,
   status: FrameStatus | undefined,
+  counts?: { drafts: number; ai_drafts: number },
 ): FrameInfo[] {
   if (!frameName || !status) return frames;
   let changed = false;
   const next = frames.map((frame) => {
-    if (frame.name === frameName && frame.status !== status) {
+    if (frame.name !== frameName) return frame;
+    let updated = frame;
+    if (frame.status !== status) {
+      updated = { ...updated, status };
       changed = true;
-      return { ...frame, status };
     }
-    return frame;
+    if (
+      counts &&
+      ((frame.drafts ?? 0) !== counts.drafts ||
+        (frame.ai_drafts ?? 0) !== counts.ai_drafts)
+    ) {
+      updated = {
+        ...updated,
+        drafts: counts.drafts,
+        ai_drafts: counts.ai_drafts,
+      };
+      changed = true;
+    }
+    return changed ? updated : frame;
   });
   return changed ? next : frames;
 }

@@ -5,6 +5,7 @@ import {
   branchLabel,
   filterFrames,
   formatQcValue,
+  frameDraftCounts,
   repeatScopeSuffix,
   nextRepeatId,
   imageDisplayOptions,
@@ -246,6 +247,27 @@ describe('frame transforms and stats', () => {
     expect(updateFrameStatus(frames, 'unknown.jpg', 'draft')).toBe(frames);
   });
 
+  it('filters AI draft frames and updates draft counts', () => {
+    const withAi: FrameInfo[] = [
+      { ...frames[0], ai_drafts: 0, drafts: 0 },
+      { ...frames[1], ai_drafts: 2, drafts: 3 },
+      { ...frames[2], ai_drafts: 1, drafts: 1 },
+    ];
+    expect(filterFrames(withAi, '', false, true).map((f) => f.name)).toEqual([
+      'D01_f0002.jpg',
+      'D02_f0100.jpg',
+    ]);
+    expect(
+      filterFrames(withAi, 'D01', false, true).map((f) => f.name),
+    ).toEqual(['D01_f0002.jpg']);
+    const updated = updateFrameStatus(withAi, 'D01_f0001.jpg', 'draft', {
+      drafts: 1,
+      ai_drafts: 1,
+    });
+    expect(updated[0]).toMatchObject({ status: 'draft', drafts: 1, ai_drafts: 1 });
+    expect(updateFrameStatus(withAi, 'D01_f0001.jpg', 'confirmed', { drafts: 0, ai_drafts: 0 })[0].drafts).toBe(0);
+  });
+
   it('summarizes measured/missing/draft/unrecorded', () => {
     const context = normalizeContext(
       makeContext({
@@ -345,6 +367,44 @@ describe('phase 2 helpers', () => {
     expect(branches).toHaveLength(2);
     expect(branches[0].label).toBe('前屈去程');
     expect(branches[1]).toMatchObject({ action: 'other', phase: 'whole', start: 'f2', end: '' });
+  });
+
+  it('normalizes previous-frame annotations for onion skin', () => {
+    const context = normalizeContext(
+      makeContext({
+        previous_frame: 'f0000.jpg',
+        previous_annotations: {
+          L2: {
+            contour: [[0, 0], [4, 0], [4, 4], [0, 4]],
+            centroid: [2, 2],
+            angle_deg: 5,
+            sign: 1,
+            area_px2: 16,
+            review_state: 'draft',
+          },
+        },
+      }),
+    );
+    expect(context.previous_frame).toBe('f0000.jpg');
+    expect(context.previous_annotations?.L2.centroid).toEqual([2, 2]);
+    expect(context.previous_annotations?.L2.review_state).toBe('draft');
+    expect(normalizeContext(makeContext()).previous_frame).toBeNull();
+    expect(normalizeContext(makeContext()).previous_annotations).toEqual({});
+  });
+
+  it('counts drafts and AI drafts from frame detail', () => {
+    expect(
+      frameDraftCounts({
+        vertebrae: {
+          L2: { source: 'web', review_state: 'draft' } as never,
+          L3: { source: 'llm:test', review_state: 'draft' } as never,
+          L4: { source: 'llm:test', review_state: 'confirmed' } as never,
+        },
+        missing: {
+          L5: { source: 'llm:test', review_state: 'draft' } as never,
+        },
+      }),
+    ).toEqual({ drafts: 3, ai_drafts: 2 });
   });
 
   it('normalizes context repeat metadata', () => {

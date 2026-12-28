@@ -14,7 +14,9 @@ import {
   errorMessage,
   fetchBranches,
   fetchContext,
+  fetchExportSummary,
   fetchFrames,
+  fetchGuidanceSuggestion,
   fetchHistory,
   fetchQc,
   fetchRepeatAggregate,
@@ -34,8 +36,10 @@ import {
   type BranchRecord,
   type ContextResponse,
   type ExportFormat,
+  type ExportSummary,
   type FrameInfo,
   type FrameStatus,
+  type GuidanceResponse,
   type HistoryState,
   type Measurement,
   type MissingRecord,
@@ -52,6 +56,7 @@ import {
 import { buildTemplateDraftGeometry } from '../geometry';
 import {
   isTemplateMismatch,
+  frameDraftCounts,
   frameStats,
   normalizeBranches,
   normalizeContext,
@@ -141,6 +146,10 @@ function normalizeFrameList(raw: unknown): FrameInfo[] {
           ? record.stem
           : name.replace(/\.[^.]+$/, ''),
       status,
+      drafts: Number.isFinite(Number(record.drafts)) ? Math.max(0, Number(record.drafts)) : 0,
+      ai_drafts: Number.isFinite(Number(record.ai_drafts))
+        ? Math.max(0, Number(record.ai_drafts))
+        : 0,
     });
   }
   return result;
@@ -168,6 +177,20 @@ function countOf(value: unknown): number | null {
   return null;
 }
 
+function candidateGuidanceKey(candidate: Candidate): string {
+  const t = candidate.transform;
+  return [
+    candidate.vertebra,
+    candidate.stage,
+    candidate.template.version,
+    candidate.template.source_image,
+    t.cx.toFixed(3),
+    t.cy.toFixed(3),
+    t.lam.toFixed(4),
+    t.phi_deg.toFixed(3),
+  ].join('|');
+}
+
 export function useAppState() {
   const [subjects, setSubjects] = useState<SubjectSummary[]>([]);
   const [subject, setSubject] = useState<string | null>(null);
@@ -192,6 +215,10 @@ export function useAppState() {
   const [crosshair, setCrosshair] = useState(false);
   const [labelMode, setLabelMode] = useState<LabelMode>('compact');
   const [imageMode, setImageMode] = useState<ImageMode>('enhanced');
+  const [onionSkin, setOnionSkin] = useState(false);
+  const [guidance, setGuidance] = useState<
+    (GuidanceResponse['suggestion'] & { key: string }) | null
+  >(null);
   const [history, setHistory] = useState<HistoryState>({});
   const [templateChoices, setTemplateChoices] = useState<
     Partial<Record<Vertebra, TemplateChoice>>
@@ -225,6 +252,7 @@ export function useAppState() {
   const activeRepeatRef = useRef<string | null>(activeRepeat);
   const repeatIdsRef = useRef<string[]>(repeatIds);
   const branchesRef = useRef<BranchRecord[]>(branches);
+  const guidanceRef = useRef<typeof guidance>(guidance);
 
   subjectRef.current = subject;
   seriesRef.current = series;
@@ -240,6 +268,7 @@ export function useAppState() {
   activeRepeatRef.current = activeRepeat;
   repeatIdsRef.current = repeatIds;
   branchesRef.current = branches;
+  guidanceRef.current = guidance;
 
   const showToast = useCallback((message: string, tone: ToastTone = 'info') => {
     const id = toastIdRef.current + 1;
@@ -346,11 +375,14 @@ export function useAppState() {
         setRepeatIdsBoth(normalizedRepeatIds);
         applyBranches(normalized.branches ?? []);
         applyHistory(normalized.history);
-        if (!repeat) {
-          setFrames((previous) =>
-            updateFrameStatus(previous, frameName, normalized.frame_status),
-          );
-        }
+        setFrames((previous) =>
+          updateFrameStatus(
+            previous,
+            frameName,
+            normalized.frame_status,
+            frameDraftCounts(normalized.frame_detail),
+          ),
+        );
         if (!options?.preserveSelection) {
           selectedRef.current = null;
           setSelected(null);
@@ -407,6 +439,7 @@ export function useAppState() {
           series: seriesName,
           offset: 0,
           limit: 5000,
+          repeat: activeRepeatRef.current ?? undefined,
         });
         if (token !== framesTokenRef.current) return;
         const list = normalizeFrameList(response.frames);
@@ -589,6 +622,7 @@ export function useAppState() {
             series: seriesName,
             offset: 0,
             limit: 5000,
+            repeat: activeRepeatRef.current ?? undefined,
           });
           if (token !== framesTokenRef.current) return null;
           const list = normalizeFrameList(response.frames);
@@ -1340,6 +1374,90 @@ export function useAppState() {
     setCandidate(next);
   }, []);
 
+  useEffect(() => {
+    setGuidance(null);
+    if (
+      !candidate ||
+      candidate.stage !== 'transform' ||
+      templateDraft ||
+      busy ||
+      !subject ||
+      !series ||
+      !frame
+    ) {
+      return;
+    }
+    const key = candidateGuidanceKey(candidate);
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void fetchGuidanceSuggestion({
+        subject,
+        series,
+        frame,
+        vertebra: candidate.vertebra,
+        transform: { ...candidate.transform },
+        template_version: candidate.template.version,
+        template_source: candidate.template.source_image,
+      })
+        .then((response) => {
+          if (cancelled) return;
+          const suggestion = response.suggestion;
+          if (
+            !suggestion ||
+            (suggestion.dx === 0 && suggestion.dy === 0) ||
+            suggestion.gain < 0.01
+          ) {
+            setGuidance(null);
+            return;
+          }
+          setGuidance({ ...suggestion, key });
+        })
+        .catch(() => {
+          if (!cancelled) setGuidance(null);
+        });
+    }, 450);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    subject,
+    series,
+    frame,
+    candidate?.vertebra,
+    candidate?.stage,
+    candidate?.template.version,
+    candidate?.template.source_image,
+    candidate?.transform.cx,
+    candidate?.transform.cy,
+    candidate?.transform.lam,
+    candidate?.transform.phi_deg,
+    templateDraft,
+    busy,
+  ]);
+
+  const applyGuidance = useCallback(() => {
+    const suggestion = guidanceRef.current;
+    const current = candidateRef.current;
+    if (!suggestion || !current) return;
+    if (candidateGuidanceKey(current) !== suggestion.key) {
+      setGuidance(null);
+      return;
+    }
+    setGuidance(null);
+    updateCandidateTransform({
+      ...current.transform,
+      cx: current.transform.cx + suggestion.dx,
+      cy: current.transform.cy + suggestion.dy,
+    });
+    showToast(
+      `已应用贴合建议 (${suggestion.dx}, ${suggestion.dy})`,
+      'info',
+    );
+  }, [showToast, updateCandidateTransform]);
+
+  const dismissGuidance = useCallback(() => setGuidance(null), []);
+
   const flipAction = useCallback(() => {
     const draft = templateDraftRef.current;
     if (draft) {
@@ -1785,7 +1903,13 @@ export function useAppState() {
     setContextError(null);
     try {
       const [framesResponse, rawContext] = await Promise.all([
-        fetchFrames({ subject: subjectName, series: seriesName, offset: 0, limit: 5000 }),
+        fetchFrames({
+          subject: subjectName,
+          series: seriesName,
+          offset: 0,
+          limit: 5000,
+          repeat: repeat ?? undefined,
+        }),
         fetchContext({
           subject: subjectName,
           series: seriesName,
@@ -1801,9 +1925,12 @@ export function useAppState() {
       contextRef.current = normalized;
       setContext(normalized);
       setFrames(
-        repeat
-          ? list
-          : updateFrameStatus(list, currentFrame, normalized.frame_status),
+        updateFrameStatus(
+          list,
+          currentFrame,
+          normalized.frame_status,
+          frameDraftCounts(normalized.frame_detail),
+        ),
       );
       const currentRepeatIds = normalizeRepeatIds(normalized.repeat_ids);
       if (repeat && !currentRepeatIds.includes(repeat)) currentRepeatIds.push(repeat);
@@ -1840,6 +1967,31 @@ export function useAppState() {
     }
   }, [applyBranches, applyCandidate, applyHistory, initialize, loadContextFor, setSelection, setRepeatIdsBoth, showToast]);
 
+  const refreshFrameListOnly = useCallback(
+    async (
+      subjectName: string,
+      seriesName: string,
+      repeat: string | null,
+    ): Promise<FrameInfo[]> => {
+      try {
+        const response = await fetchFrames({
+          subject: subjectName,
+          series: seriesName,
+          offset: 0,
+          limit: 5000,
+          repeat: repeat ?? undefined,
+        });
+        const list = normalizeFrameList(response.frames);
+        framesRef.current = list;
+        setFrames(list);
+        return list;
+      } catch {
+        return framesRef.current;
+      }
+    },
+    [],
+  );
+
   const historyStep = useCallback(
     async (direction: 'undo' | 'redo'): Promise<void> => {
       if (busyRef.current) return;
@@ -1867,6 +2019,7 @@ export function useAppState() {
               series: seriesName,
               offset: 0,
               limit: 5000,
+              repeat: activeRepeatRef.current ?? undefined,
             });
             const list = normalizeFrameList(framesResponse.frames);
             framesRef.current = list;
@@ -1932,6 +2085,13 @@ export function useAppState() {
             preserveSelection: true,
           });
         }
+        if (seriesName) {
+          await refreshFrameListOnly(
+            subjectName,
+            seriesName,
+            wasActive ? null : activeRepeatRef.current,
+          );
+        }
         setRepeatIdsBoth(
           repeatIdsRef.current.filter((item) => item !== repeatId),
         );
@@ -1954,6 +2114,7 @@ export function useAppState() {
       beginBusy,
       endBusy,
       loadContextFor,
+      refreshFrameListOnly,
       setRepeatIdsBoth,
       setRepeatState,
       showToast,
@@ -2020,6 +2181,7 @@ export function useAppState() {
       if (normalized) {
         setRepeatIdsBoth([...new Set([...repeatIdsRef.current, normalized])]);
       }
+      void refreshFrameListOnly(subjectName, seriesName, normalized);
       void loadContextFor(subjectName, seriesName, frameName, {
         repeat: normalized,
         preserveSelection: false,
@@ -2036,6 +2198,7 @@ export function useAppState() {
       applyCandidate,
       applyTemplateDraft,
       loadContextFor,
+      refreshFrameListOnly,
       setRepeatIdsBoth,
       setRepeatState,
       setSelection,
@@ -2066,6 +2229,7 @@ export function useAppState() {
       setContextError(null);
       setSelection(null);
       setRepeatIdsBoth([...new Set([...repeatIdsRef.current, id])]);
+      void refreshFrameListOnly(subjectName, seriesName, id);
       const loaded = await loadContextFor(subjectName, seriesName, frameName, {
         repeat: id,
         preserveSelection: false,
@@ -2078,6 +2242,7 @@ export function useAppState() {
       applyCandidate,
       applyTemplateDraft,
       loadContextFor,
+      refreshFrameListOnly,
       setRepeatIdsBoth,
       setRepeatState,
       setSelection,
@@ -2120,7 +2285,11 @@ export function useAppState() {
   }, [showToast]);
 
   const batchApply = useCallback(
-    async (level: Vertebra, count: number): Promise<string | null> => {
+    async (
+      level: Vertebra,
+      count: number,
+      allTemplates = false,
+    ): Promise<string | null> => {
       if (candidateRef.current || templateDraftRef.current) {
         return '请先完成或取消当前操作，再批量应用。';
       }
@@ -2145,12 +2314,14 @@ export function useAppState() {
           vertebra: level,
           count: rounded,
           repeat,
+          all_templates: allTemplates,
         });
         const framesRes = await fetchFrames({
           subject: subjectName,
           series: seriesName,
           offset: 0,
           limit: 5000,
+          repeat: repeat,
         });
         const list = normalizeFrameList(framesRes.frames);
         framesRef.current = list;
@@ -2158,9 +2329,14 @@ export function useAppState() {
         const reloaded = await loadContextFor(subjectName, seriesName, frameName, {
           preserveSelection: true,
         });
-        if (reloaded && !repeat) {
+        if (reloaded) {
           setFrames((previous) =>
-            updateFrameStatus(previous, frameName, reloaded.frame_status),
+            updateFrameStatus(
+              previous,
+              frameName,
+              reloaded.frame_status,
+              frameDraftCounts(reloaded.frame_detail),
+            ),
           );
         }
         const created = countOf(response.created) ?? 0;
@@ -2170,7 +2346,9 @@ export function useAppState() {
         if (skipped) parts.push(`跳过 ${skipped}`);
         if (failed) parts.push(`失败 ${failed}`);
         showToast(
-          `批量应用 ${level}${repeatScopeSuffix(repeat)}：${parts.join('，')}`,
+          `批量应用${
+            allTemplates ? '全部模板' : ` ${level}`
+          }${repeatScopeSuffix(repeat)}：${parts.join('，')}`,
           created > 0 ? 'success' : 'info',
         );
         return null;
@@ -2398,9 +2576,21 @@ export function useAppState() {
     [beginBusy, endBusy, showToast],
   );
 
+  const runExportSummary = useCallback(async (): Promise<ExportSummary> => {
+    const subjectName = subjectRef.current;
+    if (!subjectName) throw new Error('没有当前对象。');
+    try {
+      return await fetchExportSummary(subjectName);
+    } catch (error) {
+      showToast(`导出前统计失败：${errorMessage(error)}`, 'error');
+      throw error;
+    }
+  }, [showToast]);
+
   const toggleInvert = useCallback(() => setInvert((value) => !value), []);
   const toggleOverlay = useCallback(() => setOverlay((value) => !value), []);
   const toggleCrosshair = useCallback(() => setCrosshair((value) => !value), []);
+  const toggleOnionSkin = useCallback(() => setOnionSkin((value) => !value), []);
 
   const activeVariants = useMemo<TemplateVariant[]>(() => {
     if (!context || !vertebra) return [];
@@ -2488,6 +2678,8 @@ export function useAppState() {
     crosshair,
     labelMode,
     imageMode,
+    onionSkin,
+    guidance,
     history,
     toast,
     busy,
@@ -2556,12 +2748,16 @@ export function useAppState() {
     runQc,
     jumpToQcIssue,
     exportData,
+    runExportSummary,
     // display toggles / toast
     toggleInvert,
     toggleOverlay,
     toggleCrosshair,
+    toggleOnionSkin,
     setLabelMode,
     setImageMode,
+    applyGuidance,
+    dismissGuidance,
     showToast,
     dismissToast,
   };

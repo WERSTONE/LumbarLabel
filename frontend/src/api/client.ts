@@ -11,7 +11,9 @@ import type {
   ContextResponse,
   DeleteRequest,
   ExportFormat,
+  ExportSummary,
   FramesResponse,
+  GuidanceResponse,
   HealthResponse,
   HistoryMutationResponse,
   HistoryResponse,
@@ -34,6 +36,8 @@ import type {
   TemplateDeleteRequest,
   TemplateSelectRequest,
   TemplatesResponse,
+  Transform,
+  Vertebra,
 } from './types';
 
 const TOKEN_HEADER = 'X-LumbarLabel-Token';
@@ -301,6 +305,7 @@ export function fetchFrames(params: {
   offset?: number;
   limit?: number;
   status?: string;
+  repeat?: string;
 }): Promise<FramesResponse> {
   const search = new URLSearchParams({
     subject: params.subject,
@@ -309,6 +314,7 @@ export function fetchFrames(params: {
     limit: String(params.limit ?? 5000),
   });
   if (params.status) search.set('status', params.status);
+  if (params.repeat) search.set('repeat', params.repeat);
   return request<FramesResponse>(`/frames?${search.toString()}`);
 }
 
@@ -408,6 +414,23 @@ export function fetchRepeatCompare(body: RepeatCompareRequest): Promise<RepeatCo
     repeat: body.repeat,
   });
   return request<RepeatCompareResponse>(`/repeats/compare?${search.toString()}`);
+}
+
+export function fetchGuidanceSuggestion(body: {
+  subject: string;
+  series: string;
+  frame: string;
+  vertebra: Vertebra | string;
+  transform: Transform;
+  template_version?: number;
+  template_source?: string;
+}): Promise<GuidanceResponse> {
+  return request<GuidanceResponse>('/guidance/suggest', jsonInit('POST', body));
+}
+
+export function fetchExportSummary(subject: string): Promise<ExportSummary> {
+  const search = new URLSearchParams({ subject });
+  return request<ExportSummary>(`/export/summary?${search.toString()}`);
 }
 
 export function fetchRepeatAggregate(subject: string): Promise<RepeatAggregateResponse> {

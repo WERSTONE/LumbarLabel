@@ -66,6 +66,7 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
 ) {
   const [query, setQuery] = useState('');
   const [onlyIncomplete, setOnlyIncomplete] = useState(false);
+  const [onlyAiDrafts, setOnlyAiDrafts] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(360);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -80,9 +81,13 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
   }));
 
   const subjectInfo = subjects.find((item) => item.name === subject) ?? null;
+  const aiFrames = useMemo(
+    () => frames.filter((frame) => (frame.ai_drafts ?? 0) > 0).length,
+    [frames],
+  );
   const filtered = useMemo(
-    () => filterFrames(frames, query, onlyIncomplete),
-    [frames, query, onlyIncomplete],
+    () => filterFrames(frames, query, onlyIncomplete, onlyAiDrafts),
+    [frames, query, onlyIncomplete, onlyAiDrafts],
   );
   const frameNumbers = useMemo(() => {
     const map = new Map<string, number>();
@@ -106,7 +111,7 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
   useEffect(() => {
     setScrollTop(0);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [query, onlyIncomplete, subject, series]);
+  }, [query, onlyIncomplete, onlyAiDrafts, subject, series]);
 
   useEffect(() => {
     const element = scrollRef.current;
@@ -257,6 +262,16 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
           >
             未完成
           </button>
+          <button
+            type="button"
+            className={`filter-toggle filter-ai ${onlyAiDrafts ? 'is-active' : ''}`}
+            aria-pressed={onlyAiDrafts}
+            title={`只显示含 AI 草稿的帧（${aiFrames}）`}
+            aria-label={`只显示含 AI 草稿的帧（${aiFrames} 帧）`}
+            onClick={() => setOnlyAiDrafts((value) => !value)}
+          >
+            AI
+          </button>
         </div>
 
         <div
@@ -281,7 +296,13 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
             </div>
           ) : filtered.length === 0 ? (
             <div className="list-empty">
-              {frames.length === 0 ? '该序列没有图像帧' : '没有匹配的帧'}
+              {frames.length === 0
+                ? '该序列没有图像帧'
+                : onlyAiDrafts
+                  ? '没有含 AI 草稿的帧'
+                  : onlyIncomplete
+                    ? '没有未完成帧'
+                    : '没有匹配的帧'}
             </div>
           ) : (
             <div
@@ -315,6 +336,14 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
                         title={FRAME_STATUS_LABELS[status]}
                       />
                       <span className="frame-row-name">{frame.stem || frame.name}</span>
+                      {(frame.ai_drafts ?? 0) > 0 ? (
+                        <span
+                          className="ai-tag sidebar-ai-tag"
+                          title={`${frame.ai_drafts} 条 AI 草稿待复核`}
+                        >
+                          AI
+                        </span>
+                      ) : null}
                     </button>
                   );
                 })}

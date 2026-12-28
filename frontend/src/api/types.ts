@@ -40,6 +40,8 @@ export interface FrameInfo {
   name: string;
   stem: string;
   status: FrameStatus;
+  drafts?: number;
+  ai_drafts?: number;
 }
 
 export interface FramesResponse {
@@ -48,6 +50,7 @@ export interface FramesResponse {
   kind?: string;
   count: number;
   offset: number;
+  repeat?: string | null;
   frames: FrameInfo[];
 }
 
@@ -196,6 +199,8 @@ export interface ContextResponse {
     branches?: BranchInfo[];
   } & Record<string, unknown>;
   history?: HistoryState;
+  previous_frame?: string | null;
+  previous_annotations?: Record<string, Measurement>;
 }
 
 export interface SaveMeasurementRequest {
@@ -316,6 +321,7 @@ export interface BatchApplyRequest {
   vertebra: Vertebra | string;
   count: number;
   repeat?: string;
+  all_templates?: boolean;
 }
 
 export interface BatchApplyResponse {
@@ -324,7 +330,58 @@ export interface BatchApplyResponse {
   skipped?: number;
   failed?: number;
   anchors?: string[];
+  vertebrae?: string[];
+  all_templates?: boolean;
+  by_vertebra?: Record<string, Record<string, unknown>>;
   frame?: FrameDetail;
+}
+
+export interface GuidanceSuggestion {
+  dx: number;
+  dy: number;
+  baseline_score: number;
+  best_score: number;
+  gain: number;
+}
+
+export interface GuidanceResponse {
+  ok: boolean;
+  subject?: string;
+  series?: string;
+  frame?: string;
+  vertebra?: string;
+  applied: boolean;
+  read_only?: boolean;
+  suggestion: GuidanceSuggestion | null;
+  current_transform?: Transform;
+  suggested_transform?: Transform;
+}
+
+export interface ExportSummary {
+  subject: string;
+  frames: {
+    total: number;
+    confirmed: number;
+    partial: number;
+    draft: number;
+    none: number;
+    with_drafts: number;
+    with_ai_drafts: number;
+  };
+  measurements: {
+    total: number;
+    confirmed: number;
+    draft: number;
+    ai_drafts: number;
+  };
+  missing: {
+    total: number;
+    confirmed: number;
+    draft: number;
+    ai_drafts: number;
+  };
+  drafts_total: number;
+  ai_drafts_total: number;
 }
 
 export interface CarryRequest {

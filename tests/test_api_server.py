@@ -219,9 +219,9 @@ def test_health_subjects_series_frames_and_context(api):
     assert frames_data["count"] == 3
     assert frames_data["offset"] == 0
     assert frames_data["frames"] == [
-        {"name": "f0001.jpg", "stem": "f0001", "status": "none"},
-        {"name": "f0002.jpg", "stem": "f0002", "status": "none"},
-        {"name": "f0003.jpg", "stem": "f0003", "status": "none"},
+        {"name": "f0001.jpg", "stem": "f0001", "status": "none", "drafts": 0, "ai_drafts": 0},
+        {"name": "f0002.jpg", "stem": "f0002", "status": "none", "drafts": 0, "ai_drafts": 0},
+        {"name": "f0003.jpg", "stem": "f0003", "status": "none", "drafts": 0, "ai_drafts": 0},
     ]
 
     bad_frames = api.client.get(
@@ -2416,3 +2416,281 @@ def test_history_new_mutation_clears_redo(api):
     assert history_after["can_undo"] is True
     assert history_after["can_redo"] is False
     assert api.client.post("/api/history/redo", {"subject": "0001"}).status == 409
+
+
+def test_frames_draft_counts_and_repeat_scope(api):
+    base = {"subject": "0001", "series": "低剂量X线序列"}
+    # Primary f0001: one human draft.
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 60.0, "cy": 60.0, "lam": 0.5, "phi_deg": 0.0},
+            "review_state": "draft",
+            "source": "web",
+        },
+    ).status == 200
+    # Primary f0002: one AI draft.
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0002.jpg",
+            "vertebra": "L3",
+            "transform": {"cx": 70.0, "cy": 70.0, "lam": 0.5, "phi_deg": 0.0},
+            "review_state": "draft",
+            "source": "llm:test",
+            "template_version": 2,
+            "template_source": "高剂量X线/R02.jpg",
+        },
+    ).status == 200
+    # Blind repeat R2 on f0001 only. It must not leak into primary frames and
+    # primary f0002 must not leak into repeat R2.
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 80.0, "cy": 60.0, "lam": 0.5, "phi_deg": 0.0},
+            "review_state": "draft",
+            "repeat": "R2",
+        },
+    ).status == 200
+
+    primary = api.client.get("/api/frames", {**base, "limit": 5000}).json()
+    assert primary["repeat"] is None
+    by_name = {row["name"]: row for row in primary["frames"]}
+    assert by_name["f0001.jpg"]["drafts"] == 1
+    assert by_name["f0001.jpg"]["ai_drafts"] == 0
+    assert by_name["f0002.jpg"]["drafts"] == 1
+    assert by_name["f0002.jpg"]["ai_drafts"] == 1
+    assert by_name["f0003.jpg"]["drafts"] == 0
+    assert by_name["f0003.jpg"]["ai_drafts"] == 0
+
+    repeat = api.client.get(
+        "/api/frames", {**base, "limit": 5000, "repeat": "R2"}
+    ).json()
+    assert repeat["repeat"] == "R2"
+    repeat_by_name = {row["name"]: row for row in repeat["frames"]}
+    assert repeat_by_name["f0001.jpg"]["drafts"] == 1
+    assert repeat_by_name["f0001.jpg"]["ai_drafts"] == 0
+    assert repeat_by_name["f0002.jpg"]["status"] == "none"
+    assert repeat_by_name["f0002.jpg"]["drafts"] == 0
+
+    missing_repeat = api.client.get(
+        "/api/frames", {**base, "limit": 5000, "repeat": "R9"}
+    ).json()
+    assert all(row["status"] == "none" for row in missing_repeat["frames"])
+
+
+def test_context_previous_annotations_and_repeat_isolation(api):
+    base = {"subject": "0001", "series": "低剂量X线序列"}
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 20.0, "cy": 20.0, "lam": 0.4, "phi_deg": 0.0},
+            "review_state": "draft",
+        },
+    ).status == 200
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 90.0, "cy": 80.0, "lam": 0.7, "phi_deg": 5.0},
+            "review_state": "draft",
+            "repeat": "R2",
+        },
+    ).status == 200
+
+    primary = api.client.get("/api/context", {**base, "frame": "f0002.jpg"}).json()
+    assert primary["previous_frame"] == "f0001.jpg"
+    assert primary["previous_annotations"]["L2"]["transform"]["cx"] == pytest.approx(20.0)
+
+    repeat = api.client.get(
+        "/api/context", {**base, "frame": "f0002.jpg", "repeat": "R2"}
+    ).json()
+    assert repeat["previous_frame"] == "f0001.jpg"
+    assert repeat["previous_annotations"]["L2"]["transform"]["cx"] == pytest.approx(90.0)
+
+    empty_repeat = api.client.get(
+        "/api/context", {**base, "frame": "f0002.jpg", "repeat": "R9"}
+    ).json()
+    assert empty_repeat["previous_frame"] == "f0001.jpg"
+    assert empty_repeat["previous_annotations"] == {}
+
+    first = api.client.get("/api/context", {**base, "frame": "f0001.jpg"}).json()
+    assert first["previous_frame"] is None
+    assert first["previous_annotations"] == {}
+
+
+def test_guidance_suggestion_is_readonly(api):
+    root = api.data_root / "0002"
+    low = root / "low"
+    low.mkdir(parents=True)
+    arr = np.zeros((100, 100), dtype=np.uint8)
+    arr[30:70, 30:70] = 220
+    Image.fromarray(arr, mode="L").save(low / "f0001.jpg")
+    session = Session(root)
+    template = Template.build(
+        "L2",
+        [[30, 30], [70, 30], [70, 70], [30, 70]],
+        [0, 1],
+        "low/f0001.jpg",
+        sign=1,
+    )
+    session.save_template(template)
+    frame_file = root / ".anno" / "frames" / "low__f0001.json"
+
+    response = api.client.post(
+        "/api/guidance/suggest",
+        {
+            "subject": "0002",
+            "series": "low",
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 54.0, "cy": 54.0, "lam": 1.0, "phi_deg": 0.0},
+        },
+    )
+    assert response.status == 200
+    data = response.json()
+    assert data["ok"] is True
+    assert data["applied"] is False
+    assert data["read_only"] is True
+    suggestion = data["suggestion"]
+    assert suggestion is not None
+    assert suggestion["dx"] <= -2
+    assert suggestion["dy"] <= -2
+    assert suggestion["gain"] > 0
+    assert data["suggested_transform"]["cx"] == pytest.approx(54 + suggestion["dx"])
+    assert data["suggested_transform"]["cy"] == pytest.approx(54 + suggestion["dy"])
+    assert not frame_file.exists()
+    assert api.client.get("/api/history", {"subject": "0002"}).json()["can_undo"] is False
+
+    bad = api.client.post(
+        "/api/guidance/suggest",
+        {
+            "subject": "0002",
+            "series": "low",
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 54.0, "cy": 54.0},
+        },
+    )
+    assert bad.status == 400
+
+
+def test_export_summary_counts_and_repeat_isolation(api):
+    base = {"subject": "0001", "series": "低剂量X线序列", "frame": "f0001.jpg"}
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "vertebra": "L2",
+            "transform": {"cx": 60.0, "cy": 60.0, "lam": 0.5, "phi_deg": 0.0},
+            "review_state": "confirmed",
+            "source": "web",
+        },
+    ).status == 200
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "vertebra": "L3",
+            "transform": {"cx": 70.0, "cy": 70.0, "lam": 0.5, "phi_deg": 0.0},
+            "review_state": "draft",
+            "source": "llm:test",
+            "template_version": 2,
+            "template_source": "高剂量X线/R02.jpg",
+        },
+    ).status == 200
+    assert api.client.post(
+        "/api/missing",
+        {
+            **base,
+            "vertebra": "L5",
+            "reason": "occluded",
+            "review_state": "draft",
+            "source": "llm:test",
+        },
+    ).status == 200
+    # Repeat files must not be counted by export summary.
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "vertebra": "L2",
+            "transform": {"cx": 90.0, "cy": 90.0, "lam": 0.5, "phi_deg": 0.0},
+            "review_state": "draft",
+            "source": "llm:test",
+            "repeat": "R2",
+        },
+    ).status == 200
+
+    summary = api.client.get("/api/export/summary", {"subject": "0001"})
+    assert summary.status == 200
+    data = summary.json()
+    assert data["subject"] == "0001"
+    assert data["frames"]["total"] == 5
+    assert data["frames"]["draft"] == 1
+    assert data["frames"]["none"] == 4
+    assert data["frames"]["with_drafts"] == 1
+    assert data["frames"]["with_ai_drafts"] == 1
+    assert data["measurements"]["confirmed"] == 1
+    assert data["measurements"]["draft"] == 1
+    assert data["measurements"]["ai_drafts"] == 1
+    assert data["missing"]["draft"] == 1
+    assert data["missing"]["ai_drafts"] == 1
+    assert data["drafts_total"] == 2
+    assert data["ai_drafts_total"] == 2
+
+
+def test_batch_apply_all_templates_and_single_history_entry(api):
+    base = {"subject": "0001", "series": "低剂量X线序列"}
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 60.0, "cy": 60.0, "lam": 0.5, "phi_deg": 0.0},
+            "review_state": "draft",
+        },
+    ).status == 200
+    result = api.client.post(
+        "/api/measurements/batch_apply",
+        {
+            **base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "count": 2,
+            "all_templates": True,
+        },
+    )
+    assert result.status == 200
+    data = result.json()
+    assert data["all_templates"] is True
+    assert data["vertebrae"] == ["L2", "L3"]
+    assert data["created"] == 4
+    assert set(data["by_vertebra"]) == {"L2", "L3"}
+    for frame in ("f0002.jpg", "f0003.jpg"):
+        ctx = api.client.get("/api/context", {**base, "frame": frame}).json()
+        assert set(ctx["frame_detail"]["vertebrae"]) == {"L2", "L3"}
+        assert all(
+            item["review_state"] == "draft"
+            for item in ctx["frame_detail"]["vertebrae"].values()
+        )
+
+    undo = api.client.post("/api/history/undo", {"subject": "0001"})
+    assert undo.status == 200
+    assert undo.json()["action"] == "批量应用全部模板"
+    for frame in ("f0002.jpg", "f0003.jpg"):
+        ctx = api.client.get("/api/context", {**base, "frame": frame}).json()
+        assert ctx["frame_detail"]["vertebrae"] == {}

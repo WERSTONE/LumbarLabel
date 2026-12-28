@@ -50,12 +50,13 @@ applicable.
 | `/api/health` | `{ ok, version, data_root }` |
 | `/api/subjects` | Subjects with series summaries and image counts |
 | `/api/series?subject=` | Series list (`name`, `kind`, `count`, `first`, `last`) |
-| `/api/frames?subject=&series=&offset=&limit=&status=` | Paged frame list + status (`none/partial/draft/confirmed`) |
-| `/api/context?subject=&series=&frame=&repeat=` | Image size, status, annotations/missing, templates, frame detail, nearby annotations |
+| `/api/frames?subject=&series=&offset=&limit=&status=&repeat=` | Paged frame list + status (`none/partial/draft/confirmed`) and `drafts`/`ai_drafts` counts; with `repeat`, reads repeat-scoped statuses only |
+| `/api/context?subject=&series=&frame=&repeat=` | Image size, status, annotations/missing, templates, frame detail, `previous_frame`/`previous_annotations` (same repeat scope, for onion skin) |
 | `/api/image?subject=&series=&frame=&mode=display\|raw&invert=&enhance=&denoise=&temporal_window=&repeat=` | PNG display image or raw bytes (in-memory cache) |
 | `/api/template_atlas?subject=&template_version=&template_source=` | Render template atlas image |
 | `/api/branches?subject=&series=` | Series action branches |
 | `/api/qc?subject=&limit=` | QC issues from `scan_subject_qc` |
+| `/api/export/summary?subject=` | Read-only preflight counts for frames/measurements/missing, confirmed vs draft and AI draft counts (primary annotations only) |
 | `/api/export?subject=&format=csv\|labelme\|branches\|all` | ZIP download (`Export`/`LabelMe`/branch files) |
 | `/api/repeats?subject=&series=&frame=` | Repeat IDs for frame |
 | `/api/repeats/compare?subject=&series=&frame=&repeat=` | Frame comparison primary vs repeat |
@@ -67,10 +68,11 @@ applicable.
 | Endpoint | Purpose / body highlights |
 | --- | --- |
 | `/api/resolve` | Resolve candidate (`cx/cy/lam/phi_deg`, `bbox`, `quad`, or `endplate_points`) to full contour metadata; same semantics as MCP. |
+| `/api/guidance/suggest` | Read-only edge-fit translation hint for a candidate transform; returns `dx/dy/gain` and never writes annotations. |
 | `/api/measurements/save` | Save measurement (`review_state` default `draft`, `source` default `web`); 409 on confirmed conflict unless `overwrite_confirmed: true`. |
 | `/api/measurements/confirm` | Confirm listed `vertebrae` (or all current records) and save. |
 | `/api/measurements/delete` | Delete measurement/missing for a vertebra; 409 on confirmed record unless `overwrite_confirmed: true`. |
-| `/api/measurements/batch_apply` | Apply/carry next `count` frames with anchor interpolation; skips existing records. |
+| `/api/measurements/batch_apply` | Apply/carry next `count` frames with anchor interpolation; skips existing records; `all_templates: true` applies all active templates in one undoable mutation. |
 | `/api/measurements/carry` | Copy missing vertebrae from previous frame as drafts. |
 | `/api/missing` | Save/update `MissingRecord` (full or direction-only; `position`/`direction`, `reason`, `note`, `review_state`). |
 | `/api/missing/clear` | Clear missing record and restore measured status where applicable. |
@@ -100,3 +102,8 @@ applicable.
   undo entries per subject in memory, snapshotting affected frame/template/branch/repeat files
   before and after successful mutations. History is process-local and does not include writes made
   by external MCP clients.
+- Blind isolation applies to frame lists and onion-skin context as well: when `repeat` is supplied,
+  `/api/frames` and `/api/context.previous_annotations` read only that repeat's files and never fall
+  back to primary annotations. Export summary and export ZIP scan primary annotations only.
+- Edge guidance (`guidance.suggest_translation`) is advisory (`applied: false`, read-only); applying
+  a suggestion only adjusts the in-memory candidate and still requires explicit save/confirm.

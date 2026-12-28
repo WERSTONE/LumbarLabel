@@ -18,6 +18,9 @@ import {
   exportUrl,
   fetchBranches,
   fetchContext,
+  fetchExportSummary,
+  fetchFrames,
+  fetchGuidanceSuggestion,
   fetchHistory,
   getApiBase,
   getApiConfigError,
@@ -321,6 +324,34 @@ describe('phase 2 API surface', () => {
       subject: '0001',
       repeat: 'R2',
     });
+
+    await fetchFrames({ subject: '0001', series: 'low', repeat: 'R2' });
+    expect((fetchMock.mock.calls[10] as unknown as [string])[0]).toContain('repeat=R2');
+    await fetchExportSummary('0001');
+    expect((fetchMock.mock.calls[11] as unknown as [string])[0]).toBe(
+      '/api/export/summary?subject=0001',
+    );
+    await fetchGuidanceSuggestion({
+      subject: '0001',
+      series: 'low',
+      frame: 'f1.jpg',
+      vertebra: 'L2',
+      transform: { cx: 10, cy: 20, lam: 1, phi_deg: 0 },
+      template_version: 1,
+      template_source: 'high/R01.jpg',
+    });
+    expect((fetchMock.mock.calls[12] as unknown as [string])[0]).toBe(
+      '/api/guidance/suggest',
+    );
+    const [, guidanceInit] = fetchMock.mock.calls[12] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(JSON.parse(String(guidanceInit.body))).toMatchObject({
+      vertebra: 'L2',
+      template_version: 1,
+      template_source: 'high/R01.jpg',
+    });
   });
 
   it('builds history endpoints and forwards delete overwrite flag', async () => {
@@ -536,12 +567,14 @@ describe('phase 3 API config bootstrap and auth', () => {
       vertebra: 'L3',
       count: 3,
       repeat: 'R2',
+      all_templates: true,
     });
     const [, batchInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(JSON.parse(String(batchInit.body))).toMatchObject({
       vertebra: 'L3',
       count: 3,
       repeat: 'R2',
+      all_templates: true,
     });
     await carryPreviousFrame({
       subject: '0001',
