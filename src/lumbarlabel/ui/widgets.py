@@ -141,7 +141,7 @@ class TemplatePreview(QWidget):
         painter.setRenderHint(QPainter.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         painter.setPen(QPen(QColor(COLORS["border_soft"]), 1))
-        painter.setBrush(QColor("#0b1118"))
+        painter.setBrush(QColor(COLORS["bg_deep"]))
         painter.drawRoundedRect(rect, 8, 8)
 
         inner = rect.adjusted(8, 6, -8, -6)
@@ -260,9 +260,9 @@ class FilmstripDelegate(QStyledItemDelegate):
         cell = option.rect
         selected = bool(option.state & QStyle.State_Selected)
         hovered = bool(option.state & QStyle.State_MouseOver)
-        background = QColor("#243b55") if selected else QColor("#17202b")
+        background = QColor(COLORS["accent_soft"]) if selected else QColor(COLORS["bg_card"])
         if selected or hovered:
-            painter.setPen(QPen(QColor("#2b4f86" if selected else "#2d4157"), 1))
+            painter.setPen(QPen(QColor("#2b5f96" if selected else COLORS["border"]), 1))
             painter.setBrush(background)
             painter.drawRoundedRect(cell.adjusted(1, 1, -1, -1), 7, 7)
         image = QRectF(
@@ -289,7 +289,7 @@ class FilmstripDelegate(QStyledItemDelegate):
             painter.setPen(Qt.NoPen)
             painter.setBrush(fill)
             painter.drawRoundedRect(text_rect.adjusted(1, 0, -1, 0), 3, 3)
-            painter.setPen(QColor("#f8fbff"))
+            painter.setPen(QColor("#ffffff"))
             font = painter.font()
             font.setPointSize(8)
             painter.setFont(font)
@@ -299,7 +299,7 @@ class FilmstripDelegate(QStyledItemDelegate):
                 label,
             )
         else:
-            painter.setPen(QColor("#93a4bf"))
+            painter.setPen(QColor(COLORS["muted"]))
             font = painter.font()
             font.setPointSize(9)
             painter.setFont(font)
@@ -382,7 +382,7 @@ class FilmstripBranchStrip(QWidget):
         painter.setRenderHint(QPainter.Antialiasing, True)
         rect = self.rect().adjusted(0, 2, 0, -2)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor("#0b1016"))
+        painter.setBrush(QColor(COLORS["bg_deep"]))
         painter.drawRoundedRect(rect, 4, 4)
         index = {path.stem: i for i, path in enumerate(self._images)}
         current_branch = None
@@ -428,7 +428,7 @@ class FilmstripBranchStrip(QWidget):
                 )
                 arrow = "◀ " if raw_right < 2 else ""
                 suffix = " ▶" if raw_left > self.width() - 2 else ""
-                painter.setPen(QColor("#e5edf7"))
+                painter.setPen(QColor(COLORS["text"]))
                 font = painter.font()
                 font.setPixelSize(10)
                 painter.setFont(font)
@@ -455,7 +455,7 @@ class FilmstripBranchStrip(QWidget):
                     3,
                     3,
                 )
-            painter.setPen(QColor("#e5edf7"))
+            painter.setPen(QColor(COLORS["text"]))
             font = painter.font()
             font.setPixelSize(10)
             painter.setFont(font)
@@ -499,18 +499,18 @@ class BranchBar(QWidget):
     branchActivated = Signal(int)
 
     COLORS = {
-        ("flexion", "outbound"): "#3b82f6",
-        ("flexion", "return"): "#22d3ee",
-        ("flexion", "whole"): "#60a5fa",
-        ("extension", "outbound"): "#f59e0b",
-        ("extension", "return"): "#fb923c",
-        ("extension", "whole"): "#fbbf24",
-        ("neutral", "outbound"): "#64748b",
-        ("neutral", "return"): "#cbd5e1",
-        ("neutral", "whole"): "#94a3b8",
-        ("other", "outbound"): "#8b5cf6",
-        ("other", "return"): "#c084fc",
-        ("other", "whole"): "#a78bfa",
+        ("flexion", "outbound"): "#0a84ff",
+        ("flexion", "return"): "#64d2ff",
+        ("flexion", "whole"): "#5ac8fa",
+        ("extension", "outbound"): "#ff9f0a",
+        ("extension", "return"): "#ffb340",
+        ("extension", "whole"): "#ffd60a",
+        ("neutral", "outbound"): "#8e8e93",
+        ("neutral", "return"): "#aeaeb2",
+        ("neutral", "whole"): "#98989d",
+        ("other", "outbound"): "#bf5af2",
+        ("other", "return"): "#da8fff",
+        ("other", "whole"): "#cf82f5",
     }
 
     @classmethod
@@ -571,7 +571,7 @@ class BranchBar(QWidget):
         painter.setRenderHint(QPainter.Antialiasing, True)
         rect = self.rect().adjusted(6, 4, -6, -4)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor("#0b1016"))
+        painter.setBrush(QColor(COLORS["bg_deep"]))
         painter.drawRoundedRect(rect, 4, 4)
         if not self._images:
             painter.end()
@@ -641,7 +641,7 @@ class BranchBar(QWidget):
             painter.drawRoundedRect(
                 QRectF(x1, y, width, self.ROW_HEIGHT - 5), 3, 3
             )
-            painter.setPen(QColor("#e5edf7"))
+            painter.setPen(QColor(COLORS["text"]))
             label = branch.label
             if width > 150:
                 label = f"{label} · {branch.start}–{branch.end}"
@@ -1110,7 +1110,7 @@ class Filmstrip(QWidget):
             reader.setScaledSize(target)
         image = reader.read()
         canvas = QPixmap(72, 88)
-        canvas.fill(QColor("#0b1016"))
+        canvas.fill(QColor(COLORS["bg_deep"]))
         painter = QPainter(canvas)
         painter.setRenderHint(QPainter.Antialiasing, True)
         if not image.isNull():
@@ -1122,15 +1122,15 @@ class Filmstrip(QWidget):
         painter.setBrush(Qt.NoBrush)
         painter.drawRect(0, 0, 71, 87)
         if draft:
-            painter.setPen(QPen(QColor("#0b1016"), 2))
+            painter.setPen(QPen(QColor(COLORS["bg_deep"]), 2))
             painter.setBrush(QColor(COLORS["yellow"]))
             painter.drawEllipse(QRectF(60, 4, 8, 8))
         elif partial:
-            painter.setPen(QPen(QColor("#0b1016"), 2))
+            painter.setPen(QPen(QColor(COLORS["bg_deep"]), 2))
             painter.setBrush(QColor(COLORS["orange"]))
             painter.drawEllipse(QRectF(60, 4, 8, 8))
         elif annotated:
-            painter.setPen(QPen(QColor("#0b1016"), 2))
+            painter.setPen(QPen(QColor(COLORS["bg_deep"]), 2))
             painter.setBrush(QColor(COLORS["green"]))
             painter.drawEllipse(QRectF(60, 4, 8, 8))
         painter.end()
@@ -1148,17 +1148,38 @@ class Filmstrip(QWidget):
 
 
 class WindowTitleBar(QWidget):
-    """Frameless-window title bar with menus and window controls."""
+    """Frameless-window title bar with macOS-style traffic light controls."""
 
     def __init__(self, window, menu_bar, parent=None) -> None:
         super().__init__(parent)
         self.window = window
         self.setObjectName("WindowTitleBar")
-        self.setFixedHeight(36)
+        self.setFixedHeight(38)
         self._drag_offset = None
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 0, 6, 0)
-        layout.setSpacing(4)
+        layout.setContentsMargins(12, 0, 12, 0)
+        layout.setSpacing(8)
+
+        self.close_button = QToolButton()
+        self.close_button.setObjectName("TrafficClose")
+        self.close_button.setToolTip("关闭")
+        self.close_button.setFocusPolicy(Qt.NoFocus)
+        self.close_button.clicked.connect(window.close)
+        self.min_button = QToolButton()
+        self.min_button.setObjectName("TrafficMin")
+        self.min_button.setToolTip("最小化")
+        self.min_button.setFocusPolicy(Qt.NoFocus)
+        self.min_button.clicked.connect(window.showMinimized)
+        self.max_button = QToolButton()
+        self.max_button.setObjectName("TrafficMax")
+        self.max_button.setToolTip("最大化/还原")
+        self.max_button.setFocusPolicy(Qt.NoFocus)
+        self.max_button.clicked.connect(self.toggle_maximize)
+        for button in (self.close_button, self.min_button, self.max_button):
+            button.setFixedSize(12, 12)
+            layout.addWidget(button)
+
+        layout.addSpacing(6)
         title = QLabel("LumbarLabel")
         title.setObjectName("WindowTitle")
         layout.addWidget(title)
@@ -1169,26 +1190,6 @@ class WindowTitleBar(QWidget):
         self.context.setMaximumWidth(420)
         self.context.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         layout.addWidget(self.context)
-        layout.addSpacing(4)
-
-        self.min_button = QToolButton()
-        self.min_button.setObjectName("WindowButton")
-        self.min_button.setText("—")
-        self.min_button.setToolTip("最小化")
-        self.min_button.clicked.connect(window.showMinimized)
-        self.max_button = QToolButton()
-        self.max_button.setObjectName("WindowButton")
-        self.max_button.setText("□")
-        self.max_button.setToolTip("最大化/还原")
-        self.max_button.clicked.connect(self.toggle_maximize)
-        self.close_button = QToolButton()
-        self.close_button.setObjectName("CloseWindowButton")
-        self.close_button.setText("✕")
-        self.close_button.setToolTip("关闭")
-        self.close_button.clicked.connect(window.close)
-        for button in (self.min_button, self.max_button, self.close_button):
-            button.setFixedSize(32, 26)
-            layout.addWidget(button)
 
     def set_context(self, text: str) -> None:
         self.context.setText(text)
@@ -1197,10 +1198,8 @@ class WindowTitleBar(QWidget):
     def toggle_maximize(self) -> None:
         if self.window.isMaximized():
             self.window.showNormal()
-            self.max_button.setText("□")
         else:
             self.window.showMaximized()
-            self.max_button.setText("❐")
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() != Qt.LeftButton:
@@ -1212,7 +1211,6 @@ class WindowTitleBar(QWidget):
                 int(event.globalPosition().x() - self.window.width() * ratio),
                 int(event.globalPosition().y() - 10),
             )
-            self.max_button.setText("□")
         self._drag_offset = event.globalPosition().toPoint() - self.window.frameGeometry().topLeft()
         event.accept()
 

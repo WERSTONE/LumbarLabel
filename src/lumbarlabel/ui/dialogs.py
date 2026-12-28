@@ -69,7 +69,7 @@ class MissingDialog(QDialog):
                 "位置选“缺失”会移除当前测量；只把方向设为缺失会保留轮廓/质心（可撤销）。"
             )
             warning.setWordWrap(True)
-            warning.setStyleSheet("color:#fbbf24; font-size:11px;")
+            warning.setStyleSheet("color:#ffd60a; font-size:11px;")
             layout.addWidget(warning)
 
         form = QFormLayout()
@@ -167,7 +167,7 @@ class BatchApplyDialog(QDialog):
             "已有该椎体标注/缺失的帧会跳过；草稿需要在“当前帧”卡片中逐帧确认。"
         )
         info.setWordWrap(True)
-        info.setStyleSheet("color:#93a4bf; font-size:11px;")
+        info.setStyleSheet("color:#a1a1a6; font-size:11px;")
         layout.addWidget(info)
         form = QFormLayout()
         self.count = QSpinBox()
@@ -214,7 +214,7 @@ class BranchDialog(QDialog):
             "两端帧作为分支边界，中间帧自动属于该分支；去程终点与回程起点可以是同一帧。"
         )
         info.setWordWrap(True)
-        info.setStyleSheet("color:#93a4bf; font-size:11px;")
+        info.setStyleSheet("color:#a1a1a6; font-size:11px;")
         layout.addWidget(info)
         form = QFormLayout()
         form.setSpacing(8)
@@ -287,7 +287,7 @@ class QCDialog(QDialog):
         title.setStyleSheet("font-size:14px; font-weight:600;")
         layout.addWidget(title)
         hint = QLabel("按帧序对比同椎体的上一已标注帧；双击一行跳到该帧。")
-        hint.setStyleSheet("color:#93a4bf; font-size:11px;")
+        hint.setStyleSheet("color:#a1a1a6; font-size:11px;")
         layout.addWidget(hint)
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(
@@ -381,7 +381,7 @@ class RepeatAggregateDialog(QDialog):
             parts.append(f"重复缺失 {summary['missing_in_repeat']}")
         note = QLabel(" · ".join(parts))
         note.setWordWrap(True)
-        note.setStyleSheet("color:#93a4bf; font-size:11px;")
+        note.setStyleSheet("color:#a1a1a6; font-size:11px;")
         layout.addWidget(note)
         table = QTableWidget(0, 11)
         table.setHorizontalHeaderLabels(
@@ -459,7 +459,7 @@ class RepeatCompareDialog(QDialog):
         if summary.get("missing_in_repeat"):
             parts.append(f"缺失副本 {summary['missing_in_repeat']}")
         note = QLabel(" · ".join(parts))
-        note.setStyleSheet("color:#93a4bf; font-size:11px;")
+        note.setStyleSheet("color:#a1a1a6; font-size:11px;")
         layout.addWidget(note)
 
         table = QTableWidget(0, 8)

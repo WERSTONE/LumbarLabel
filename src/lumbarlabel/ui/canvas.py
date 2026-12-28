@@ -97,7 +97,7 @@ def handle_positions(preview: Preview):
 # --------------------------------------------------------------------------
 C_MEASURE = COLORS["green"]
 C_SELECTED = COLORS["yellow"]
-C_DRAFT = "#38bdf8"
+C_DRAFT = COLORS["cyan"]
 C_ARC = COLORS["orange"]
 C_PREVIEW = COLORS["pink"]
 C_TEXT = COLORS["text"]
@@ -442,7 +442,7 @@ class OverlayItem(QGraphicsItem):
                 self._draw_text(painter, QPointF(x, y), st.hud, C_PREVIEW, 14)
 
         if st.ghost is not None:
-            painter.setPen(self._pen("#34d399", 1.6, dashed=True))
+            painter.setPen(self._pen(COLORS["green"], 1.6, dashed=True))
             painter.drawPolygon(self._polygon(st.ghost))
             if st.ghost_label:
                 points = np.asarray(st.ghost, dtype=float)
@@ -453,7 +453,7 @@ class OverlayItem(QGraphicsItem):
                         float(points[:, 1].min()),
                     ),
                     st.ghost_label,
-                    "#34d399",
+                    COLORS["green"],
                     11,
                 )
 
@@ -467,7 +467,7 @@ class OverlayItem(QGraphicsItem):
                     painter,
                     QPointF((x1 + x2) / 2.0, (y1 + y2) / 2.0 - 4.0 / self.view_scale),
                     label,
-                    "#38bdf8",
+                    COLORS["cyan"],
                     10,
                     chip=False,
                 )

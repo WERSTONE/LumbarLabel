@@ -419,7 +419,7 @@ def test_focus_and_combo_popup_styles_are_defined(tmp_path: Path, qapp):
         "QMenu::item:disabled",
     ):
         assert selector in sheet
-    assert "#7b93aa" in sheet
+    assert "#98989d" in sheet
 
 
 def test_template_variant_combo_popup_keeps_committed_value(tmp_path: Path, qapp):
@@ -490,6 +490,24 @@ def test_selected_frame_scrolls_into_view_and_uses_clean_name(tmp_path: Path, qa
         assert item.toolTip(0).startswith("f0030.png")
         rect = window.tree.visualItemRect(item)
         assert window.tree.viewport().rect().intersects(rect)
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
+def test_macos_traffic_lights_and_initial_canvas_focus(tmp_path: Path, qapp):
+    window = _window(tmp_path)
+    try:
+        assert window.title_bar.close_button.objectName() == "TrafficClose"
+        assert window.title_bar.min_button.objectName() == "TrafficMin"
+        assert window.title_bar.max_button.objectName() == "TrafficMax"
+        assert window.title_bar.close_button.size().width() == 12
+        assert window.title_bar.height() == 38
+        window.show()
+        qapp.processEvents()
+        assert window.view.hasFocus()
+        assert not window.tb_fit.hasFocus()
     finally:
         window.close()
         window.deleteLater()

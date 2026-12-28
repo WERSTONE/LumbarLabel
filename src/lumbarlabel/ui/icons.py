@@ -148,8 +148,8 @@ def logo_pixmap(size: int = 30) -> QPixmap:
     painter.scale(px / 32.0, px / 32.0)
 
     gradient = QLinearGradient(0, 0, 32, 32)
-    gradient.setColorAt(0.0, QColor("#2f6fed"))
-    gradient.setColorAt(1.0, QColor("#22d3ee"))
+    gradient.setColorAt(0.0, QColor("#0a84ff"))
+    gradient.setColorAt(1.0, QColor("#64d2ff"))
     path = QPainterPath()
     path.addRoundedRect(QRectF(1, 1, 30, 30), 9, 9)
     painter.fillPath(path, gradient)

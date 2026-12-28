@@ -2396,6 +2396,14 @@ class MainWindow(QMainWindow):
                 pass
         return super().nativeEvent(event_type, message)
 
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        # Avoid an arbitrary toolbar button receiving initial focus on the
+        # empty state; keep keyboard focus in the canvas until a control is
+        # deliberately focused or a subject is opened.
+        if self.session is None and self.controller is not None:
+            self.view.setFocus(Qt.OtherFocusReason)
+
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._update_responsive_chrome(event.size().width())
