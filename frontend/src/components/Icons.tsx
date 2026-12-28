@@ -29,7 +29,8 @@ export type IconName =
   | 'polygon'
   | 'branch'
   | 'qc'
-  | 'layers';
+  | 'layers'
+  | 'lock';
 
 const PATHS: Record<IconName, ReactNode> = {
   search: (
@@ -178,6 +179,13 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M8 2.2 13.6 5.3 8 8.4 2.4 5.3 8 2.2Z" />
       <path d="m2.7 8 5.3 2.9L13.3 8M2.7 10.7 8 13.6l5.3-2.9" />
+    </>
+  ),
+  lock: (
+    <>
+      <rect x="3.2" y="7" width="9.6" height="6.6" rx="1.6" />
+      <path d="M5.4 7V5.4a2.6 2.6 0 0 1 5.2 0V7" />
+      <circle cx="8" cy="10.2" r="1" fill="currentColor" stroke="none" />
     </>
   ),
 };

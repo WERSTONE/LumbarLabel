@@ -92,9 +92,8 @@ uv run python -m lumbarlabel.mcp_server   # 默认 stdio，不开放端口
 
 ## 已知限制
 
-- API sidecar 仅监听 loopback，但尚无 per-launch token 鉴权；CORS 当前为 `*`，正式发布前需收紧
+- API sidecar 仅监听 loopback；每次启动生成随机 token，前端经 Tauri `get_api_config` 获取动态端口与 token，`/api/health` 保持开放，CORS 仅允许 loopback/Tauri 来源。浏览器模式 `run-web.ps1` 默认无 token，除非手动设置 `LUMBARLABEL_API_TOKEN`。
 - NSIS 安装包未做代码签名；目前仅验证 Windows x64
-- PyInstaller onefile sidecar 首次启动解压约 2–3 秒
-- 批量应用/沿用上一帧目前在主盲标模式可用，盲标副本内暂未开放
+- PyInstaller onefile sidecar 首次启动解压约 2–3 秒（健康检查等待最长 25s）
 - 盲测覆盖单模型/少量帧，不能外推跨对象准确率；多对象/多姿势评测仍待补充
 - 跨平台 macOS/Linux 的 Tauri 构建与系统材质尚未实机验证

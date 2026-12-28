@@ -1,7 +1,7 @@
 use std::env;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -10,9 +10,59 @@ use std::time::{Duration, Instant};
 use tauri::Manager;
 
 const API_HOST: &str = "127.0.0.1";
-const API_PORT: u16 = 8765;
-const HEALTH_TIMEOUT: Duration = Duration::from_secs(10);
+const PREFERRED_API_PORT: u16 = 8765;
+const API_PORT_SEARCH_LIMIT: u16 = 50;
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(25);
 const SIDECAR_ENV: &str = "LUMBARLABEL_API_SIDECAR";
+
+/// Per-launch API connection details exposed to the frontend via `get_api_config`.
+/// `token` is never logged.
+#[derive(Clone, serde::Serialize)]
+struct ApiConfig {
+    api_base: String,
+    token: String,
+}
+
+#[tauri::command]
+fn get_api_config(state: tauri::State<'_, ApiConfig>) -> ApiConfig {
+    state.inner().clone()
+}
+
+/// Generate a 64-character lowercase hex token (32 bytes from the OS RNG).
+fn generate_api_token() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|err| format!("OS random generator failed: {err}"))?;
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut token = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        token.push(HEX[(byte >> 4) as usize] as char);
+        token.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    Ok(token)
+}
+
+/// A loopback port is free when nothing answers on it and the OS lets us bind it.
+fn port_is_free(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    if TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok() {
+        return false;
+    }
+    TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
+}
+
+/// Prefer 8765, otherwise try the next sequential ports and finally an OS-assigned
+/// ephemeral loopback port. We always spawn our own sidecar (never reuse a server).
+fn choose_free_port() -> Option<u16> {
+    for port in PREFERRED_API_PORT..=(PREFERRED_API_PORT + API_PORT_SEARCH_LIMIT) {
+        if port_is_free(port) {
+            return Some(port);
+        }
+    }
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).ok()?;
+    let port = listener.local_addr().ok()?.port();
+    drop(listener);
+    Some(port)
+}
 
 /// Windows Job Object with KILL_ON_JOB_CLOSE so the PyInstaller onefile
 /// bootloader *and* its child server process are terminated when the app exits
@@ -178,8 +228,9 @@ impl Sidecar {
 }
 
 /// Minimal HTTP/1.1 GET against the local API health endpoint using only std.
-fn api_healthy(timeout: Duration) -> bool {
-    let addr = SocketAddr::from(([127, 0, 0, 1], API_PORT));
+/// `/api/health` is unauthenticated so the probe does not need the token.
+fn api_healthy(port: u16, timeout: Duration) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let mut stream = match TcpStream::connect_timeout(&addr, timeout) {
         Ok(stream) => stream,
         Err(_) => return false,
@@ -189,7 +240,7 @@ fn api_healthy(timeout: Duration) -> bool {
 
     let request = format!(
         "GET /api/health HTTP/1.1\r\nHost: {}:{}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
-        API_HOST, API_PORT
+        API_HOST, port
     );
     if stream.write_all(request.as_bytes()).is_err() {
         return false;
@@ -384,15 +435,21 @@ fn apply_spawn_options(command: &mut Command) {
     }
 }
 
-fn spawn_bundled_sidecar(exe: &Path, data_root: &OsString) -> Result<Child, String> {
+fn spawn_bundled_sidecar(
+    exe: &Path,
+    port: u16,
+    token: &str,
+    data_root: &OsString,
+) -> Result<Child, String> {
     let mut command = Command::new(exe);
     command
         .arg("--host")
         .arg(API_HOST)
         .arg("--port")
-        .arg(API_PORT.to_string())
+        .arg(port.to_string())
         .arg("--data-root")
         .arg(data_root)
+        .env("LUMBARLABEL_API_TOKEN", token)
         .env_remove("PYTHONPATH")
         .env_remove("PYTHONHOME")
         .env("PYTHONIOENCODING", "utf-8")
@@ -415,6 +472,8 @@ fn spawn_bundled_sidecar(exe: &Path, data_root: &OsString) -> Result<Child, Stri
 fn spawn_python_sidecar(
     repo_root: &Path,
     python: &OsString,
+    port: u16,
+    token: &str,
     data_root: &OsString,
 ) -> Result<Child, String> {
     let mut command = Command::new(python);
@@ -424,9 +483,10 @@ fn spawn_python_sidecar(
         .arg("--host")
         .arg(API_HOST)
         .arg("--port")
-        .arg(API_PORT.to_string())
+        .arg(port.to_string())
         .arg("--data-root")
         .arg(data_root)
+        .env("LUMBARLABEL_API_TOKEN", token)
         .current_dir(repo_root)
         .env("PYTHONPATH", build_pythonpath(repo_root))
         .env("PYTHONNOUSERSITE", "1")
@@ -453,18 +513,14 @@ fn forward_output<R: Read + Send + 'static>(reader: R, label: &'static str) {
     });
 }
 
-/// Ensure the API sidecar is running. Reuses an existing healthy server,
-/// otherwise spawns the bundled exe (or dev `.venv` Python) and polls
-/// `/api/health` for up to 10s in the background.
-fn launch_sidecar(resource_dir: Option<&Path>) -> Option<SidecarProcess> {
-    if api_healthy(Duration::from_millis(300)) {
-        eprintln!(
-            "[lumbarlabel] API already running at http://{}:{}; reusing existing server",
-            API_HOST, API_PORT
-        );
-        return None;
-    }
-
+/// Spawn the API sidecar on the chosen port with the per-launch token and poll
+/// `/api/health` on that port for up to 25s in the background. Never reuses an
+/// existing server (its token is unknown).
+fn launch_sidecar(
+    resource_dir: Option<&Path>,
+    port: u16,
+    token: &str,
+) -> Option<SidecarProcess> {
     let data_root = resolve_data_root();
     let Some(sidecar) = resolve_sidecar(resource_dir) else {
         eprintln!(
@@ -474,17 +530,19 @@ fn launch_sidecar(resource_dir: Option<&Path>) -> Option<SidecarProcess> {
     };
 
     let result = match &sidecar {
-        Sidecar::Bundled { exe } => spawn_bundled_sidecar(exe, &data_root),
-        Sidecar::Python { repo_root, python } => spawn_python_sidecar(repo_root, python, &data_root),
+        Sidecar::Bundled { exe } => spawn_bundled_sidecar(exe, port, token, &data_root),
+        Sidecar::Python { repo_root, python } => {
+            spawn_python_sidecar(repo_root, python, port, token, &data_root)
+        }
     };
 
     match result {
         Ok(mut child) => {
             eprintln!(
-                "[lumbarlabel] spawned API sidecar ({}) on http://{}:{} (data_root={})",
+                "[lumbarlabel] spawned API sidecar ({}) on http://{}:{} (data_root={}, token auth enabled)",
                 sidecar.describe(),
                 API_HOST,
-                API_PORT,
+                port,
                 data_root.to_string_lossy()
             );
             if let Some(stdout) = child.stdout.take() {
@@ -495,20 +553,21 @@ fn launch_sidecar(resource_dir: Option<&Path>) -> Option<SidecarProcess> {
             }
             let process = SidecarProcess::new(child);
 
-            std::thread::spawn(|| {
+            std::thread::spawn(move || {
                 let deadline = Instant::now() + HEALTH_TIMEOUT;
                 loop {
-                    if api_healthy(Duration::from_millis(400)) {
+                    if api_healthy(port, Duration::from_millis(400)) {
                         eprintln!(
                             "[lumbarlabel] API health check OK at http://{}:{}",
-                            API_HOST, API_PORT
+                            API_HOST, port
                         );
                         break;
                     }
                     if Instant::now() >= deadline {
                         eprintln!(
-                            "[lumbarlabel] API did not become healthy within {}s; the window stays open and the frontend will report API unavailable until it responds",
-                            HEALTH_TIMEOUT.as_secs()
+                            "[lumbarlabel] API did not become healthy within {}s on port {}; the window stays open and the frontend will report API unavailable until it responds",
+                            HEALTH_TIMEOUT.as_secs(),
+                            port
                         );
                         break;
                     }
@@ -525,6 +584,49 @@ fn launch_sidecar(resource_dir: Option<&Path>) -> Option<SidecarProcess> {
     }
 }
 
+/// Generate the per-launch token, choose a free loopback port, spawn the sidecar
+/// and return the config exposed to the frontend via `get_api_config`.
+fn start_api(resource_dir: Option<&Path>) -> (ApiConfig, Option<SidecarProcess>) {
+    let fallback_base = format!("http://{}:{}/api", API_HOST, PREFERRED_API_PORT);
+    let token = match generate_api_token() {
+        Ok(token) => token,
+        Err(err) => {
+            eprintln!(
+                "[lumbarlabel] failed to generate API token ({err}); API sidecar not started"
+            );
+            return (
+                ApiConfig {
+                    api_base: fallback_base,
+                    token: String::new(),
+                },
+                None,
+            );
+        }
+    };
+
+    let Some(port) = choose_free_port() else {
+        eprintln!("[lumbarlabel] could not find a free loopback port; API sidecar not started");
+        return (
+            ApiConfig {
+                api_base: fallback_base,
+                token,
+            },
+            None,
+        );
+    };
+
+    eprintln!(
+        "[lumbarlabel] selected loopback API port {} for this launch",
+        port
+    );
+    let config = ApiConfig {
+        api_base: format!("http://{}:{}/api", API_HOST, port),
+        token: token.clone(),
+    };
+    let process = launch_sidecar(resource_dir, port, &token);
+    (config, process)
+}
+
 fn stop_sidecar(app_handle: &tauri::AppHandle) {
     if let Some(state) = app_handle.try_state::<SidecarState>() {
         if let Ok(mut guard) = state.process.lock() {
@@ -539,12 +641,14 @@ fn stop_sidecar(app_handle: &tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![get_api_config])
         .setup(|app| {
             let resource_dir = app.path().resource_dir().ok();
-            let process = launch_sidecar(resource_dir.as_deref());
+            let (api_config, process) = start_api(resource_dir.as_deref());
             app.manage(SidecarState {
                 process: Mutex::new(process),
             });
+            app.manage(api_config);
             Ok(())
         })
         .build(tauri::generate_context!())

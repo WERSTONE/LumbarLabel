@@ -53,6 +53,7 @@ import {
   normalizeRepeatIds,
   normalizeSourcePath,
   parseTemplateSource,
+  repeatScopeSuffix,
   resolveTemplateVariant,
   templateArcEndpoints,
   updateFrameStatus,
@@ -170,6 +171,7 @@ export function useAppState() {
   const [context, setContext] = useState<ContextResponse | null>(null);
   const [phase, setPhase] = useState<AppPhase>('booting');
   const [bootError, setBootError] = useState<string | null>(null);
+  const [bootErrorStatus, setBootErrorStatus] = useState<number | null>(null);
   const [loadingSubjects, setLoadingSubjects] = useState(false);
   const [framesLoading, setFramesLoading] = useState(false);
   const [framesError, setFramesError] = useState<string | null>(null);
@@ -457,6 +459,7 @@ export function useAppState() {
     rootTokenRef.current = token;
     setPhase('booting');
     setBootError(null);
+    setBootErrorStatus(null);
     setLoadingSubjects(true);
     setFramesError(null);
     setContextError(null);
@@ -464,7 +467,7 @@ export function useAppState() {
       // The Tauri shell shows the window immediately while the Python
       // sidecar is still starting. Retry transient connection failures for a
       // few seconds before surfacing the boot-error screen.
-      const retryDelays = [350, 500, 700, 900, 1200, 1500, 2000];
+      const retryDelays = [350, 500, 700, 900, 1200, 1500, 2000, 2500, 3000, 3000, 3000];
       let response: Awaited<ReturnType<typeof fetchSubjects>> | null = null;
       let lastError: unknown = null;
       for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
@@ -505,6 +508,7 @@ export function useAppState() {
     } catch (error) {
       if (token !== rootTokenRef.current) return;
       setBootError(errorMessage(error));
+      setBootErrorStatus(error instanceof ApiError ? error.status : null);
       setPhase('boot-error');
     } finally {
       if (token === rootTokenRef.current) setLoadingSubjects(false);
@@ -1970,7 +1974,6 @@ export function useAppState() {
       if (candidateRef.current || templateDraftRef.current) {
         return '请先完成或取消当前操作，再批量应用。';
       }
-      if (activeRepeatRef.current) return '盲标模式下不支持批量应用。';
       const rounded = Math.trunc(count);
       if (!Number.isFinite(rounded) || rounded < 1 || rounded > 50) {
         return '后续帧数需在 1–50 之间。';
@@ -1984,12 +1987,14 @@ export function useAppState() {
         return '没有可用的当前帧。';
       }
       try {
+        const repeat = activeRepeatRef.current ?? undefined;
         const response = await batchApplyMeasurements({
           subject: subjectName,
           series: seriesName,
           frame: frameName,
           vertebra: level,
           count: rounded,
+          repeat,
         });
         const framesRes = await fetchFrames({
           subject: subjectName,
@@ -2003,7 +2008,7 @@ export function useAppState() {
         const reloaded = await loadContextFor(subjectName, seriesName, frameName, {
           preserveSelection: true,
         });
-        if (reloaded) {
+        if (reloaded && !repeat) {
           setFrames((previous) =>
             updateFrameStatus(previous, frameName, reloaded.frame_status),
           );
@@ -2015,13 +2020,13 @@ export function useAppState() {
         if (skipped) parts.push(`跳过 ${skipped}`);
         if (failed) parts.push(`失败 ${failed}`);
         showToast(
-          `批量应用 ${level}：${parts.join('，')}`,
+          `批量应用 ${level}${repeatScopeSuffix(repeat)}：${parts.join('，')}`,
           created > 0 ? 'success' : 'info',
         );
         return null;
       } catch (error) {
         const message = errorMessage(error);
-        showToast(`批量应用失败：${message}`, 'error');
+        showToast(`批量应用失败${repeatScopeSuffix(activeRepeatRef.current)}：${message}`, 'error');
         return message;
       } finally {
         endBusy();
@@ -2034,7 +2039,6 @@ export function useAppState() {
     if (candidateRef.current || templateDraftRef.current) {
       return '请先完成或取消当前操作，再沿用上一帧。';
     }
-    if (activeRepeatRef.current) return '盲标模式下不支持沿用上一帧。';
     if (!beginBusy('carry')) return '正在处理其他操作，请稍候。';
     const subjectName = subjectRef.current;
     const seriesName = seriesRef.current;
@@ -2044,10 +2048,12 @@ export function useAppState() {
       return '没有可用的当前帧。';
     }
     try {
+      const repeat = activeRepeatRef.current ?? undefined;
       const response = await carryPreviousFrame({
         subject: subjectName,
         series: seriesName,
         frame: frameName,
+        repeat,
       });
       const reloaded = await loadContextFor(subjectName, seriesName, frameName, {
         preserveSelection: true,
@@ -2060,9 +2066,9 @@ export function useAppState() {
         showToast(
           created !== null
             ? created > 0
-              ? `已沿用上一帧 ${created} 个椎体草稿`
-              : '上一帧没有可沿用的标注'
-            : '已沿用上一帧标注',
+              ? `已沿用上一帧 ${created} 个椎体草稿${repeatScopeSuffix(repeat)}`
+              : `上一帧没有可沿用的标注${repeatScopeSuffix(repeat)}`
+            : `已沿用上一帧标注${repeatScopeSuffix(repeat)}`,
           created === 0 ? 'info' : 'success',
         );
       } else {
@@ -2071,7 +2077,7 @@ export function useAppState() {
       return null;
     } catch (error) {
       const message = errorMessage(error);
-      showToast(`沿用上一帧失败：${message}`, 'error');
+      showToast(`沿用上一帧失败${repeatScopeSuffix(activeRepeatRef.current)}：${message}`, 'error');
       return message;
     } finally {
       endBusy();
@@ -2311,6 +2317,7 @@ export function useAppState() {
     loadingSubjects,
     phase,
     bootError,
+    bootErrorStatus,
     // view / annotation state
     vertebra,
     selected,

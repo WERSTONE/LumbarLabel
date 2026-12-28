@@ -40,11 +40,12 @@ export function ExportDialog({ subject, onClose, onExport }: ExportDialogProps) 
   return (
     <Modal title={`导出结果 · ${subject}`} onClose={onClose} width={450} closeDisabled={busy !== null}>
       <div className="export-list">
-        {FORMATS.map((item) => (
+        {FORMATS.map((item, index) => (
           <button
             key={item.format}
             type="button"
             className="export-option"
+            data-autofocus={index === 0 ? '' : undefined}
             disabled={busy !== null}
             onClick={() => void handleExport(item.format)}
           >

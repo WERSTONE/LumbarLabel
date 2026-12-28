@@ -634,3 +634,9 @@ export function normalizeBranches(raw: unknown): BranchRecord[] {
   }
   return result;
 }
+
+
+/** Short suffix used in toasts/labels when editing a blind-repeat copy. */
+export function repeatScopeSuffix(repeat: string | null | undefined): string {
+  return repeat ? `（盲标 ${repeat}）` : '';
+}

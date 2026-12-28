@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import type { Vertebra } from '../api/types';
+import { Icon } from './Icons';
 import { Modal } from './Modal';
 
 interface BatchDialogProps {
   vertebra: Vertebra;
+  repeatId?: string | null;
   defaultCount?: number;
   onClose: () => void;
   onSubmit: (count: number) => Promise<string | null>;
@@ -11,6 +13,7 @@ interface BatchDialogProps {
 
 export function BatchDialog({
   vertebra,
+  repeatId,
   defaultCount = 5,
   onClose,
   onSubmit,
@@ -40,12 +43,18 @@ export function BatchDialog({
 
   return (
     <Modal
-      title={`${vertebra} · 批量应用模板`}
+      title={`${vertebra} · 批量应用模板${repeatId ? `（盲标 ${repeatId}）` : ''}`}
       onClose={onClose}
       closeDisabled={submitting}
       width={390}
     >
       <form className="dialog-form" onSubmit={handleSubmit}>
+        {repeatId ? (
+          <div className="dialog-scope-banner">
+            <Icon name="layers" size={14} />
+            <span>盲标副本 {repeatId} · 仅在该副本内批量生成草稿，不影响原始标注</span>
+          </div>
+        ) : null}
         <p className="dialog-hint">
           从当前帧的下一帧开始，沿用当前测量（或上一帧同椎体结果）生成草稿，最多应用到 N 帧。
           已有该椎体标注或缺失的帧会跳过；若后续出现已确认锚点，将做线性插值。

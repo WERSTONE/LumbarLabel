@@ -161,6 +161,7 @@ export function BranchesDialog({
               onChange={setAction}
               ariaLabel="分支动作"
               disabled={busy}
+              dataAutofocus
             />
           </div>
           <div className="field">

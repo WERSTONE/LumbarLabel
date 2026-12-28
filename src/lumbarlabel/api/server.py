@@ -15,12 +15,15 @@ from __future__ import annotations
 import argparse
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hmac
 import io
 import json
 import logging
 import math
 import mimetypes
+import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 import threading
@@ -85,6 +88,43 @@ _STATIC_CONTENT_TYPES = {
 }
 
 _MISSING_POSITIONS = {"measured", "missing", "not_attempted"}
+
+_TOKEN_QUERY_RE = re.compile(r"(?i)([?&]token=)[^&\s]*")
+_ALLOWED_EXACT_ORIGINS = {
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
+}
+_LOOPBACK_ORIGIN_RE = re.compile(
+    r"^http://(127\.0\.0\.1|localhost)(?::(\d{1,5}))?$", re.IGNORECASE
+)
+
+
+def _configured_api_token() -> str | None:
+    raw = os.environ.get("LUMBARLABEL_API_TOKEN")
+    if raw is None or raw == "":
+        return None
+    return raw
+
+
+def _is_allowed_origin(origin: str) -> bool:
+    value = str(origin).strip()
+    if not value:
+        return False
+    if value.lower() in _ALLOWED_EXACT_ORIGINS:
+        return True
+    match = _LOOPBACK_ORIGIN_RE.match(value)
+    if match is None:
+        return False
+    port = match.group(2)
+    if port is not None:
+        try:
+            port_number = int(port)
+        except ValueError:
+            return False
+        if port_number < 1 or port_number > 65535:
+            return False
+    return True
 
 
 class ApiError(Exception):
@@ -1525,10 +1565,11 @@ def _batch_apply_payload(
         raise ApiError(
             400, "field 'count' must be > 0", f"got {count}"
         )
+    repeat = _parse_repeat(body.get("repeat"), "field 'repeat'")
 
     with state.mutation_lock:
         root, entry, image_path, session, annotation, (width, height) = (
-            _load_frame_session(state, subject, series, frame)
+            _load_frame_session(state, subject, series, frame, repeat=repeat)
         )
         template = session.template(vertebra)
         if template is None:
@@ -1542,6 +1583,21 @@ def _batch_apply_payload(
             current_index + 1 : current_index + 1 + count
         ]
 
+        def load_target_frame(
+            image: Path,
+        ) -> FrameAnnotation:
+            if repeat is not None:
+                target = session.store.load_repeat(
+                    image, repeat, width, height
+                )
+            else:
+                target = session.store.load_frame(image, width, height)
+            if target.width <= 0:
+                target.width = width
+            if target.height <= 0:
+                target.height = height
+            return target
+
         seed: Transform | None = None
         current_measurement = annotation.vertebrae.get(vertebra)
         if (
@@ -1553,9 +1609,7 @@ def _batch_apply_payload(
             )
         elif current_index > 0:
             previous_image = entry.images[current_index - 1]
-            previous_frame = session.store.load_frame(
-                previous_image, width, height
-            )
+            previous_frame = load_target_frame(previous_image)
             previous_measurement = previous_frame.vertebrae.get(vertebra)
             if (
                 previous_measurement is not None
@@ -1574,12 +1628,7 @@ def _batch_apply_payload(
 
         target_frames: list[tuple[Path, FrameAnnotation]] = []
         for image in target_images:
-            target = session.store.load_frame(image, width, height)
-            if target.width <= 0:
-                target.width = width
-            if target.height <= 0:
-                target.height = height
-            target_frames.append((image, target))
+            target_frames.append((image, load_target_frame(image)))
 
         created = 0
         skipped = 0
@@ -1597,7 +1646,10 @@ def _batch_apply_payload(
             measurement.review_state = "draft"
             target.vertebrae[vertebra] = measurement
             try:
-                session.store.save_frame(image, target)
+                if repeat is not None:
+                    session.store.save_repeat(image, repeat, target)
+                else:
+                    session.store.save_frame(image, target)
             except OSError:
                 failed += 1
                 return False
@@ -1655,6 +1707,7 @@ def _batch_apply_payload(
             "anchors": anchor_names,
             "frame": detail,
             "frame_status": frame_status(annotation),
+            **_repeat_payload_fields(session),
         }
 
 
@@ -1664,10 +1717,11 @@ def _carry_payload(
     subject = _body_required_str(body, "subject")
     series = _body_required_str(body, "series")
     frame = _body_required_str(body, "frame")
+    repeat = _parse_repeat(body.get("repeat"), "field 'repeat'")
 
     with state.mutation_lock:
         root, entry, image_path, session, annotation, (width, height) = (
-            _load_frame_session(state, subject, series, frame)
+            _load_frame_session(state, subject, series, frame, repeat=repeat)
         )
         current_index = entry.images.index(image_path)
         copies: dict[str, Measurement] = {}
@@ -1676,9 +1730,14 @@ def _carry_payload(
         if current_index > 0:
             previous_image = entry.images[current_index - 1]
             previous_name = previous_image.name
-            previous_frame = session.store.load_frame(
-                previous_image, width, height
-            )
+            if repeat is not None:
+                previous_frame = session.store.load_repeat(
+                    previous_image, repeat, width, height
+                )
+            else:
+                previous_frame = session.store.load_frame(
+                    previous_image, width, height
+                )
             for vertebra in VERTEBRAE:
                 source = previous_frame.vertebrae.get(vertebra)
                 if source is None:
@@ -1712,6 +1771,7 @@ def _carry_payload(
             "skipped": skipped,
             "frame": detail,
             "frame_status": frame_status(session.frame),
+            **_repeat_payload_fields(session),
         }
 
 
@@ -1983,18 +2043,49 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
         return self.server.api_state  # type: ignore[attr-defined]
 
     def log_message(self, format: str, *args: Any) -> None:
-        logger.debug("%s - %s", self.address_string(), format % args)
+        text = format % args
+        text = _TOKEN_QUERY_RE.sub(r"\1<redacted>", text)
+        logger.debug("%s - %s", self.address_string(), text)
 
-    # -- response helpers ---------------------------------------------------
+    # -- auth / CORS helpers ------------------------------------------------
+    def _authorize_api_request(
+        self, method: str, path: str, parsed: Any
+    ) -> None:
+        expected = _configured_api_token()
+        if expected is None:
+            return
+        if method == "GET" and path == "/api/health":
+            return
+        if not (path == "/api" or path.startswith("/api/")):
+            return
+        candidates: list[str] = []
+        header = self.headers.get("X-LumbarLabel-Token")
+        if header is not None:
+            candidates.append(header)
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        candidates.extend(query.get("token", []))
+        expected_bytes = expected.encode("utf-8")
+        for candidate in candidates:
+            if hmac.compare_digest(candidate.encode("utf-8"), expected_bytes):
+                return
+        raise ApiError(
+            401,
+            "unauthorized",
+            "missing or invalid API token (X-LumbarLabel-Token or token query parameter)",
+        )
+
     def _send_cors_headers(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Vary", "Origin")
+        origin = self.headers.get("Origin")
+        if not origin or not _is_allowed_origin(origin):
+            return
+        self.send_header("Access-Control-Allow-Origin", origin)
         self.send_header(
             "Access-Control-Allow-Methods", "GET, POST, OPTIONS"
         )
-        requested = self.headers.get("Access-Control-Request-Headers")
         self.send_header(
             "Access-Control-Allow-Headers",
-            requested or "Content-Type, Accept, Authorization",
+            "Content-Type, X-LumbarLabel-Token",
         )
         self.send_header("Access-Control-Max-Age", "86400")
 
@@ -2155,7 +2246,9 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
                 path = path.rstrip("/") or "/"
             if path == "/api" or path.startswith("/api/"):
                 if path == "/api":
+                    self._authorize_api_request("GET", path, parsed)
                     raise ApiError(404, "not found", f"unknown API endpoint: {path}")
+                self._authorize_api_request("GET", path, parsed)
                 query = parse_qs(parsed.query, keep_blank_values=True)
                 self._handle_api_get(path, query)
             else:
@@ -2176,7 +2269,9 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
                     404, "not found", f"unknown endpoint: {path}"
                 )
             if path == "/api":
+                self._authorize_api_request("POST", path, parsed)
                 raise ApiError(404, "not found", f"unknown API endpoint: {path}")
+            self._authorize_api_request("POST", path, parsed)
             body = self._read_json_body()
             self._handle_api_post(path, body)
         except (BrokenPipeError, ConnectionResetError):

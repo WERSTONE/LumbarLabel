@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 import {
   ApiError,
   apiUrl,
@@ -15,6 +16,12 @@ import {
   errorMessage,
   exportUrl,
   fetchBranches,
+  fetchContext,
+  getApiBase,
+  getApiConfigError,
+  getApiToken,
+  hasApiToken,
+  initializeApiConfig,
   fetchQc,
   fetchRepeatAggregate,
   fetchRepeatCompare,
@@ -26,6 +33,10 @@ import {
   trySelectTemplate,
 } from './client';
 
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: vi.fn(),
+}));
+
 function mockResponse(body: unknown, init: { ok?: boolean; status?: number; statusText?: string } = {}) {
   const text = typeof body === 'string' ? body : JSON.stringify(body);
   return {
@@ -36,8 +47,19 @@ function mockResponse(body: unknown, init: { ok?: boolean; status?: number; stat
   } as unknown as Response;
 }
 
-afterEach(() => {
+beforeEach(async () => {
+  vi.mocked(invoke).mockReset();
+  delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  delete (window as unknown as Record<string, unknown>).__TAURI__;
+  await initializeApiConfig();
+});
+
+afterEach(async () => {
   vi.unstubAllGlobals();
+  vi.mocked(invoke).mockReset();
+  delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  delete (window as unknown as Record<string, unknown>).__TAURI__;
+  await initializeApiConfig();
 });
 
 describe('API URL helpers', () => {
@@ -313,5 +335,185 @@ describe('phase 2 API surface', () => {
     const result = await downloadExport('0001', 'csv');
     expect(result.filename).toBe('0001_export.zip');
     expect(result.blob).toBe(blob);
+  });
+});
+
+
+describe('phase 3 API config bootstrap and auth', () => {
+  it('uses browser-relative /api without token when not in Tauri', async () => {
+    await initializeApiConfig();
+    expect(getApiBase()).toBe('/api');
+    expect(getApiToken()).toBeNull();
+    expect(hasApiToken()).toBe(false);
+    expect(getApiConfigError()).toBeNull();
+    expect(invoke).not.toHaveBeenCalled();
+
+    const fetchMock = vi.fn(async () => mockResponse({ subjects: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    await fetchSubjects();
+    expect(fetchMock).toHaveBeenCalledWith('/api/subjects', undefined);
+    expect(apiUrl('/image', { subject: 'a' })).toBe('/api/image?subject=a');
+    expect(apiUrl('context', { subject: 's' })).toBe('/api/context?subject=s');
+  });
+
+  it('reads Tauri get_api_config before requests and applies header + query token', async () => {
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(invoke).mockResolvedValueOnce({
+      api_base: 'http://127.0.0.1:43210/api/',
+      token: 'tok-abc-123',
+    });
+    await initializeApiConfig();
+    expect(invoke).toHaveBeenCalledWith('get_api_config');
+    expect(getApiBase()).toBe('http://127.0.0.1:43210/api');
+    expect(getApiToken()).toBe('tok-abc-123');
+    expect(hasApiToken()).toBe(true);
+    expect(getApiConfigError()).toBeNull();
+
+    const fetchMock = vi.fn(async () => mockResponse({ subjects: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    await fetchSubjects();
+    const [firstUrl, firstInit] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(firstUrl).toBe('http://127.0.0.1:43210/api/subjects');
+    expect(new Headers(firstInit.headers).get('X-LumbarLabel-Token')).toBe('tok-abc-123');
+
+    fetchMock.mockResolvedValueOnce(mockResponse({ ok: true }));
+    await saveMeasurement({
+      subject: '0001',
+      series: 'low',
+      frame: 'f1.jpg',
+      vertebra: 'L3',
+      transform: { cx: 0, cy: 0, lam: 1, phi_deg: 0 },
+      review_state: 'draft',
+    });
+    const [, saveInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    const saveHeaders = new Headers(saveInit.headers);
+    expect(saveHeaders.get('Content-Type')).toBe('application/json');
+    expect(saveHeaders.get('X-LumbarLabel-Token')).toBe('tok-abc-123');
+
+    const imageUrl = new URL(
+      buildImageUrl({ subject: '0001', series: 'low', frame: 'f1.jpg' }),
+    );
+    expect(imageUrl.searchParams.get('token')).toBe('tok-abc-123');
+    const exportLink = new URL(exportUrl('0001', 'all'));
+    expect(exportLink.searchParams.get('token')).toBe('tok-abc-123');
+
+    // fetchContext uses request header, not query token
+    await fetchContext({ subject: '0001', series: 'low', frame: 'f1.jpg' });
+    const [ctxUrl] = fetchMock.mock.calls[2] as unknown as [string];
+    expect(ctxUrl).toContain('http://127.0.0.1:43210/api/context?');
+    expect(ctxUrl).not.toContain('token=');
+  });
+
+  it('export download tries header auth first and falls back to query-token URL on 401', async () => {
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(invoke).mockResolvedValueOnce({
+      api_base: 'http://127.0.0.1:43210/api',
+      token: 'tok-export',
+    });
+    await initializeApiConfig();
+    const blob = new Blob(['zip'], { type: 'application/zip' });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockResponse(
+          { error: 'unauthorized', detail: 'missing token' },
+          { ok: false, status: 401, statusText: 'Unauthorized' },
+        ),
+      )
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: { get: () => null },
+        blob: async () => blob,
+      });
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await downloadExport('0001', 'all');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [headerUrl, headerInit] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(headerUrl).toBe('http://127.0.0.1:43210/api/export?subject=0001&format=all');
+    expect(new Headers(headerInit.headers).get('X-LumbarLabel-Token')).toBe('tok-export');
+    const [fallbackUrl] = fetchMock.mock.calls[1] as unknown as [string];
+    expect(fallbackUrl).toContain('token=tok-export');
+    expect(result.filename).toBe('0001_export.zip');
+    expect(result.blob).toBe(blob);
+  });
+
+  it('falls back to default loopback base without token when get_api_config fails', async () => {
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(invoke).mockRejectedValueOnce(new Error('command get_api_config missing'));
+    await initializeApiConfig();
+    expect(getApiBase()).toBe('http://127.0.0.1:8765/api');
+    expect(getApiToken()).toBeNull();
+    expect(getApiConfigError()).toContain('command get_api_config missing');
+
+    const fetchMock = vi.fn(async () => mockResponse({ subjects: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    await fetchSubjects();
+    expect(fetchMock).toHaveBeenCalledWith('http://127.0.0.1:8765/api/subjects', undefined);
+  });
+
+  it('times out get_api_config instead of hanging boot', async () => {
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(invoke).mockReturnValueOnce(new Promise(() => undefined));
+    const started = Date.now();
+    await initializeApiConfig({ timeoutMs: 20 });
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(getApiBase()).toBe('http://127.0.0.1:8765/api');
+    expect(getApiToken()).toBeNull();
+    expect(getApiConfigError()).toContain('超时');
+  });
+
+  it('maps 401 responses to a clear unauthorized ApiError', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        mockResponse(
+          { error: 'unauthorized', detail: 'bad token' },
+          { ok: false, status: 401, statusText: 'Unauthorized' },
+        ),
+      ),
+    );
+    await expect(fetchSubjects()).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 401,
+      message: '未授权（401）：API token 缺失或无效。',
+    });
+  });
+
+  it('passes repeat to batch_apply and carry bodies', async () => {
+    const fetchMock = vi.fn(async () => mockResponse({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    await batchApplyMeasurements({
+      subject: '0001',
+      series: 'low',
+      frame: 'f1.jpg',
+      vertebra: 'L3',
+      count: 3,
+      repeat: 'R2',
+    });
+    const [, batchInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(batchInit.body))).toMatchObject({
+      vertebra: 'L3',
+      count: 3,
+      repeat: 'R2',
+    });
+    await carryPreviousFrame({
+      subject: '0001',
+      series: 'low',
+      frame: 'f1.jpg',
+      repeat: 'R2',
+    });
+    const [, carryInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(carryInit.body))).toMatchObject({
+      frame: 'f1.jpg',
+      repeat: 'R2',
+    });
   });
 });

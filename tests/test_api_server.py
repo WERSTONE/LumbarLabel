@@ -4,6 +4,7 @@ from __future__ import annotations
 import http.client
 import io
 import json
+import logging
 from pathlib import Path
 import threading
 from types import SimpleNamespace
@@ -579,12 +580,20 @@ def test_save_confirm_delete_missing_and_confirmed_protection(api):
     assert confirmed_data["frame_status"] == "partial"
 
     # A draft overwrite of a confirmed annotation is rejected with 409.
-    conflict = api.client.post("/api/measurements/save", save_payload)
+    conflict = api.client.request(
+        "POST",
+        "/api/measurements/save",
+        json_body=save_payload,
+        headers={"Origin": "http://localhost:5173"},
+    )
     assert conflict.status == 409
     conflict_data = conflict.json()
     assert set(conflict_data) >= {"error", "detail"}
     assert "confirmed" in conflict_data["error"]
-    assert conflict.headers.get("access-control-allow-origin") == "*"
+    assert (
+        conflict.headers.get("access-control-allow-origin")
+        == "http://localhost:5173"
+    )
 
     # Saving with review_state=confirmed is an allowed human confirm.
     reopened = api.client.post(
@@ -709,19 +718,35 @@ def test_static_spa_fallback_cors_errors_and_traversal(api, monkeypatch):
     assert asset.content_type.startswith("text/javascript")
     assert asset.body.decode("utf-8") == api.app_js
 
-    options = api.client.request("OPTIONS", "/api/health")
+    options = api.client.request(
+        "OPTIONS",
+        "/api/health",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type, X-LumbarLabel-Token",
+        },
+    )
     assert options.status in (200, 204)
-    assert options.headers.get("access-control-allow-origin") == "*"
+    assert (
+        options.headers.get("access-control-allow-origin")
+        == "http://localhost:5173"
+    )
     allow_methods = options.headers.get("access-control-allow-methods", "")
     assert {"GET", "POST", "OPTIONS"} <= {
         item.strip() for item in allow_methods.split(",")
     }
-    assert "content-type" in options.headers.get(
+    allow_headers = options.headers.get(
         "access-control-allow-headers", ""
     ).lower()
+    assert "content-type" in allow_headers
+    assert "x-lumbarlabel-token" in allow_headers
+    assert "origin" in options.headers.get("vary", "").lower()
 
-    health = api.client.get("/api/health")
-    assert health.headers.get("access-control-allow-origin") == "*"
+    health = api.client.get(
+        "/api/health", {"x": "1"}
+    )
+    assert "access-control-allow-origin" not in health.headers
 
     unknown_api = api.client.get("/api/does-not-exist")
     assert unknown_api.status == 404
@@ -1693,3 +1718,440 @@ def test_repeats_isolation_context_compare_and_aggregate(api):
     assert len(aggregate_data["rows"]) == 1
     assert aggregate_data["rows"][0]["repeat"] == "R2"
     assert aggregate_data["rows"][0]["frame"] == "f0001.jpg"
+
+
+
+def test_api_token_auth_header_query_health_and_no_log(
+    api, monkeypatch, caplog
+):
+    token = "test-secret-token-123456"
+    monkeypatch.setenv("LUMBARLABEL_API_TOKEN", token)
+    caplog.set_level(logging.DEBUG, logger="lumbarlabel.api")
+
+    # Health stays open without/with wrong token.
+    health = api.client.get("/api/health")
+    assert health.status == 200
+    assert health.json()["ok"] is True
+    health_wrong = api.client.get("/api/health", {"token": "wrong-token"})
+    assert health_wrong.status == 200
+
+    base = {
+        "subject": "0001",
+        "series": "低剂量X线序列",
+        "frame": "f0001.jpg",
+    }
+
+    # Missing token -> 401 JSON on API endpoints.
+    unauthorized = api.client.get("/api/subjects")
+    assert unauthorized.status == 401
+    unauthorized_data = unauthorized.json()
+    assert unauthorized_data["error"] == "unauthorized"
+    assert unauthorized_data["detail"]
+    assert token not in unauthorized.body.decode("utf-8")
+    assert "access-control-allow-origin" not in unauthorized.headers
+
+    unauthorized_with_origin = api.client.request(
+        "GET",
+        "/api/subjects",
+        headers={"Origin": "http://localhost:5173"},
+    )
+    assert unauthorized_with_origin.status == 401
+    assert (
+        unauthorized_with_origin.headers.get("access-control-allow-origin")
+        == "http://localhost:5173"
+    )
+    assert "origin" in unauthorized_with_origin.headers.get("vary", "").lower()
+
+    # Wrong header / wrong query token -> 401.
+    wrong_header = api.client.request(
+        "GET",
+        "/api/subjects",
+        headers={"X-LumbarLabel-Token": "wrong-token"},
+    )
+    assert wrong_header.status == 401
+    assert wrong_header.json()["error"] == "unauthorized"
+    wrong_query = api.client.get("/api/subjects", {"token": "wrong-token"})
+    assert wrong_query.status == 401
+    assert wrong_query.json()["error"] == "unauthorized"
+
+    # Unauthorized POST is rejected before body validation/processing.
+    unauthorized_post = api.client.request(
+        "POST",
+        "/api/measurements/confirm",
+        raw_body=b"{}",
+        headers={"Content-Type": "application/json"},
+    )
+    assert unauthorized_post.status == 401
+    assert unauthorized_post.json()["error"] == "unauthorized"
+
+    # Valid header token works for JSON GET and POST.
+    subjects = api.client.request(
+        "GET",
+        "/api/subjects",
+        headers={"X-LumbarLabel-Token": token},
+    )
+    assert subjects.status == 200
+    assert subjects.json()["subjects"][0]["name"] == "0001"
+
+    context = api.client.request(
+        "GET",
+        "/api/context?" + urlencode(base),
+        headers={"X-LumbarLabel-Token": token},
+    )
+    assert context.status == 200
+    assert context.json()["frame"] == "f0001.jpg"
+
+    # Valid query token works for image and export downloads.
+    raw_image = api.client.get(
+        "/api/image",
+        {**base, "mode": "raw", "token": token},
+    )
+    assert raw_image.status == 200
+    assert raw_image.content_type == "image/jpeg"
+    assert raw_image.body == (api.low / "f0001.jpg").read_bytes()
+
+    export_zip = api.client.get(
+        "/api/export",
+        {"subject": "0001", "format": "csv", "token": token},
+    )
+    assert export_zip.status == 200
+    assert export_zip.content_type == "application/zip"
+    assert zipfile.is_zipfile(io.BytesIO(export_zip.body))
+
+    # Query token also works for JSON POST and header token for save.
+    saved = api.client.request(
+        "POST",
+        "/api/measurements/save?token=" + token,
+        json_body={
+            **base,
+            "vertebra": "L2",
+            "transform": {
+                "cx": 80.0,
+                "cy": 60.0,
+                "lam": 0.5,
+                "phi_deg": 0.0,
+            },
+            "review_state": "draft",
+        },
+    )
+    assert saved.status == 200
+    assert saved.json()["measurement"]["vertebra"] == "L2"
+
+    confirmed = api.client.request(
+        "POST",
+        "/api/measurements/confirm",
+        json_body={**base, "vertebrae": ["L2"]},
+        headers={"X-LumbarLabel-Token": token},
+    )
+    assert confirmed.status == 200
+    assert (
+        confirmed.json()["frame"]["vertebrae"]["L2"]["review_state"]
+        == "confirmed"
+    )
+
+    # Token value must never appear in request logs (query token redacted).
+    assert token not in caplog.text
+    assert "<redacted>" in caplog.text
+
+    # Empty env value disables auth.
+    monkeypatch.setenv("LUMBARLABEL_API_TOKEN", "")
+    open_again = api.client.get("/api/subjects")
+    assert open_again.status == 200
+
+
+def test_cors_origin_policy_and_preflight(api):
+    allowed_origins = [
+        "http://localhost:5173",
+        "http://127.0.0.1:8765",
+        "http://localhost",
+        "http://127.0.0.1",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "tauri://localhost",
+    ]
+    for origin in allowed_origins:
+        response = api.client.request(
+            "GET", "/api/health", headers={"Origin": origin}
+        )
+        assert response.status == 200
+        assert response.headers.get("access-control-allow-origin") == origin
+        assert "origin" in response.headers.get("vary", "").lower()
+
+    disallowed_origins = [
+        "https://evil.example",
+        "http://localhost.evil.com",
+        "http://127.0.0.1.evil.com:5173",
+        "https://localhost:5173",
+        "http://localhost:99999",
+        "null",
+    ]
+    for origin in disallowed_origins:
+        response = api.client.request(
+            "GET", "/api/subjects", headers={"Origin": origin}
+        )
+        assert response.status == 200
+        assert "access-control-allow-origin" not in response.headers
+        assert "origin" in response.headers.get("vary", "").lower()
+
+    no_origin = api.client.get("/api/health")
+    assert "access-control-allow-origin" not in no_origin.headers
+    assert "origin" in no_origin.headers.get("vary", "").lower()
+
+    preflight = api.client.request(
+        "OPTIONS",
+        "/api/measurements/save",
+        headers={
+            "Origin": "http://127.0.0.1:5173",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type, x-lumbarlabel-token",
+        },
+    )
+    assert preflight.status in (200, 204)
+    assert (
+        preflight.headers.get("access-control-allow-origin")
+        == "http://127.0.0.1:5173"
+    )
+    methods = {
+        item.strip()
+        for item in preflight.headers.get(
+            "access-control-allow-methods", ""
+        ).split(",")
+    }
+    assert {"GET", "POST", "OPTIONS"} <= methods
+    allow_headers = preflight.headers.get(
+        "access-control-allow-headers", ""
+    ).lower()
+    assert "content-type" in allow_headers
+    assert "x-lumbarlabel-token" in allow_headers
+    assert "origin" in preflight.headers.get("vary", "").lower()
+
+    bad_preflight = api.client.request(
+        "OPTIONS",
+        "/api/measurements/save",
+        headers={
+            "Origin": "https://evil.example",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert bad_preflight.status in (200, 204)
+    assert "access-control-allow-origin" not in bad_preflight.headers
+    assert "origin" in bad_preflight.headers.get("vary", "").lower()
+
+    static_allowed = api.client.request(
+        "GET", "/", headers={"Origin": "http://localhost:5173"}
+    )
+    assert static_allowed.status == 200
+    assert (
+        static_allowed.headers.get("access-control-allow-origin")
+        == "http://localhost:5173"
+    )
+
+
+def test_repeat_batch_apply_isolation(api):
+    base = {"subject": "0001", "series": "低剂量X线序列"}
+
+    # Primary annotations differ on every frame and must remain untouched.
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 10.0, "cy": 10.0, "lam": 0.4, "phi_deg": 0.0},
+            "review_state": "confirmed",
+        },
+    ).status == 200
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0002.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 15.0, "cy": 15.0, "lam": 0.45, "phi_deg": 0.0},
+            "review_state": "confirmed",
+        },
+    ).status == 200
+
+    # Repeat R2 seed on f0001 and confirmed anchor on f0003.
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 40.0, "cy": 40.0, "lam": 0.5, "phi_deg": 0.0},
+            "review_state": "confirmed",
+            "repeat": "R2",
+        },
+    ).status == 200
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0003.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 80.0, "cy": 60.0, "lam": 1.0, "phi_deg": 20.0},
+            "review_state": "confirmed",
+            "repeat": "R2",
+        },
+    ).status == 200
+
+    result = api.client.post(
+        "/api/measurements/batch_apply",
+        {
+            **base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "count": 2,
+            "repeat": "R2",
+        },
+    )
+    assert result.status == 200
+    data = result.json()
+    assert data["active_repeat"] == "R2"
+    assert data["repeat_ids"] == ["R2"]
+    assert data["created"] == 1
+    assert data["skipped"] == 1
+    assert data["failed"] == 0
+    assert data["anchors"] == ["f0003.jpg"]
+    assert data["targets"] == ["f0002.jpg", "f0003.jpg"]
+    assert data["frame"]["vertebrae"]["L2"]["transform"]["cx"] == pytest.approx(40.0)
+
+    repeat_f0002 = api.client.get(
+        "/api/context",
+        {**base, "frame": "f0002.jpg", "repeat": "R2"},
+    ).json()
+    assert repeat_f0002["active_repeat"] == "R2"
+    repeat_l2 = repeat_f0002["frame_detail"]["vertebrae"]["L2"]
+    assert repeat_l2["review_state"] == "draft"
+    assert repeat_l2["transform"]["cx"] == pytest.approx(60.0)
+    assert repeat_l2["transform"]["cy"] == pytest.approx(50.0)
+    assert repeat_l2["transform"]["lam"] == pytest.approx(0.75)
+    assert repeat_l2["transform"]["phi_deg"] == pytest.approx(10.0)
+
+    # Primary f0002 kept its own confirmed annotation and was not overwritten.
+    primary_f0002 = api.client.get(
+        "/api/context", {**base, "frame": "f0002.jpg"}
+    ).json()
+    primary_l2 = primary_f0002["frame_detail"]["vertebrae"]["L2"]
+    assert primary_l2["review_state"] == "confirmed"
+    assert primary_l2["centroid"][0] == pytest.approx(15.0)
+    assert primary_l2["transform"]["cx"] == pytest.approx(15.0)
+
+    primary_f0001 = api.client.get(
+        "/api/context", {**base, "frame": "f0001.jpg"}
+    ).json()
+    assert (
+        primary_f0001["frame_detail"]["vertebrae"]["L2"]["transform"]["cx"]
+        == pytest.approx(10.0)
+    )
+    primary_f0003 = api.client.get(
+        "/api/context", {**base, "frame": "f0003.jpg"}
+    ).json()
+    assert "L2" not in primary_f0003["frame_detail"]["vertebrae"]
+
+    repeat_f0003 = api.client.get(
+        "/api/context",
+        {**base, "frame": "f0003.jpg", "repeat": "R2"},
+    ).json()
+    assert (
+        repeat_f0003["frame_detail"]["vertebrae"]["L2"]["review_state"]
+        == "confirmed"
+    )
+    assert (
+        repeat_f0003["frame_detail"]["vertebrae"]["L2"]["transform"]["cx"]
+        == pytest.approx(80.0)
+    )
+
+
+def test_repeat_carry_isolation(api):
+    base = {"subject": "0001", "series": "低剂量X线序列"}
+
+    # Different primary and repeat previous-frame measurements.
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 20.0, "cy": 20.0, "lam": 0.4, "phi_deg": 0.0},
+            "review_state": "confirmed",
+        },
+    ).status == 200
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 70.0, "cy": 50.0, "lam": 0.7, "phi_deg": 5.0},
+            "review_state": "confirmed",
+            "repeat": "R2",
+        },
+    ).status == 200
+    # Primary target has an annotation; repeat target is empty.
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0002.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 30.0, "cy": 30.0, "lam": 0.45, "phi_deg": 0.0},
+            "review_state": "confirmed",
+        },
+    ).status == 200
+
+    carried = api.client.post(
+        "/api/measurements/carry",
+        {**base, "frame": "f0002.jpg", "repeat": "R2"},
+    )
+    assert carried.status == 200
+    data = carried.json()
+    assert data["active_repeat"] == "R2"
+    assert data["repeat_ids"] == ["R2"]
+    assert data["previous_frame"] == "f0001.jpg"
+    assert data["copied"] == ["L2"]
+    assert data["created"] == 1
+    assert data["skipped"] == 0
+    copied_l2 = data["frame"]["vertebrae"]["L2"]
+    assert copied_l2["review_state"] == "draft"
+    assert copied_l2["source"] == "carry"
+    assert copied_l2["transform"]["cx"] == pytest.approx(70.0)
+    assert copied_l2["transform"]["cy"] == pytest.approx(50.0)
+    assert copied_l2["transform"]["lam"] == pytest.approx(0.7)
+
+    repeat_target = api.client.get(
+        "/api/context",
+        {**base, "frame": "f0002.jpg", "repeat": "R2"},
+    ).json()
+    assert repeat_target["active_repeat"] == "R2"
+    assert repeat_target["repeat_ids"] == ["R2"]
+    repeat_l2 = repeat_target["frame_detail"]["vertebrae"]["L2"]
+    assert repeat_l2["review_state"] == "draft"
+    assert repeat_l2["source"] == "carry"
+    assert repeat_l2["transform"]["cx"] == pytest.approx(70.0)
+
+    primary_target = api.client.get(
+        "/api/context", {**base, "frame": "f0002.jpg"}
+    ).json()
+    primary_l2 = primary_target["frame_detail"]["vertebrae"]["L2"]
+    assert primary_l2["review_state"] == "confirmed"
+    assert primary_l2["transform"]["cx"] == pytest.approx(30.0)
+
+    primary_previous = api.client.get(
+        "/api/context", {**base, "frame": "f0001.jpg"}
+    ).json()
+    assert (
+        primary_previous["frame_detail"]["vertebrae"]["L2"]["transform"]["cx"]
+        == pytest.approx(20.0)
+    )
+
+    again = api.client.post(
+        "/api/measurements/carry",
+        {**base, "frame": "f0002.jpg", "repeat": "R2"},
+    )
+    assert again.status == 200
+    assert again.json()["copied"] == []
+    assert again.json()["created"] == 0
+    assert again.json()["skipped"] == 1

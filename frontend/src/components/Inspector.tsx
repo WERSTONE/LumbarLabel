@@ -11,6 +11,7 @@ import {
   FRAME_STATUS_LABELS,
   isTemplateMismatch,
   normalizeSourcePath,
+  repeatScopeSuffix,
   variantLabel,
   type Candidate,
   type FrameStats,
@@ -62,6 +63,7 @@ interface InspectorProps {
   canCarry: boolean;
   onBatchApply: () => void;
   onCarryPrevious: () => void;
+  repeatId?: string | null;
 }
 
 function basename(path: string | undefined | null): string {
@@ -248,6 +250,7 @@ export function Inspector({
   canCarry,
   onBatchApply,
   onCarryPrevious,
+  repeatId = null,
 }: InspectorProps) {
   const detail = context?.frame_detail;
   const vertebrae = detail?.vertebrae ?? {};
@@ -298,19 +301,24 @@ export function Inspector({
         <section className="card readout-card" aria-label="读数">
           <div className="card-head">
             <h3 className="card-title">读数</h3>
-            {candidate ? (
-              <span className="chip chip-accent">{candidate.stage === 'place' ? '放置中' : '调整中'}</span>
-            ) : selectedMeasurement ? (
-              <span
-                className={`chip ${
-                  selectedMeasurement.review_state === 'draft' ? 'chip-yellow' : 'chip-green'
-                }`}
-              >
-                {selected} · {measurementStateLabel(selectedMeasurement)}
-              </span>
-            ) : selectedMissing ? (
-              <span className="chip chip-muted">{selected} · 缺失</span>
-            ) : null}
+            <div className="card-head-right">
+              {repeatId ? (
+                <span className="chip chip-repeat">盲标 {repeatId}</span>
+              ) : null}
+              {candidate ? (
+                <span className="chip chip-accent">{candidate.stage === 'place' ? '放置中' : '调整中'}</span>
+              ) : selectedMeasurement ? (
+                <span
+                  className={`chip ${
+                    selectedMeasurement.review_state === 'draft' ? 'chip-yellow' : 'chip-green'
+                  }`}
+                >
+                  {selected} · {measurementStateLabel(selectedMeasurement)}
+                </span>
+              ) : selectedMissing ? (
+                <span className="chip chip-muted">{selected} · 缺失</span>
+              ) : null}
+            </div>
           </div>
           <div className="readout-main">
             <span className={`lambda-value ${readout ? '' : 'is-empty'}`} title="λ = 目标线性尺寸 / 模板线性尺寸">
@@ -576,7 +584,7 @@ export function Inspector({
                 type="button"
                 className="link-btn"
                 disabled={!canCarry}
-                title="沿用上一帧的标注作为当前帧草稿"
+                title={`沿用上一帧的标注作为当前帧草稿${repeatScopeSuffix(repeatId)}`}
                 onClick={onCarryPrevious}
               >
                 沿用
@@ -585,7 +593,7 @@ export function Inspector({
                 type="button"
                 className="link-btn"
                 disabled={!canBatch}
-                title="将当前椎体模板批量应用到后续帧（草稿）"
+                title={`将当前椎体模板批量应用到后续帧（草稿）${repeatScopeSuffix(repeatId)}`}
                 onClick={onBatchApply}
               >
                 批量

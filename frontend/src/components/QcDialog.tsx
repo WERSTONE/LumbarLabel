@@ -45,6 +45,7 @@ export function QcDialog({ subject, onClose, loadIssues, onJump }: QcDialogProps
           type="button"
           className="btn btn-sm"
           disabled={loading}
+          data-autofocus
           onClick={() => void load()}
         >
           <Icon name="refresh" size={13} /> 重新扫描

@@ -293,6 +293,7 @@ export interface BatchApplyRequest {
   frame: string;
   vertebra: Vertebra | string;
   count: number;
+  repeat?: string;
 }
 
 export interface BatchApplyResponse {
@@ -308,6 +309,7 @@ export interface CarryRequest {
   subject: string;
   series: string;
   frame: string;
+  repeat?: string;
 }
 
 export interface CarryResponse {

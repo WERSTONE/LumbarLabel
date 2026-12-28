@@ -15,10 +15,13 @@ src-tauri/ (Tauri v2 shell: serves frontend/dist, spawns/cleans sidecar)
   `p' = (cx,cy) + lam * R(phi) * (p - template.centroid)`, angle `wrap(template.angle_deg + phi_deg)`,
   area `template.area_px2 * lam^2`.
 - Python API: binds `127.0.0.1` only; stdlib HTTP server (no extra framework); UTF-8 JSON; errors
-  `{ "error": "...", "detail": "..." }` with 4xx/5xx. CORS currently `*` (token auth pending).
-- Tauri shell: window controls only (custom titlebar); spawns sidecar, forwards logs, reuses an
-  already-healthy server on 8765, kills its sidecar tree on exit (Job Object). See
-  [`tauri_setup.md`](tauri_setup.md) for resolution order, build, and packaging.
+  `{ "error": "...", "detail": "..." }` with 4xx/5xx. When `LUMBARLABEL_API_TOKEN` is set, every
+  `/api/*` request except `/api/health` requires `X-LumbarLabel-Token` or `?token=` (constant-time
+  check, 401 on failure). CORS reflects only loopback/Tauri origins.
+- Tauri shell: window controls only (custom titlebar); generates a random per-launch token and
+  chooses a free loopback port, spawns the sidecar with `LUMBARLABEL_API_TOKEN`, exposes
+  `get_api_config` to the frontend, forwards logs and kills its sidecar tree on exit (Job Object).
+  See [`tauri_setup.md`](tauri_setup.md) for resolution order, build, and packaging.
 
 ## Sidecar CLI and static serving
 
@@ -33,10 +36,12 @@ through `Session` / `SubjectStore` under `.anno/`.
 
 ## HTTP API contract
 
-All endpoints are under `/api`. `context`, `image`, `measurements/save|confirm|delete`, `missing`,
-and `missing/clear` accept optional `repeat=<id>` for blind repeat copies (uses `Session.open_repeat`;
-context returns `active_repeat` and `repeat_ids`). Mutating endpoints return updated `frame_detail`
-where applicable.
+All endpoints are under `/api`. When token auth is enabled, send `X-LumbarLabel-Token` (or
+`?token=`) except for `/api/health`. `context`, `image`, `measurements/save|confirm|delete`,
+`measurements/batch_apply`, `measurements/carry`, `missing`, and `missing/clear` accept optional
+`repeat=<id>` for blind repeat copies (uses `Session.open_repeat`; context returns
+`active_repeat` and `repeat_ids`). Mutating endpoints return updated `frame_detail` where
+applicable.
 
 ### GET
 

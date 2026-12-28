@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { API_BASE } from './api/client';
+import { getApiBase, getApiConfigError, hasApiToken } from './api/client';
 import { VERTEBRAE, type FrameStatus, type Vertebra } from './api/types';
 import { clamp, normalizeDeg } from './geometry';
 import { BatchDialog } from './components/BatchDialog';
@@ -122,10 +122,6 @@ export default function App() {
       current.showToast('请先完成或取消当前操作，再批量应用', 'error');
       return;
     }
-    if (current.activeRepeat) {
-      current.showToast('盲标模式下不支持批量应用', 'info');
-      return;
-    }
     if (!current.context) return;
     setDialog({ type: 'batch', vertebra: current.vertebra });
   }, []);
@@ -134,10 +130,6 @@ export default function App() {
     const current = stateRef.current;
     if (current.candidate || current.templateDraft) {
       current.showToast('请先完成或取消当前操作，再沿用上一帧', 'error');
-      return;
-    }
-    if (current.activeRepeat) {
-      current.showToast('盲标模式下不支持沿用上一帧', 'info');
       return;
     }
     if (!current.context) return;
@@ -423,7 +415,7 @@ export default function App() {
           <EmptyCard
             icon="folder"
             title="正在载入数据…"
-            message="正在连接本地 API 并扫描对象目录。"
+            message="正在初始化本地连接并扫描对象目录。"
             loading
           />
         </div>
@@ -432,26 +424,50 @@ export default function App() {
   }
 
   if (state.phase === 'boot-error') {
+    const unauthorized = state.bootErrorStatus === 401;
+    const apiBase = getApiBase();
+    const tokenLoaded = hasApiToken();
+    const configError = getApiConfigError();
     return (
       <div className="app-shell app-shell-message">
         <Titlebar contextText={contextText} />
         <div className="message-area">
           <EmptyCard
-            icon="alert"
-            title="无法连接本地服务"
-            message={state.bootError ?? '请求 /api/subjects 失败。'}
+            icon={unauthorized ? 'lock' : 'alert'}
+            title={unauthorized ? 'API 认证失败' : '无法连接本地服务'}
+            message={
+              unauthorized
+                ? state.bootError ?? '本地 API 拒绝了请求：token 缺失或无效。'
+                : state.bootError ?? '请求 /api/subjects 失败。'
+            }
             hint={
               <div className="empty-hint-block">
-                <div>
-                  接口地址：<code>{API_BASE}</code>
+                <div className="boot-meta-row">
+                  <span>接口地址</span>
+                  <code>{apiBase}</code>
+                  <span className={`auth-pill ${tokenLoaded ? 'is-ok' : 'is-warn'}`}>
+                    {tokenLoaded ? 'Token 已加载' : '未加载 Token'}
+                  </span>
                 </div>
-                <div>
-                  请在项目根目录启动 Python API：
-                  <code className="code-block">
-                    python -m lumbarlabel.api --host 127.0.0.1 --port 8765 --data-root
-                    &lt;数据目录&gt;
-                  </code>
-                </div>
+                {unauthorized ? (
+                  <div>
+                    本地 API 已启用每此启动的访问 token。请从 LumbarLabel 桌面应用启动；
+                    浏览器开发模式请连接未启用 token 的本地 API，或确认 Tauri 配置的端口与 token。
+                  </div>
+                ) : (
+                  <div>
+                    请在项目根目录启动 Python API：
+                    <code className="code-block">
+                      python -m lumbarlabel.api --host 127.0.0.1 --port 8765 --data-root
+                      &lt;数据目录&gt;
+                    </code>
+                  </div>
+                )}
+                {configError ? (
+                  <div className="boot-config-error">
+                    本地 API 配置获取失败，已回退默认地址：{configError}
+                  </div>
+                ) : null}
               </div>
             }
             actions={
@@ -552,8 +568,7 @@ export default function App() {
       templateDraft.arcStart !== null &&
       templateDraft.arcEnd !== null,
   );
-  const workflowLocked =
-    busy || candidateActive || templateActive || Boolean(state.activeRepeat);
+  const workflowLocked = busy || candidateActive || templateActive;
   const canBatch = !workflowLocked && hasFrame && Boolean(state.context);
   const canCarry = !workflowLocked && hasFrame && Boolean(state.context);
 
@@ -725,6 +740,7 @@ export default function App() {
           canCarry={canCarry}
           onBatchApply={requestBatch}
           onCarryPrevious={requestCarry}
+          repeatId={state.activeRepeat}
         />
       </div>
 
@@ -792,6 +808,7 @@ export default function App() {
       {dialog?.type === 'batch' ? (
         <BatchDialog
           vertebra={dialog.vertebra}
+          repeatId={state.activeRepeat}
           onClose={() => setDialog(null)}
           onSubmit={(count) => state.batchApply(dialog.vertebra, count)}
         />
@@ -799,8 +816,16 @@ export default function App() {
 
       {dialog?.type === 'carry' ? (
         <ConfirmDialog
-          title="沿用上一帧标注？"
-          message="将上一帧的全部椎体标注复制到当前帧作为草稿，仅填充当前帧未记录的椎体。"
+          title={
+            state.activeRepeat
+              ? `沿用上一帧标注（盲标 ${state.activeRepeat}）？`
+              : '沿用上一帧标注？'
+          }
+          message={
+            state.activeRepeat
+              ? `将在盲标副本 ${state.activeRepeat} 内，把上一帧该副本的全部椎体标注复制到当前帧作为草稿，仅填充当前帧未记录的椎体；不会影响原始标注。`
+              : '将上一帧的全部椎体标注复制到当前帧作为草稿，仅填充当前帧未记录的椎体。'
+          }
           confirmLabel="沿用"
           onCancel={() => setDialog(null)}
           onConfirm={() => {

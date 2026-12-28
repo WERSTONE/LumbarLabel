@@ -32,16 +32,115 @@ import type {
   TemplatesResponse,
 } from './types';
 
-function resolveApiBase(): string {
-  const configured = (import.meta.env.VITE_API_BASE as string | undefined)?.trim();
-  if (configured) return configured.replace(/\/+$/, '');
-  // Tauri's bundled webview knows nothing about the Vite dev proxy, so talk
-  // to the local sidecar directly. Override with VITE_API_BASE if needed.
-  if (isTauriRuntime()) return 'http://127.0.0.1:8765/api';
-  return '/api';
+const TOKEN_HEADER = 'X-LumbarLabel-Token';
+const API_CONFIG_TIMEOUT_MS = 3000;
+
+export interface ApiConfigResponse {
+  api_base: string;
+  token?: string | null;
 }
 
-export const API_BASE = resolveApiBase();
+function stripApiBase(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return '/api';
+  return trimmed.replace(/\/+$/, '');
+}
+
+function configuredEnvBase(): string {
+  const configured = (import.meta.env.VITE_API_BASE as string | undefined)?.trim();
+  return configured ? stripApiBase(configured) : '';
+}
+
+function defaultBrowserBase(): string {
+  return configuredEnvBase() || '/api';
+}
+
+function defaultTauriFallbackBase(): string {
+  // Used if get_api_config fails/times out; paired with no token so the boot
+  // error screen can explain the connection/auth state instead of hanging.
+  return configuredEnvBase() || 'http://127.0.0.1:8765/api';
+}
+
+export let API_BASE = isTauriRuntime() ? defaultTauriFallbackBase() : defaultBrowserBase();
+let apiToken: string | null = null;
+let apiConfigError: string | null = null;
+
+export function getApiBase(): string {
+  return API_BASE;
+}
+
+export function getApiToken(): string | null {
+  return apiToken;
+}
+
+export function hasApiToken(): boolean {
+  return Boolean(apiToken);
+}
+
+export function getApiConfigError(): string | null {
+  return apiConfigError;
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('获取本地 API 配置超时'));
+    }, Math.max(1, timeoutMs));
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+/**
+ * Resolve API base/token before the first React render.
+ * - Browser: VITE_API_BASE or /api, no token.
+ * - Tauri: invoke('get_api_config') from the Rust shell; on failure/timeout
+ *   fall back to the default loopback base without a token so the app still
+ *   renders and can show a clear connection/auth error state.
+ */
+export async function initializeApiConfig(options?: { timeoutMs?: number }): Promise<void> {
+  apiConfigError = null;
+  if (!isTauriRuntime()) {
+    API_BASE = defaultBrowserBase();
+    apiToken = null;
+    return;
+  }
+  const timeoutMs = options?.timeoutMs ?? API_CONFIG_TIMEOUT_MS;
+  try {
+    const core = await import('@tauri-apps/api/core');
+    const config = await withTimeout(
+      core.invoke<ApiConfigResponse>('get_api_config'),
+      timeoutMs,
+    );
+    if (!config || typeof config.api_base !== 'string' || !config.api_base.trim()) {
+      throw new Error('get_api_config 返回了无效配置');
+    }
+    API_BASE = stripApiBase(config.api_base);
+    apiToken =
+      typeof config.token === 'string' && config.token.trim()
+        ? config.token.trim()
+        : null;
+  } catch (error) {
+    API_BASE = defaultTauriFallbackBase();
+    apiToken = null;
+    apiConfigError = error instanceof Error ? error.message : String(error);
+  }
+}
 
 export class ApiError extends Error {
   status: number;
@@ -57,19 +156,31 @@ export class ApiError extends Error {
   }
 }
 
-export function apiUrl(path: string, params?: Record<string, string | number | boolean | undefined | null>): string {
+function buildApiUrl(
+  path: string,
+  params?: Record<string, string | number | boolean | undefined | null>,
+  includeToken = true,
+): string {
   const normalized = path.startsWith('/') ? path : `/${path}`;
-  let query = '';
+  const search = new URLSearchParams();
   if (params) {
-    const search = new URLSearchParams();
     for (const [key, value] of Object.entries(params)) {
       if (value === undefined || value === null) continue;
       search.set(key, String(value));
     }
-    const text = search.toString();
-    if (text) query = `?${text}`;
   }
-  return `${API_BASE}${normalized}${query}`;
+  if (includeToken && apiToken && !search.has('token')) {
+    search.set('token', apiToken);
+  }
+  const text = search.toString();
+  return `${API_BASE}${normalized}${text ? `?${text}` : ''}`;
+}
+
+export function apiUrl(
+  path: string,
+  params?: Record<string, string | number | boolean | undefined | null>,
+): string {
+  return buildApiUrl(path, params, true);
 }
 
 export function buildImageUrl(request: ImageRequest): string {
@@ -116,15 +227,31 @@ async function parseError(response: Response): Promise<ApiError> {
     // ignore body parsing failures
   }
   const base = bodyError || response.statusText || `HTTP ${response.status}`;
+  if (response.status === 401) {
+    return new ApiError(
+      401,
+      '未授权（401）：API token 缺失或无效。',
+      detail || bodyError || response.statusText || 'unauthorized',
+      payload,
+    );
+  }
   const message = detail && detail !== bodyError ? `${base}：${detail}` : base;
   return new ApiError(response.status, message, detail, payload);
 }
 
+function withAuthHeader(init?: RequestInit): RequestInit | undefined {
+  if (!apiToken) return init;
+  const headers = new Headers(init?.headers);
+  headers.set(TOKEN_HEADER, apiToken);
+  return { ...init, headers };
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
+  const requestInit = init ? withAuthHeader(init) : withAuthHeader(undefined);
   let response: Response;
   try {
-    response = await fetch(url, init);
+    response = await fetch(url, requestInit);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new ApiError(
@@ -292,17 +419,24 @@ export async function downloadExport(
   subject: string,
   format: ExportFormat,
 ): Promise<{ blob: Blob; filename: string }> {
-  const url = exportUrl(subject, format);
-  let response: Response;
-  try {
-    response = await fetch(url);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new ApiError(
-      0,
-      '无法连接本地 API 服务，无法导出结果。',
-      detail,
-    );
+  const headerUrl = buildApiUrl('/export', { subject, format }, false);
+  const fetchExport = async (url: string, init?: RequestInit): Promise<Response> => {
+    try {
+      return await fetch(url, init);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new ApiError(
+        0,
+        '无法连接本地 API 服务，无法导出结果。',
+        detail,
+      );
+    }
+  };
+  let response = await fetchExport(headerUrl, withAuthHeader(undefined));
+  if ((response.status === 401 || response.status === 403) && apiToken) {
+    // Some environments/proxies strip custom headers; the API also accepts
+    // the token as a query parameter for download links.
+    response = await fetchExport(exportUrl(subject, format), withAuthHeader(undefined));
   }
   if (!response.ok) throw await parseError(response);
   const disposition = response.headers.get('Content-Disposition') ?? '';
@@ -318,7 +452,10 @@ export async function downloadExport(
  */
 export async function trySelectTemplate(body: TemplateSelectRequest): Promise<boolean> {
   try {
-    const response = await fetch(`${API_BASE}/templates/select`, jsonInit('POST', body));
+    const response = await fetch(
+      `${API_BASE}/templates/select`,
+      withAuthHeader(jsonInit('POST', body)),
+    );
     if (response.ok) return true;
     return false;
   } catch {

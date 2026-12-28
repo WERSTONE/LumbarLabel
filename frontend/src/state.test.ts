@@ -5,6 +5,7 @@ import {
   branchLabel,
   filterFrames,
   formatQcValue,
+  repeatScopeSuffix,
   nextRepeatId,
   normalizeBranches,
   normalizeRepeatIds,
@@ -365,5 +366,13 @@ describe('phase 2 helpers', () => {
     expect(formatQcValue({ kind: 'lambda_jump', value: 1.2 })).toBe('×1.200');
     expect(formatQcValue({ kind: 'low_edge_score', value: 0.123 })).toBe('0.12');
     expect(formatQcValue({ kind: 'sign_flip', value: 180 })).toBe('反向');
+  });
+});
+
+describe('repeat scope labels', () => {
+  it('formats repeat suffixes for toasts and action labels', () => {
+    expect(repeatScopeSuffix(null)).toBe('');
+    expect(repeatScopeSuffix(undefined)).toBe('');
+    expect(repeatScopeSuffix('R2')).toBe('（盲标 R2）');
   });
 });

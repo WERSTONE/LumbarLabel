@@ -69,6 +69,14 @@ export function RepeatsDialog({
   return (
     <Modal title="盲标 / 重复性" onClose={onClose} width={430}>
       <div className="repeat-dialog">
+        <div className="repeat-scope-banner">
+          <Icon name="layers" size={14} />
+          <span>
+            {activeRepeat
+              ? `当前编辑盲标副本 ${activeRepeat}（与原始标注隔离）`
+              : '当前编辑原始标注（主标注）'}
+          </span>
+        </div>
         <div className="dialog-hint repeat-frame">{frameLabel}</div>
         <div className="field">
           <label className="field-label" htmlFor="repeat-selector">
@@ -219,6 +227,7 @@ export function RepeatCompareDialog({
           ariaLabel="选择对比盲标副本"
           className="compare-repeat-select"
           disabled={loading}
+          dataAutofocus
         />
         <span className="modal-actions-spacer" />
         <button type="button" className="btn btn-sm" disabled={loading} onClick={() => void load(repeat)}>
@@ -384,7 +393,13 @@ export function RepeatAggregateDialog({
           {loading ? '正在汇总…' : `共 ${summary?.frames ?? 0} 帧 · ${summary?.repeats ?? 0} 个盲标副本`}
         </span>
         <span className="modal-actions-spacer" />
-        <button type="button" className="btn btn-sm" disabled={loading} onClick={() => void load()}>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={loading}
+          data-autofocus
+          onClick={() => void load()}
+        >
           <Icon name="refresh" size={13} /> 刷新
         </button>
       </div>
