@@ -33,6 +33,7 @@ import shutil
 import ssl
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -50,8 +51,8 @@ if str(SRC) not in sys.path:
 
 DEFAULT_BASELINE_COMMIT = "12e2d75"
 DEFAULT_REAL_ROOT = Path("D:/lumber/data/raw")
-DEFAULT_CLEAN_ROOT = Path(
-    "C:/Users/35297/AppData/Local/Temp/lumbar_multiturn_blind/0001"
+DEFAULT_CLEAN_ROOT = (
+    Path(tempfile.gettempdir()) / "lumbar_multiturn_blind" / "0001"
 )
 FIXED_TEMPLATE_VERSION = 1
 FIXED_TEMPLATE_SOURCE = "高剂量X线/R01.jpg"
