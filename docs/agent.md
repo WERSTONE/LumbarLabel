@@ -1,0 +1,63 @@
+# LumbarLabel 内置视觉助手（Agent）
+
+内置助手是可选的、任务型、**只生成草稿**的视觉标注助手。它复用 `core/mcp_ops.py` 的核心能力，在桌面端直接运行，不需要外部 MCP 客户端；外部 MCP 服务器仍保留给高级用户。
+
+## 定位与安全边界
+
+- 仅由用户在检查器“助手”页主动发起，不后台扫描，不自动确认。
+- 所有写入为 `review_state="draft"`、`source="llm"`。
+- 永不覆盖、删除或修改 confirmed 标注/缺失；冲突时返回错误并跳过，结果中提示“已确认记录未覆盖”。
+- 复核任务（`review`）只开放只读/渲染/候选工具，不开放写入工具。
+- 盲标副本（`repeat`）作用域内只读写该 repeat，上下文隐藏已有标注，渲染不叠加主标注；`annotate_*` 任务按盲测处理。
+- 单次运行的写入合并为一条撤销历史（label 形如 `Agent：L3 草稿` / `Agent：草稿`），可在结果卡片中一次撤销。
+- 每个对象同一时间只允许一个运行中的助手任务；任务有最大步骤、模型超时和取消控制。
+
+## 支持的任务
+
+| 任务值 | 前端名称 | 行为 |
+| --- | --- | --- |
+| `annotate_vertebra` | 标注 L1–S1 当前椎体 | 仅允许保存/标记当前椎体草稿 |
+| `annotate_frame` | 标注当前帧 | 可保存/标记当前帧各椎体草稿 |
+| `review` | 复核当前帧 | 只读检查当前帧标注、缺失和 QC，返回简短中文要点 |
+
+## 配置
+
+界面入口：标题栏设置齿轮（或 `Ctrl/⌘ + ,`）→ 助手 → Base URL / 模型 / API Key / 最大步骤 / 启用开关，可测试连接。
+
+也可用环境变量（优先级高于界面配置）：
+
+| 变量 | 作用 |
+| --- | --- |
+| `LUMBARLABEL_AGENT_ENABLED` | 覆盖启用状态（`1/0`） |
+| `LUMBARLABEL_AGENT_BASE_URL` | OpenAI 兼容 Base URL（如 `https://api.openai.com/v1` 或本地 `http://127.0.0.1:11434/v1`） |
+| `LUMBARLABEL_AGENT_MODEL` | 支持图像输入的模型名 |
+| `LUMBARLABEL_AGENT_API_KEY` | API Key；设置后界面显示由环境变量提供，日志/接口不回显 |
+| `LUMBARLABEL_AGENT_MAX_STEPS` | 最大模型轮次（2–40，默认 12） |
+| `LUMBARLABEL_AGENT_TIMEOUT_S` | 单次模型请求超时（10–300s，默认 90） |
+| `LUMBARLABEL_CONFIG_DIR` | 配置目录（默认 `~/.lumbarlabel`） |
+
+界面保存的配置写入 `<配置目录>/agent.json`（尽量 `0600`）；API Key 不通过任何接口返回，只显示 `has_api_key` / `key_source`。生产环境更建议用环境变量提供 Key；后续可接入系统凭据存储。
+
+当前只实现 OpenAI 兼容 Chat Completions（tool calling + `image_url` data URL），支持 OpenAI 兼容网关、Ollama/vLLM/LM Studio 等本地端点；Anthropic 等协议暂未适配。
+
+## HTTP API（loopback + 现有 token 鉴权）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/agent/config` | 返回 `enabled/configured/provider/base_url/model/has_api_key/key_source/max_steps/timeout_s`，不含密钥 |
+| POST | `/api/agent/config` | 更新启用、Base URL、模型、Key（`clear_api_key` 清除）、最大步骤 |
+| POST | `/api/agent/test` | 用当前/覆盖的 Base URL、模型、Key 请求 `/models` 验证连接 |
+| GET | `/api/agent/jobs?subject=&limit=` | 某对象最近任务（内存中保留最近 24 个） |
+| POST | `/api/agent/jobs` | 创建任务：`subject/series/frame/task/vertebra?/repeat?` |
+| GET | `/api/agent/jobs/<id>?after=` | 轮询任务状态、事件序、结果、预览版本 |
+| POST | `/api/agent/jobs/<id>/cancel` | 请求取消；已完成写入仍可撤销 |
+| GET | `/api/agent/jobs/<id>/preview` | 最近一次渲染预览 PNG |
+
+任务状态为内存态，重启 sidecar 后清空；预览图只保存在内存中，不写入数据根目录。导出摘要与导出 ZIP 只扫描主标注，不统计助手运行记录。
+
+## 前端交互
+
+- 右侧检查器顶部切换“标注 / 助手”；助手运行中切换页签仍显示状态点。
+- 助手页：模型与“仅草稿/只读”状态、任务下拉、开始/停止、时间线步骤、最新渲染预览、结果条目（点击定位到对应帧/椎体）、警告、撤销本次运行。
+- 结果按草稿/缺失/提示计数；定位会跳到对应帧、盲标作用域和椎体并切回标注页。
+- 设置弹窗分“助手 / 数据”：启用开关、Base URL、模型、最大步骤、API Key、测试连接、数据目录只读展示。

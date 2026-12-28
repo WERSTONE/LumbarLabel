@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getApiBase, getApiConfigError, hasApiToken } from './api/client';
-import { VERTEBRAE, type FrameStatus, type Vertebra } from './api/types';
+import {
+  VERTEBRAE,
+  type AgentJobSnapshot,
+  type FrameStatus,
+  type Vertebra,
+} from './api/types';
 import { clamp, normalizeDeg } from './geometry';
+import { AgentPanel } from './components/AgentPanel';
 import { BatchDialog } from './components/BatchDialog';
 import { BranchesDialog } from './components/BranchesDialog';
 import { Canvas, type CanvasHandle } from './components/Canvas';
@@ -18,11 +24,13 @@ import {
   RepeatCompareDialog,
   RepeatsDialog,
 } from './components/RepeatDialogs';
+import { SettingsDialog } from './components/SettingsDialog';
 import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { Sidebar, type SidebarHandle } from './components/Sidebar';
 import { Titlebar } from './components/Titlebar';
 import { Toast } from './components/Toast';
 import { Toolbar } from './components/Toolbar';
+import { useAgent } from './hooks/useAgent';
 import { useAppState } from './hooks/useAppState';
 
 type DialogState =
@@ -38,6 +46,7 @@ type DialogState =
   | { type: 'repeatCompare'; repeat: string }
   | { type: 'repeatAggregate' }
   | { type: 'shortcuts' }
+  | { type: 'settings' }
   | null;
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -86,6 +95,66 @@ export default function App() {
   stateRef.current = state;
   const dialogRef = useRef<DialogState>(dialog);
   dialogRef.current = dialog;
+  const [inspectorTab, setInspectorTab] = useState<'annotate' | 'agent'>('annotate');
+
+  const handleAgentFinished = useCallback((finished: AgentJobSnapshot) => {
+    const current = stateRef.current;
+    const total = finished.result.drafts.length + finished.result.missing.length;
+    if (finished.status === 'completed') {
+      if (finished.result.warnings.length > 0) {
+        current.showToast(
+          `助手完成：${total} 条草稿，${finished.result.warnings.length} 条提示`,
+          total > 0 ? 'success' : 'info',
+        );
+      } else if (total > 0) {
+        current.showToast(`助手已生成 ${total} 条草稿`, 'success');
+      } else {
+        current.showToast('助手已完成', 'success');
+      }
+    } else if (finished.status === 'cancelled') {
+      current.showToast('助手任务已取消', 'info');
+    } else {
+      current.showToast(`助手失败：${finished.error ?? '未知错误'}`, 'error');
+    }
+    const sameTarget =
+      current.subject === finished.subject &&
+      current.series === finished.series &&
+      current.frame === finished.frame &&
+      (current.activeRepeat ?? null) === (finished.repeat ?? null);
+    if (sameTarget && !current.candidate && !current.templateDraft && !current.busy) {
+      void current.reloadFrame(true);
+    }
+  }, []);
+
+  const agent = useAgent({
+    subject: state.subject,
+    onJobFinished: handleAgentFinished,
+  });
+
+  const handleAgentJump = useCallback((finished: AgentJobSnapshot, vertebra: Vertebra) => {
+    const current = stateRef.current;
+    if (current.subject !== finished.subject) {
+      current.showToast('该结果属于其他对象，请先切换对象', 'info');
+      return;
+    }
+    if (current.candidate || current.templateDraft) {
+      current.showToast('请先完成或取消当前操作，再跳转', 'error');
+      return;
+    }
+    setInspectorTab('annotate');
+    void current.jumpToAgentResult({
+      series: finished.series,
+      frame: finished.frame,
+      vertebra,
+      repeat: finished.repeat,
+    });
+  }, []);
+
+  const handleAgentUndo = useCallback(() => {
+    const current = stateRef.current;
+    if (current.busy) return;
+    void current.undo();
+  }, []);
 
   const requestMissing = useCallback(() => {
     const current = stateRef.current;
@@ -189,6 +258,11 @@ export default function App() {
         if (lower === 'f') {
           event.preventDefault();
           sidebarRef.current?.focusSearch();
+          return;
+        }
+        if (key === ',') {
+          event.preventDefault();
+          setDialog({ type: 'settings' });
           return;
         }
         if (lower === 's') {
@@ -615,6 +689,15 @@ export default function App() {
   const workflowLocked = busy || candidateActive || templateActive;
   const canBatch = !workflowLocked && hasFrame && Boolean(state.context);
   const canCarry = !workflowLocked && hasFrame && Boolean(state.context);
+  const agentRunning =
+    agent.job?.status === 'queued' || agent.job?.status === 'running';
+  const canUndoAgent = Boolean(
+    agent.job &&
+      agent.job.result.history_recorded &&
+      agent.job.result.history_label &&
+      state.history.undo_label === agent.job.result.history_label &&
+      !workflowLocked,
+  );
 
   const dialogVertebra =
     dialog &&
@@ -646,6 +729,7 @@ export default function App() {
         onUndo={() => void state.undo()}
         onRedo={() => void state.redo()}
         onOpenShortcuts={() => setDialog({ type: 'shortcuts' })}
+        onOpenSettings={() => setDialog({ type: 'settings' })}
         onOpenRepeats={() => setDialog({ type: 'repeats' })}
         onOpenQc={() => setDialog({ type: 'qc' })}
         onOpenExport={() => setDialog({ type: 'export' })}
@@ -754,53 +838,101 @@ export default function App() {
           />
         </main>
 
-        <Inspector
-          context={state.context}
-          vertebra={state.vertebra}
-          selected={state.selected}
-          candidate={state.candidate}
-          activeTemplate={state.activeTemplate}
-          variants={state.activeVariants}
-          templateChoice={state.templateChoices[state.vertebra] ?? null}
-          frameStats={state.stats}
-          canPlaceTemplate={canPlaceTemplate}
-          canSaveDraft={canSaveDraft}
-          canConfirm={canConfirmAny}
-          canConfirmFrame={canConfirmFrame}
-          canDelete={canDelete}
-          canMissing={canMissing}
-          canEdit={canEdit}
-          canFlip={canFlip}
-          busy={state.busy}
-          guidance={state.guidance}
-          onApplyGuidance={state.applyGuidance}
-          onDismissGuidance={state.dismissGuidance}
-          onSelectMeasurement={state.selectMeasurement}
-          onSelectVariant={state.selectTemplateVariant}
-          onPlaceTemplate={state.enterPlacement}
-          onEditSelected={() => state.editSelected()}
-          onFlip={state.flipAction}
-          onSaveDraft={() => void state.saveDraft()}
-          onConfirm={() => void state.confirmCurrent()}
-          onConfirmFrame={() => void state.confirmFrame()}
-          onDelete={requestDelete}
-          onMissing={requestMissing}
-          templateDraft={templateDraft}
-          templateDraftGeometry={state.templateDraftGeometry}
-          onNewTemplate={() => state.startNewTemplate()}
-          onEditTemplate={() => void state.editActiveTemplate()}
-          onDeleteTemplate={requestDeleteTemplate}
-          onToggleDraftArc={state.toggleDraftArcLong}
-          onRewindDraft={state.rewindDraftToEndplate}
-          onSaveTemplate={() => void state.saveTemplateDraft()}
-          onCancelDraft={() => state.cancelTemplateDraft(true)}
-          canSaveTemplate={canSaveTemplate}
-          canBatch={canBatch}
-          canCarry={canCarry}
-          onBatchApply={requestBatch}
-          onCarryPrevious={requestCarry}
-          repeatId={state.activeRepeat}
-        />
+        <div className="inspector-shell">
+          <div className="inspector-tabs" role="tablist" aria-label="检查器视图">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inspectorTab === 'annotate'}
+              className={`inspector-tab ${inspectorTab === 'annotate' ? 'is-active' : ''}`}
+              onClick={() => setInspectorTab('annotate')}
+            >
+              标注
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inspectorTab === 'agent'}
+              className={`inspector-tab ${inspectorTab === 'agent' ? 'is-active' : ''}`}
+              onClick={() => setInspectorTab('agent')}
+            >
+              助手
+              {agentRunning ? (
+                <span className="inspector-tab-dot is-running" aria-hidden="true" />
+              ) : null}
+            </button>
+          </div>
+          {inspectorTab === 'annotate' ? (
+          <Inspector
+            context={state.context}
+            vertebra={state.vertebra}
+            selected={state.selected}
+            candidate={state.candidate}
+            activeTemplate={state.activeTemplate}
+            variants={state.activeVariants}
+            templateChoice={state.templateChoices[state.vertebra] ?? null}
+            frameStats={state.stats}
+            canPlaceTemplate={canPlaceTemplate}
+            canSaveDraft={canSaveDraft}
+            canConfirm={canConfirmAny}
+            canConfirmFrame={canConfirmFrame}
+            canDelete={canDelete}
+            canMissing={canMissing}
+            canEdit={canEdit}
+            canFlip={canFlip}
+            busy={state.busy}
+            guidance={state.guidance}
+            onApplyGuidance={state.applyGuidance}
+            onDismissGuidance={state.dismissGuidance}
+            onSelectMeasurement={state.selectMeasurement}
+            onSelectVariant={state.selectTemplateVariant}
+            onPlaceTemplate={state.enterPlacement}
+            onEditSelected={() => state.editSelected()}
+            onFlip={state.flipAction}
+            onSaveDraft={() => void state.saveDraft()}
+            onConfirm={() => void state.confirmCurrent()}
+            onConfirmFrame={() => void state.confirmFrame()}
+            onDelete={requestDelete}
+            onMissing={requestMissing}
+            templateDraft={templateDraft}
+            templateDraftGeometry={state.templateDraftGeometry}
+            onNewTemplate={() => state.startNewTemplate()}
+            onEditTemplate={() => void state.editActiveTemplate()}
+            onDeleteTemplate={requestDeleteTemplate}
+            onToggleDraftArc={state.toggleDraftArcLong}
+            onRewindDraft={state.rewindDraftToEndplate}
+            onSaveTemplate={() => void state.saveTemplateDraft()}
+            onCancelDraft={() => state.cancelTemplateDraft(true)}
+            canSaveTemplate={canSaveTemplate}
+            canBatch={canBatch}
+            canCarry={canCarry}
+            onBatchApply={requestBatch}
+            onCarryPrevious={requestCarry}
+            repeatId={state.activeRepeat}
+          />
+          ) : (
+            <AgentPanel
+              subject={state.subject}
+              series={state.series}
+              frame={state.frame}
+              repeat={state.activeRepeat}
+              vertebra={state.vertebra}
+              config={agent.config}
+              configLoading={agent.configLoading}
+              configError={agent.configError}
+              job={agent.job}
+              starting={agent.starting}
+              error={agent.startError}
+              onRetryConfig={() => void agent.loadConfig()}
+              onOpenSettings={() => setDialog({ type: 'settings' })}
+              onStart={agent.startJob}
+              onCancel={() => void agent.cancelJob()}
+              onJump={handleAgentJump}
+              onUndoJob={handleAgentUndo}
+              canUndoJob={canUndoAgent}
+            />
+          )}
+        </div>
       </div>
 
       {state.subject && state.series && state.frames.length > 0 ? (
@@ -971,6 +1103,18 @@ export default function App() {
 
       {dialog?.type === 'shortcuts' ? (
         <ShortcutsDialog onClose={() => setDialog(null)} />
+      ) : null}
+
+      {dialog?.type === 'settings' ? (
+        <SettingsDialog
+          config={agent.config}
+          configLoading={agent.configLoading}
+          configError={agent.configError}
+          onClose={() => setDialog(null)}
+          onRetryConfig={() => void agent.loadConfig()}
+          onSave={agent.saveConfig}
+          onTest={agent.testConnection}
+        />
       ) : null}
     </div>
   );

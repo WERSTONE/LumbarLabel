@@ -83,6 +83,10 @@ applicable.
 | `/api/branches/delete` | Delete branch by `index`. |
 | `/api/repeats/delete` | Delete all files of a blind repeat ID across the subject. |
 | `/api/history/undo` / `/api/history/redo` | Restore the previous/next file snapshot for the subject; returns `action` and updated history summary. |
+| `/api/agent/config` | Read/update built-in assistant config (never returns API key). |
+| `/api/agent/test` | Test an OpenAI-compatible endpoint (`/models`). |
+| `/api/agent/jobs` | Create/list in-memory assistant jobs (`annotate_vertebra`, `annotate_frame`, `review`). |
+| `/api/agent/jobs/<id>` / `cancel` / `preview` | Poll job events/results, request cancellation, fetch latest render preview. |
 
 ## Conventions and safety
 
@@ -107,3 +111,8 @@ applicable.
   back to primary annotations. Export summary and export ZIP scan primary annotations only.
 - Edge guidance (`guidance.suggest_translation`) is advisory (`applied: false`, read-only); applying
   a suggestion only adjusts the in-memory candidate and still requires explicit save/confirm.
+- Built-in agent jobs reuse `core/mcp_ops` with their own safety wrapper: draft-only writes,
+  confirmed protection, read-only tool allowlist for `review`, repeat/blind isolation, max
+  steps/timeout/cancel, latest preview in memory, and grouped undo history per run. Agent
+  config/endpoints inherit loopback + token auth and CORS rules; API keys are never returned by the
+  API or written to logs. See [`agent.md`](agent.md).

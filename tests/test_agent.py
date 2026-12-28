@@ -1,0 +1,589 @@
+"""Tests for the built-in task agent runtime and HTTP endpoints."""
+from __future__ import annotations
+
+import http.client
+import json
+from pathlib import Path
+import threading
+import time
+from urllib.parse import urlencode
+
+import numpy as np
+from PIL import Image
+import pytest
+
+from lumbarlabel.api import ApiState, create_server
+from lumbarlabel.core.models import Template
+from lumbarlabel.core.session import Session
+
+
+class Response:
+    def __init__(self, status: int, headers: dict[str, str], body: bytes) -> None:
+        self.status = status
+        self.headers = headers
+        self.body = body
+
+    @property
+    def content_type(self) -> str:
+        return self.headers.get("content-type", "")
+
+    def json(self):
+        return json.loads(self.body.decode("utf-8"))
+
+
+class Client:
+    def __init__(self, host: str, port: int) -> None:
+        self.host = host
+        self.port = int(port)
+
+    def request(self, method: str, path: str, *, json_body=None) -> Response:
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=10)
+        headers = {}
+        body = None
+        if json_body is not None:
+            body = json.dumps(json_body, ensure_ascii=False).encode("utf-8")
+            headers["Content-Type"] = "application/json; charset=utf-8"
+        try:
+            conn.request(method, path, body=body, headers=headers)
+            response = conn.getresponse()
+            data = response.read()
+            return Response(
+                response.status,
+                {k.lower(): v for k, v in response.getheaders()},
+                data,
+            )
+        finally:
+            conn.close()
+
+    def get(self, path: str, query: dict | None = None) -> Response:
+        if query:
+            path = f"{path}?{urlencode(query)}"
+        return self.request("GET", path)
+
+    def post(self, path: str, payload: dict) -> Response:
+        return self.request("POST", path, json_body=payload)
+
+
+def _make_image(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    yy, xx = np.mgrid[0:120, 0:160]
+    array = (110 + 40 * np.sin(xx / 7.0) * np.cos(yy / 5.0)).astype(np.uint8)
+    Image.fromarray(array, mode="L").save(path)
+
+
+def _template(root: Path, vertebra: str, source: str) -> Template:
+    session = Session(root)
+    template = Template.build(
+        vertebra,
+        [[20, 20], [70, 20], [70, 80], [20, 80]],
+        [0, 1],
+        source,
+        sign=1,
+    )
+    session.save_template(template)
+    return template
+
+
+class FakeProvider:
+    def __init__(self, turns: list[dict], *, gate: threading.Event | None = None) -> None:
+        self.turns = list(turns)
+        self.calls: list[list[dict]] = []
+        self.tool_names: list[list[str]] = []
+        self.gate = gate
+
+    def chat(self, messages, tools, *, timeout=90):
+        if self.gate is not None:
+            self.gate.wait(timeout=3)
+        self.calls.append(json.loads(json.dumps(messages, ensure_ascii=False)))
+        self.tool_names.append(
+            [item.get("function", {}).get("name", "") for item in tools]
+        )
+        turn = self.turns.pop(0) if self.turns else {
+            "role": "assistant",
+            "content": "已完成",
+        }
+        usage = {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+        return turn, usage
+
+
+def _tool_call(call_id: str, name: str, args: dict) -> dict:
+    return {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": call_id,
+                "type": "function",
+                "function": {"name": name, "arguments": json.dumps(args)},
+            }
+        ],
+    }
+
+
+def _final(text: str) -> dict:
+    return {"role": "assistant", "content": text}
+
+
+@pytest.fixture()
+def agent_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("LUMBARLABEL_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.delenv("LUMBARLABEL_AGENT_API_KEY", raising=False)
+    monkeypatch.delenv("LUMBARLABEL_AGENT_ENABLED", raising=False)
+    data_root = tmp_path / "data"
+    subject = data_root / "0001"
+    series = subject / "高剂量X线"
+    _make_image(series / "R01.jpg")
+    _make_image(series / "R02.jpg")
+    _template(subject, "L1", "高剂量X线/R01.jpg")
+    _template(subject, "L2", "高剂量X线/R01.jpg")
+    state = ApiState(data_root=data_root)
+    server = create_server(state, host="127.0.0.1", port=0)
+    host, port = server.server_address[:2]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    client = Client(host, port)
+    try:
+        yield {
+            "client": client,
+            "state": state,
+            "subject": subject,
+            "series": series,
+            "tmp_path": tmp_path,
+        }
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+        state.agent_manager.shutdown()
+
+
+def _configure(client: Client) -> None:
+    res = client.post(
+        "/api/agent/config",
+        {
+            "enabled": True,
+            "base_url": "http://127.0.0.1:9/v1",
+            "model": "fake-vision",
+            "api_key": "test-secret-key",
+            "max_steps": 6,
+        },
+    )
+    assert res.status == 200, res.body
+
+
+def _start(client: Client, task: str, **extra) -> dict:
+    payload = {
+        "subject": "0001",
+        "series": "高剂量X线",
+        "frame": "R01.jpg",
+        "task": task,
+    }
+    payload.update(extra)
+    res = client.post("/api/agent/jobs", payload)
+    assert res.status == 200, res.body
+    return res.json()
+
+
+def _wait_job(client: Client, job_id: str, timeout: float = 6.0) -> dict:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        res = client.get(f"/api/agent/jobs/{job_id}")
+        assert res.status == 200, res.body
+        job = res.json()
+        if job["status"] not in {"queued", "running"}:
+            return job
+        time.sleep(0.03)
+    raise AssertionError(f"job did not finish: {job}")
+
+
+def _context(client: Client, frame: str = "R01.jpg", repeat: str | None = None) -> dict:
+    query = {"subject": "0001", "series": "高剂量X线", "frame": frame}
+    if repeat:
+        query["repeat"] = repeat
+    res = client.get("/api/context", query)
+    assert res.status == 200, res.body
+    return res.json()
+
+
+def test_agent_config_never_leaks_key_and_validates(agent_api):
+    client = agent_api["client"]
+    cfg = client.get("/api/agent/config").json()
+    assert cfg["enabled"] is False
+    assert cfg["configured"] is False
+    assert "api_key" not in cfg
+
+    bad = client.post("/api/agent/config", {"base_url": "ftp://example.com"})
+    assert bad.status == 400
+    unconfigured = client.post(
+        "/api/agent/jobs",
+        {
+            "subject": "0001",
+            "series": "高剂量X线",
+            "frame": "R01.jpg",
+            "task": "review",
+        },
+    )
+    assert unconfigured.status == 400
+
+    _configure(client)
+    cfg = client.get("/api/agent/config").json()
+    assert cfg["enabled"] is True
+    assert cfg["configured"] is True
+    assert cfg["has_api_key"] is True
+    assert cfg["key_source"] == "file"
+    assert "api_key" not in cfg
+    assert "test-secret-key" not in json.dumps(cfg)
+
+
+def test_annotate_job_writes_draft_preview_and_grouped_history(agent_api):
+    client = agent_api["client"]
+    _configure(client)
+    provider = FakeProvider(
+        [
+            _tool_call(
+                "c1",
+                "render_vertebra",
+                {
+                    "vertebra": "L1",
+                    "candidate": {
+                        "vertebra": "L1",
+                        "cx": 70,
+                        "cy": 50,
+                        "lam": 0.8,
+                        "phi_deg": 0,
+                    },
+                },
+            ),
+            _tool_call(
+                "c2",
+                "save_draft",
+                {
+                    "vertebra": "L1",
+                    "cx": 70,
+                    "cy": 50,
+                    "lam": 0.8,
+                    "phi_deg": 0,
+                    "template_version": 1,
+                },
+            ),
+            _final("已保存 L1 草稿"),
+        ]
+    )
+    agent_api["state"].agent_manager.provider_factory = lambda cfg: provider
+    job = _start(client, "annotate_vertebra", vertebra="L1")
+    done = _wait_job(client, job["id"])
+    assert done["status"] == "completed", done
+    assert done["result"]["message"] == "已保存 L1 草稿"
+    assert len(done["result"]["drafts"]) == 1
+    assert done["result"]["drafts"][0]["vertebra"] == "L1"
+    assert done["result"]["drafts"][0]["review_state"] == "draft"
+    assert done["result"]["history_recorded"] is True
+    assert done["result"]["history_label"] == "Agent：L1 草稿"
+    assert done["has_preview"] is True
+    names = [event["name"] for event in done["events"]]
+    assert names == ["render_vertebra", "save_draft"]
+    # The rendered image was attached as an image_url part in the next turn.
+    second_turn = provider.calls[1]
+    assert any(
+        isinstance(message.get("content"), list)
+        and any(part.get("type") == "image_url" for part in message["content"])
+        for message in second_turn
+    )
+    preview = client.get(f"/api/agent/jobs/{job['id']}/preview")
+    assert preview.status == 200
+    assert preview.content_type == "image/png"
+    assert preview.body.startswith(b"\x89PNG")
+
+    ctx = _context(client)
+    measurement = ctx["frame_detail"]["vertebrae"]["L1"]
+    assert measurement["review_state"] == "draft"
+    assert measurement["source"] == "llm"
+
+    history = client.get("/api/history", {"subject": "0001"}).json()
+    assert history["can_undo"] is True
+    assert history["undo_label"] == "Agent：L1 草稿"
+    undone = client.post("/api/history/undo", {"subject": "0001"})
+    assert undone.status == 200
+    assert "L1" not in _context(client)["frame_detail"]["vertebrae"]
+    redone = client.post("/api/history/redo", {"subject": "0001"})
+    assert redone.status == 200
+    assert _context(client)["frame_detail"]["vertebrae"]["L1"]["source"] == "llm"
+
+
+def test_review_job_is_read_only(agent_api):
+    client = agent_api["client"]
+    _configure(client)
+    provider = FakeProvider(
+        [
+            _tool_call("c1", "get_frame_context", {}),
+            _tool_call(
+                "c2",
+                "save_draft",
+                {"vertebra": "L1", "cx": 70, "cy": 50, "lam": 0.8, "phi_deg": 0},
+            ),
+            _final("未发现明显异常。"),
+        ]
+    )
+    agent_api["state"].agent_manager.provider_factory = lambda cfg: provider
+    job = _start(client, "review")
+    done = _wait_job(client, job["id"])
+    assert done["status"] == "completed"
+    assert done["result"]["message"] == "未发现明显异常。"
+    assert done["result"]["drafts"] == []
+    assert done["result"]["history_recorded"] is False
+    assert all("save_draft" not in names for names in provider.tool_names)
+    assert _context(client)["frame_detail"]["vertebrae"] == {}
+    error_events = [event for event in done["events"] if event["status"] == "error"]
+    assert error_events and "not available" in error_events[0]["detail"]
+
+
+def test_confirmed_record_is_never_overwritten(agent_api):
+    client = agent_api["client"]
+    _configure(client)
+    subject = agent_api["subject"]
+    session = Session(subject)
+    session.open_image(agent_api["series"] / "R01.jpg", 160, 120)
+    template = session.template("L1")
+    assert template is not None
+    from lumbarlabel.core.models import Measurement, Transform
+
+    confirmed = Measurement.from_template(
+        template, Transform(cx=68, cy=48, lam=0.9, phi_deg=1.0)
+    )
+    confirmed.review_state = "confirmed"
+    confirmed.source = "human"
+    session.add_measurement(confirmed)
+    original = confirmed.to_dict()
+
+    provider = FakeProvider(
+        [
+            _tool_call(
+                "c1",
+                "save_draft",
+                {
+                    "vertebra": "L1",
+                    "cx": 71,
+                    "cy": 52,
+                    "lam": 0.8,
+                    "phi_deg": 0,
+                    "template_version": 1,
+                },
+            ),
+            _final("L1 已确认，跳过。"),
+        ]
+    )
+    agent_api["state"].agent_manager.provider_factory = lambda cfg: provider
+    job = _start(client, "annotate_vertebra", vertebra="L1")
+    done = _wait_job(client, job["id"])
+    assert done["status"] == "completed"
+    assert done["result"]["drafts"] == []
+    assert done["result"]["history_recorded"] is False
+    assert done["result"]["warnings"]
+    assert "已确认记录未覆盖" in done["result"]["warnings"][0]
+    saved = _context(client)["frame_detail"]["vertebrae"]["L1"]
+    assert saved["review_state"] == "confirmed"
+    assert saved["source"] == "human"
+    assert saved["centroid"] == original["centroid"]
+    assert saved["angle_deg"] == original["angle_deg"]
+
+
+def test_repeat_job_is_blind_and_writes_repeat_scope_only(agent_api):
+    client = agent_api["client"]
+    _configure(client)
+    subject = agent_api["subject"]
+    session = Session(subject)
+    session.open_image(agent_api["series"] / "R01.jpg", 160, 120)
+    template = session.template("L1")
+    assert template is not None
+    from lumbarlabel.core.models import Measurement, Transform
+
+    primary = Measurement.from_template(
+        template, Transform(cx=66, cy=46, lam=0.9, phi_deg=0)
+    )
+    primary.review_state = "confirmed"
+    primary.source = "human"
+    session.add_measurement(primary)
+
+    provider = FakeProvider(
+        [
+            _tool_call("c1", "get_frame_context", {}),
+            _tool_call(
+                "c2",
+                "save_draft",
+                {
+                    "vertebra": "L1",
+                    "cx": 70,
+                    "cy": 50,
+                    "lam": 0.8,
+                    "phi_deg": 0,
+                    "template_version": 1,
+                },
+            ),
+            _final("已保存盲标草稿"),
+        ]
+    )
+    agent_api["state"].agent_manager.provider_factory = lambda cfg: provider
+    job = _start(
+        client,
+        "annotate_vertebra",
+        vertebra="L1",
+        repeat="R2",
+    )
+    done = _wait_job(client, job["id"])
+    assert done["status"] == "completed", done
+    assert len(done["result"]["drafts"]) == 1
+    # The model only saw hidden repeat context, never primary annotations.
+    tool_result = provider.calls[1][-1]["content"]
+    assert '"existing_hidden":true' in tool_result
+    assert '"annotations":{}' in tool_result
+    assert '"66' not in tool_result
+    ctx = _context(client, repeat="R2")
+    assert ctx["frame_detail"]["vertebrae"]["L1"]["review_state"] == "draft"
+    assert ctx["frame_detail"]["vertebrae"]["L1"]["source"] == "llm"
+    session2 = Session(subject)
+    repeat_frame = session2.store.load_repeat(
+        agent_api["series"] / "R01.jpg", "R2", 160, 120
+    )
+    assert repeat_frame.vertebrae["L1"].review_state == "draft"
+    assert repeat_frame.vertebrae["L1"].source == "llm"
+    # Primary record untouched.
+    primary_after = _context(client)["frame_detail"]["vertebrae"]["L1"]
+    assert primary_after["review_state"] == "confirmed"
+    assert primary_after["source"] == "human"
+
+
+def test_agent_job_cancel_keeps_partial_status_clean(agent_api):
+    client = agent_api["client"]
+    _configure(client)
+    gate = threading.Event()
+    provider = FakeProvider(
+        [
+            _tool_call(
+                "c1",
+                "save_draft",
+                {
+                    "vertebra": "L1",
+                    "cx": 70,
+                    "cy": 50,
+                    "lam": 0.8,
+                    "phi_deg": 0,
+                    "template_version": 1,
+                },
+            ),
+            _final("不应到达"),
+        ],
+        gate=gate,
+    )
+    agent_api["state"].agent_manager.provider_factory = lambda cfg: provider
+    job = _start(client, "annotate_vertebra", vertebra="L1")
+    cancel = client.post(f"/api/agent/jobs/{job['id']}/cancel", {})
+    assert cancel.status == 200
+    gate.set()
+    done = _wait_job(client, job["id"])
+    assert done["status"] == "cancelled"
+    assert done["result"]["drafts"] == []
+    assert _context(client)["frame_detail"]["vertebrae"] == {}
+
+
+def test_agent_rejects_second_active_job_for_subject(agent_api):
+    client = agent_api["client"]
+    _configure(client)
+    gate = threading.Event()
+    provider = FakeProvider([_final("done")], gate=gate)
+    agent_api["state"].agent_manager.provider_factory = lambda cfg: provider
+    job = _start(client, "review")
+    busy = client.post(
+        "/api/agent/jobs",
+        {
+            "subject": "0001",
+            "series": "高剂量X线",
+            "frame": "R01.jpg",
+            "task": "review",
+        },
+    )
+    assert busy.status == 409
+    gate.set()
+    _wait_job(client, job["id"])
+
+
+def test_annotate_frame_mark_missing_and_undo_group(agent_api):
+    client = agent_api["client"]
+    _configure(client)
+    provider = FakeProvider(
+        [
+            _tool_call(
+                "c1",
+                "save_draft",
+                {
+                    "vertebra": "L1",
+                    "cx": 70,
+                    "cy": 50,
+                    "lam": 0.8,
+                    "phi_deg": 0,
+                    "template_version": 1,
+                },
+            ),
+            _tool_call(
+                "c2",
+                "mark_missing",
+                {"vertebra": "L2", "reason": "occluded", "note": "重叠"},
+            ),
+            _final("已保存 L1，L2 标记缺失。"),
+        ]
+    )
+    agent_api["state"].agent_manager.provider_factory = lambda cfg: provider
+    job = _start(client, "annotate_frame")
+    done = _wait_job(client, job["id"])
+    assert done["status"] == "completed", done
+    assert len(done["result"]["drafts"]) == 1
+    assert done["result"]["drafts"][0]["vertebra"] == "L1"
+    assert len(done["result"]["missing"]) == 1
+    assert done["result"]["missing"][0]["vertebra"] == "L2"
+    assert done["result"]["missing"][0]["reason"] == "occluded"
+    assert done["result"]["history_label"] == "Agent：草稿"
+    ctx = _context(client)
+    assert ctx["frame_detail"]["vertebrae"]["L1"]["review_state"] == "draft"
+    assert ctx["frame_detail"]["missing"]["L2"]["reason"] == "occluded"
+    assert ctx["frame_detail"]["missing"]["L2"]["review_state"] == "draft"
+    undone = client.post("/api/history/undo", {"subject": "0001"})
+    assert undone.status == 200
+    ctx = _context(client)
+    assert ctx["frame_detail"]["vertebrae"] == {}
+    assert ctx["frame_detail"]["missing"] == {}
+
+
+def test_provider_failure_marks_job_failed(agent_api):
+    from lumbarlabel.core.agent import ProviderError
+
+    client = agent_api["client"]
+    _configure(client)
+
+    class FailingProvider:
+        def chat(self, messages, tools, *, timeout=90):
+            raise ProviderError("模型服务认证失败，请检查 API Key")
+
+    agent_api["state"].agent_manager.provider_factory = lambda cfg: FailingProvider()
+    job = _start(client, "review")
+    done = _wait_job(client, job["id"])
+    assert done["status"] == "failed"
+    assert "认证失败" in (done["error"] or "")
+    assert done["result"]["history_recorded"] is False
+
+
+def test_config_clear_key_and_token_auth(agent_api, monkeypatch):
+    client = agent_api["client"]
+    _configure(client)
+    cleared = client.post("/api/agent/config", {"clear_api_key": True})
+    assert cleared.status == 200
+    body = cleared.json()
+    assert body["has_api_key"] is False
+    assert body["key_source"] == "none"
+
+    monkeypatch.setenv("LUMBARLABEL_API_TOKEN", "agent-token-123")
+    assert client.get("/api/agent/config").status == 401
+    assert client.get("/api/agent/config", {"token": "agent-token-123"}).status == 200
+    unauthorized = client.post("/api/agent/config", {})
+    assert unauthorized.status == 401
+    authorized = client.post("/api/agent/config?token=agent-token-123", {"enabled": False})
+    assert authorized.status == 200
+    assert authorized.json()["enabled"] is False

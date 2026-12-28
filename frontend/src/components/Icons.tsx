@@ -32,7 +32,10 @@ export type IconName =
   | 'branch'
   | 'qc'
   | 'layers'
-  | 'lock';
+  | 'lock'
+  | 'sparkles'
+  | 'settings'
+  | 'stop';
 
 const PATHS: Record<IconName, ReactNode> = {
   search: (
@@ -202,6 +205,21 @@ const PATHS: Record<IconName, ReactNode> = {
       <circle cx="8" cy="10.2" r="1" fill="currentColor" stroke="none" />
     </>
   ),
+  sparkles: (
+    <>
+      <path d="M6.4 2.2 7.5 5.3l3.1 1.1-3.1 1.1-1.1 3.1-1.1-3.1L2.2 6.4l3.1-1.1L6.4 2.2Z" />
+      <path d="M11.8 8.7l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9Z" />
+    </>
+  ),
+  settings: (
+    <>
+      <path d="M2.4 4.5h5.1M10 4.5h3.6M2.4 8h2.6M7.1 8h6.5M2.4 11.5h7.1M12.1 11.5h1.5" />
+      <circle cx="9" cy="4.5" r="1.3" />
+      <circle cx="6" cy="8" r="1.3" />
+      <circle cx="11" cy="11.5" r="1.3" />
+    </>
+  ),
+  stop: <rect x="4" y="4" width="8" height="8" rx="1.6" fill="currentColor" stroke="none" />,
 };
 
 export function Icon({

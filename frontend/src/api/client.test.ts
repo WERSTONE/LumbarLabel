@@ -4,7 +4,9 @@ import {
   ApiError,
   apiUrl,
   batchApplyMeasurements,
+  buildAgentPreviewUrl,
   buildImageUrl,
+  cancelAgentJob,
   carryPreviousFrame,
   clearMissing,
   confirmMeasurements,
@@ -16,6 +18,9 @@ import {
   downloadExport,
   errorMessage,
   exportUrl,
+  fetchAgentConfig,
+  fetchAgentJob,
+  fetchAgentJobs,
   fetchBranches,
   fetchContext,
   fetchExportSummary,
@@ -36,8 +41,11 @@ import {
   redoHistory,
   saveBranch,
   saveMeasurement,
+  startAgentJob,
+  testAgentConnection,
   trySelectTemplate,
   undoHistory,
+  updateAgentConfig,
 } from './client';
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -587,5 +595,54 @@ describe('phase 3 API config bootstrap and auth', () => {
       frame: 'f1.jpg',
       repeat: 'R2',
     });
+  });
+});
+
+
+describe('agent API surface', () => {
+  it('calls agent config, jobs, cancel and preview endpoints', async () => {
+    const fetchMock = vi.fn(async () => mockResponse({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchAgentConfig();
+    expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe('/api/agent/config');
+
+    await updateAgentConfig({ enabled: true, base_url: 'http://127.0.0.1:9/v1', model: 'm' });
+    const [configUrl, configInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(configUrl).toBe('/api/agent/config');
+    expect(configInit.method).toBe('POST');
+    expect(JSON.parse(String(configInit.body))).toMatchObject({ enabled: true, model: 'm' });
+
+    await testAgentConnection({ base_url: 'http://local/v1', model: 'm' });
+    expect((fetchMock.mock.calls[2] as unknown as [string])[0]).toBe('/api/agent/test');
+
+    await startAgentJob({
+      subject: '0001',
+      series: 'high',
+      frame: 'R01.jpg',
+      task: 'annotate_vertebra',
+      vertebra: 'L3',
+    });
+    const [jobUrl, jobInit] = fetchMock.mock.calls[3] as unknown as [string, RequestInit];
+    expect(jobUrl).toBe('/api/agent/jobs');
+    expect(jobInit.method).toBe('POST');
+    expect(JSON.parse(String(jobInit.body))).toMatchObject({
+      task: 'annotate_vertebra',
+      vertebra: 'L3',
+    });
+
+    await fetchAgentJobs('0001', 5);
+    expect((fetchMock.mock.calls[4] as unknown as [string])[0]).toBe('/api/agent/jobs?subject=0001&limit=5');
+
+    await fetchAgentJob('agent_1', 4);
+    expect((fetchMock.mock.calls[5] as unknown as [string])[0]).toBe('/api/agent/jobs/agent_1?after=4');
+
+    await cancelAgentJob('agent_1');
+    const [cancelUrl, cancelInit] = fetchMock.mock.calls[6] as unknown as [string, RequestInit];
+    expect(cancelUrl).toBe('/api/agent/jobs/agent_1/cancel');
+    expect(cancelInit.method).toBe('POST');
+
+    const preview = buildAgentPreviewUrl('agent_1', 3);
+    expect(preview).toBe('/api/agent/jobs/agent_1/preview?v=3');
   });
 });

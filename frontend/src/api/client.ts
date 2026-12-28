@@ -1,5 +1,11 @@
 import { isTauriRuntime } from '../env';
 import type {
+  AgentConfig,
+  AgentConfigUpdate,
+  AgentJobRequest,
+  AgentJobSnapshot,
+  AgentJobsResponse,
+  AgentTestResult,
   BatchApplyRequest,
   BatchApplyResponse,
   BranchDeleteRequest,
@@ -505,4 +511,49 @@ export async function trySelectTemplate(body: TemplateSelectRequest): Promise<bo
   } catch {
     return false;
   }
+}
+
+
+// ---------------------------------------------------------------------------
+// Built-in agent endpoints
+// ---------------------------------------------------------------------------
+export function fetchAgentConfig(): Promise<AgentConfig> {
+  return request<AgentConfig>('/agent/config');
+}
+
+export function updateAgentConfig(update: AgentConfigUpdate): Promise<AgentConfig> {
+  return request<AgentConfig>('/agent/config', jsonInit('POST', update));
+}
+
+export function testAgentConnection(overrides: {
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+}): Promise<AgentTestResult> {
+  return request<AgentTestResult>('/agent/test', jsonInit('POST', overrides));
+}
+
+export function fetchAgentJobs(subject: string, limit = 8): Promise<AgentJobsResponse> {
+  const search = new URLSearchParams({ subject, limit: String(limit) });
+  return request<AgentJobsResponse>(`/agent/jobs?${search.toString()}`);
+}
+
+export function startAgentJob(body: AgentJobRequest): Promise<AgentJobSnapshot> {
+  return request<AgentJobSnapshot>('/agent/jobs', jsonInit('POST', body));
+}
+
+export function fetchAgentJob(jobId: string, after = 0): Promise<AgentJobSnapshot> {
+  const search = new URLSearchParams({ after: String(after) });
+  return request<AgentJobSnapshot>(`/agent/jobs/${encodeURIComponent(jobId)}?${search.toString()}`);
+}
+
+export function cancelAgentJob(jobId: string): Promise<AgentJobSnapshot> {
+  return request<AgentJobSnapshot>(
+    `/agent/jobs/${encodeURIComponent(jobId)}/cancel`,
+    jsonInit('POST', {}),
+  );
+}
+
+export function buildAgentPreviewUrl(jobId: string, version: number): string {
+  return apiUrl(`/agent/jobs/${encodeURIComponent(jobId)}/preview`, { v: version });
 }

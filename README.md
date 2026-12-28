@@ -15,6 +15,7 @@ LumbarLabel 用于腰椎侧位 X 线片的模板化标注、人工复核与多�
 - 批量应用支持“全部已有模板”并以单次撤销回滚；导出前显示 confirmed/draft/AI 草稿质控摘要
 - 盲标重复性：副本切换/删除、当前帧对比、全对象重复性汇总；块状态/计数与上下文均按 repeat 作用域读取
 - MCP/LLM 辅助标注：视觉工作台、候选 sweep、链式初值、网格定位、草稿保存；盲测防泄漏与外部写入可见
+- 内置视觉助手：检查器“助手”页按任务发起（当前椎体/当前帧标注、当前帧复核），OpenAI 兼容端点，只写草稿、单次运行可整体撤销、运行预览与结果定位；设置页配置端点/模型/Key并测试连接
 
 ## 架构
 
@@ -92,6 +93,7 @@ uv run python -m lumbarlabel.mcp_server   # 默认 stdio，不开放端口
 - [`docs/tauri_setup.md`](docs/tauri_setup.md) — 开发环境、运行、sidecar/安装包构建与故障排查
 - [`docs/tauri_migration.md`](docs/tauri_migration.md) — 架构与本地 API 契约
 - [`docs/mcp.md`](docs/mcp.md) — MCP 工具与多轮标注参考
+- [`docs/agent.md`](docs/agent.md) — 内置视觉助手配置、安全边界、API 与前端交互
 
 ## 已知限制
 
@@ -101,3 +103,4 @@ uv run python -m lumbarlabel.mcp_server   # 默认 stdio，不开放端口
 - 盲测覆盖单模型/少量帧，不能外推跨对象准确率；多对象/多姿势评测仍待补充
 - 撤销/重做历史保存在 API sidecar 内存（每对象最近 30 次修改），重启 sidecar 后清空；只能撤销通过 sidecar 执行的修改，外部 MCP 写入不进入撤销栈
 - 跨平台 macOS/Linux 的 Tauri 构建与系统材质尚未实机验证
+- 内置助手当前只支持 OpenAI 兼容接口；设置页保存的 API Key 存于本地配置文件（优先建议用环境变量），尚未接入系统凭据存储；运行记录/预览仅保存在 sidecar 内存中，重启后清空；批量序列跟踪任务尚未接入

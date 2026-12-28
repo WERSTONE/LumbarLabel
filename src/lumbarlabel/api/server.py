@@ -37,6 +37,7 @@ import zipfile
 from PIL import Image
 
 from .. import __version__
+from ..core import agent as core_agent
 from ..core import geometry, guidance, imaging, mcp_ops
 from ..core import export as core_export
 from ..core.models import (
@@ -179,6 +180,11 @@ class ApiState:
         # Serialize sidecar-side mutations; external MCP writers are still
         # detected by Session's frame file signature check.
         self.mutation_lock = threading.Lock()
+        self.agent_manager = core_agent.AgentManager(
+            self.data_root,
+            mutation_lock=self.mutation_lock,
+            history_callback=self._record_agent_history,
+        )
         self._cache_lock = threading.Lock()
         self._history_lock = threading.Lock()
         self._histories: dict[str, _HistoryState] = {}
@@ -188,6 +194,20 @@ class ApiState:
         key = str(Path(root).resolve())
         with self._history_lock:
             return self._histories.setdefault(key, _HistoryState())
+
+    def _record_agent_history(
+        self, root: Path, label: str, before: dict[Path, bytes | None]
+    ) -> None:
+        snapshots = [
+            _FileSnapshot(
+                path=Path(path),
+                existed=data is not None,
+                data=bytes(data or b""),
+            )
+            for path, data in before.items()
+        ]
+        if snapshots:
+            _record_history(self, root, label, snapshots)
 
     def cache_get(self, key: tuple[Any, ...]) -> bytes | None:
         with self._cache_lock:
@@ -2563,6 +2583,102 @@ def _repeat_aggregate_payload(
 
 
 # ---------------------------------------------------------------------------
+# Agent endpoints
+# ---------------------------------------------------------------------------
+def _agent_config_payload(state: ApiState) -> dict[str, Any]:
+    return state.agent_manager.public_config()
+
+
+def _agent_config_update_payload(
+    state: ApiState, body: dict[str, Any]
+) -> dict[str, Any]:
+    updates: dict[str, Any] = {}
+    for key in ("enabled", "base_url", "model", "max_steps", "timeout_s"):
+        if key in body and body.get(key) is not None:
+            updates[key] = body[key]
+    if body.get("clear_api_key") is True:
+        updates["clear_api_key"] = True
+    if "api_key" in body and body.get("api_key") is not None:
+        updates["api_key"] = body["api_key"]
+    return state.agent_manager.update_config(updates)
+
+
+def _agent_test_payload(
+    state: ApiState, body: dict[str, Any]
+) -> dict[str, Any]:
+    overrides: dict[str, Any] = {}
+    for key in ("base_url", "model", "api_key"):
+        value = body.get(key)
+        if isinstance(value, str) and value.strip():
+            overrides[key] = value
+    return state.agent_manager.test_connection(overrides)
+
+
+def _agent_jobs_list_payload(
+    state: ApiState, query: dict[str, list[str]]
+) -> dict[str, Any]:
+    subject = _query_value(query, "subject", required=False)
+    limit = _query_int(query, "limit", default=20) or 20
+    jobs = state.agent_manager.list_jobs(subject=subject, limit=limit)
+    return {"jobs": jobs}
+
+
+def _agent_job_create_payload(
+    state: ApiState, body: dict[str, Any]
+) -> dict[str, Any]:
+    subject = _body_required_str(body, "subject")
+    series = _body_required_str(body, "series")
+    frame = _body_required_str(body, "frame")
+    task = _body_required_str(body, "task")
+    repeat = _parse_repeat(body.get("repeat"), "field 'repeat'")
+    vertebra = None
+    if task == "annotate_vertebra":
+        vertebra = _require_vertebra(body)
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    entry = mcp_ops._resolve_series(root, series)
+    image_path = mcp_ops._resolve_frame(entry, frame)
+    active = state.agent_manager.active_job_for_subject(root.name)
+    if active is not None:
+        raise ApiError(
+            409,
+            "该对象已有助手任务正在运行",
+            f"active job: {active.get('id')}",
+        )
+    try:
+        return state.agent_manager.start_job(
+            {
+                "subject": root.name,
+                "series": entry.name,
+                "frame": image_path.name,
+                "repeat": repeat,
+                "task": task,
+                "vertebra": vertebra,
+            }
+        )
+    except RuntimeError as exc:
+        raise ApiError(409, str(exc), "agent job already running for subject") from exc
+
+
+def _agent_job_get_payload(
+    state: ApiState, job_id: str, query: dict[str, list[str]]
+) -> dict[str, Any]:
+    after = _query_int(query, "after", default=0) or 0
+    job = state.agent_manager.get_job(job_id, after=after)
+    if job is None:
+        raise ApiError(404, "agent job not found", f"job id: {job_id}")
+    return job
+
+
+def _agent_job_cancel_payload(
+    state: ApiState, job_id: str
+) -> dict[str, Any]:
+    job = state.agent_manager.cancel_job(job_id)
+    if job is None:
+        raise ApiError(404, "agent job not found", f"job id: {job_id}")
+    return job
+
+
+# ---------------------------------------------------------------------------
 # HTTP server
 # ---------------------------------------------------------------------------
 class ApiRequestHandler(BaseHTTPRequestHandler):
@@ -2878,6 +2994,36 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/history":
             self._send_json(200, _history_get_payload(state, query))
             return
+        if path == "/api/agent/config":
+            self._send_json(200, _agent_config_payload(state))
+            return
+        if path == "/api/agent/jobs":
+            self._send_json(200, _agent_jobs_list_payload(state, query))
+            return
+        preview_match = re.fullmatch(r"/api/agent/jobs/([^/]+)/preview", path)
+        if preview_match:
+            job_id = unquote(preview_match.group(1))
+            data = state.agent_manager.get_preview(job_id)
+            if data is None:
+                raise ApiError(
+                    404,
+                    "agent preview not available",
+                    f"job id: {job_id}",
+                )
+            self._send_bytes(
+                200,
+                data,
+                "image/png",
+                {"Cache-Control": "no-store"},
+            )
+            return
+        job_match = re.fullmatch(r"/api/agent/jobs/([^/]+)", path)
+        if job_match:
+            job_id = unquote(job_match.group(1))
+            self._send_json(
+                200, _agent_job_get_payload(state, job_id, query)
+            )
+            return
         raise ApiError(404, "not found", f"unknown API endpoint: {path}")
 
     def _handle_api_post(self, path: str, body: dict[str, Any]) -> None:
@@ -2933,6 +3079,20 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/history/redo":
             self._send_json(200, _history_step_payload(state, body, "redo"))
+            return
+        if path == "/api/agent/config":
+            self._send_json(200, _agent_config_update_payload(state, body))
+            return
+        if path == "/api/agent/test":
+            self._send_json(200, _agent_test_payload(state, body))
+            return
+        if path == "/api/agent/jobs":
+            self._send_json(200, _agent_job_create_payload(state, body))
+            return
+        cancel_match = re.fullmatch(r"/api/agent/jobs/([^/]+)/cancel", path)
+        if cancel_match:
+            job_id = unquote(cancel_match.group(1))
+            self._send_json(200, _agent_job_cancel_payload(state, job_id))
             return
         raise ApiError(404, "not found", f"unknown API endpoint: {path}")
 
@@ -3002,6 +3162,12 @@ class ApiHTTPServer(ThreadingHTTPServer):
     def __init__(self, server_address, RequestHandlerClass, state: ApiState):
         self.api_state = state
         super().__init__(server_address, RequestHandlerClass)
+
+    def server_close(self) -> None:
+        try:
+            self.api_state.agent_manager.shutdown()
+        finally:
+            super().server_close()
 
 
 def create_server(

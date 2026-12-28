@@ -530,3 +530,128 @@ export interface RepeatAggregateResponse {
 }
 
 export type ExportFormat = 'csv' | 'labelme' | 'branches' | 'all';
+
+
+// ---------------------------------------------------------------------------
+// Built-in agent assistant
+// ---------------------------------------------------------------------------
+export type AgentTask = 'annotate_vertebra' | 'annotate_frame' | 'review';
+export type AgentJobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+
+export interface AgentConfig {
+  enabled: boolean;
+  configured: boolean;
+  provider: string;
+  base_url: string;
+  model: string;
+  has_api_key: boolean;
+  key_source: 'env' | 'file' | 'none';
+  max_steps: number;
+  timeout_s: number;
+}
+
+export interface AgentConfigUpdate {
+  enabled?: boolean;
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+  max_steps?: number;
+  timeout_s?: number;
+}
+
+export interface AgentTestResult {
+  ok: boolean;
+  error?: string;
+  message?: string;
+  models?: string[];
+  model_available?: boolean | null;
+}
+
+export interface AgentToolEvent {
+  seq: number;
+  kind: string;
+  name: string;
+  title: string;
+  detail: string;
+  status: 'running' | 'done' | 'error' | string;
+  time: number;
+}
+
+export interface AgentDraft {
+  vertebra: string;
+  frame: string;
+  series: string;
+  angle_deg?: number | null;
+  lam?: number | null;
+  cx?: number | null;
+  cy?: number | null;
+  review_state?: string;
+  source?: string;
+  template_version?: number | null;
+  template_source?: string | null;
+  edge_score?: number | null;
+  input_mode?: string | null;
+}
+
+export interface AgentMissing {
+  vertebra: string;
+  frame: string;
+  reason: string;
+  note?: string;
+  review_state?: string;
+  source?: string;
+}
+
+export interface AgentUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}
+
+export interface AgentJobResult {
+  drafts: AgentDraft[];
+  missing: AgentMissing[];
+  warnings: string[];
+  message: string;
+  usage: AgentUsage;
+  history_recorded: boolean;
+  history_label: string | null;
+}
+
+export interface AgentJobSnapshot {
+  id: string;
+  subject: string;
+  series: string;
+  frame: string;
+  repeat: string | null;
+  task: AgentTask;
+  vertebra: string | null;
+  status: AgentJobStatus;
+  created_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+  step: number;
+  max_steps: number;
+  cancel_requested: boolean;
+  progress: number;
+  events: AgentToolEvent[];
+  next_seq: number;
+  result: AgentJobResult;
+  error: string | null;
+  preview_version: number;
+  has_preview: boolean;
+}
+
+export interface AgentJobsResponse {
+  jobs: AgentJobSnapshot[];
+}
+
+export interface AgentJobRequest {
+  subject: string;
+  series: string;
+  frame: string;
+  task: AgentTask;
+  vertebra?: Vertebra;
+  repeat?: string;
+}

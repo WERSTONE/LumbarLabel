@@ -1,0 +1,219 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  cancelAgentJob,
+  errorMessage,
+  fetchAgentConfig,
+  fetchAgentJob,
+  fetchAgentJobs,
+  startAgentJob,
+  testAgentConnection,
+  updateAgentConfig,
+} from '../api/client';
+import type {
+  AgentConfig,
+  AgentConfigUpdate,
+  AgentJobRequest,
+  AgentJobSnapshot,
+  AgentTestResult,
+} from '../api/types';
+
+interface UseAgentOptions {
+  subject: string | null;
+  onJobFinished?: (job: AgentJobSnapshot) => void;
+}
+
+const POLL_INTERVAL_MS = 600;
+const POLL_ERROR_LIMIT = 4;
+
+export function useAgent({ subject, onJobFinished }: UseAgentOptions) {
+  const [config, setConfig] = useState<AgentConfig | null>(null);
+  const [configLoading, setConfigLoading] = useState(false);
+  const [configError, setConfigError] = useState<string | null>(null);
+  const [job, setJob] = useState<AgentJobSnapshot | null>(null);
+  const [recentJobs, setRecentJobs] = useState<AgentJobSnapshot[]>([]);
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
+  const activeJobIdRef = useRef<string | null>(null);
+  const onJobFinishedRef = useRef(onJobFinished);
+  onJobFinishedRef.current = onJobFinished;
+  activeJobIdRef.current = activeJobId;
+
+  const loadConfig = useCallback(async () => {
+    setConfigLoading(true);
+    try {
+      const next = await fetchAgentConfig();
+      setConfig(next);
+      setConfigError(null);
+    } catch (error) {
+      setConfigError(errorMessage(error));
+    } finally {
+      setConfigLoading(false);
+    }
+  }, []);
+
+  const loadJobs = useCallback(async (subjectName: string) => {
+    try {
+      const response = await fetchAgentJobs(subjectName, 8);
+      setRecentJobs(response.jobs);
+      if (!activeJobIdRef.current) {
+        const running = response.jobs.find(
+          (item) => item.status === 'queued' || item.status === 'running',
+        );
+        if (running) {
+          activeJobIdRef.current = running.id;
+          setActiveJobId(running.id);
+        }
+        setJob((previous) =>
+          previous && previous.subject === subjectName ? previous : running ?? response.jobs[0] ?? null,
+        );
+      }
+    } catch {
+      // Recent jobs are optional; the panel still works without them.
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadConfig();
+  }, [loadConfig]);
+
+  useEffect(() => {
+    setStartError(null);
+    if (!subject) {
+      setRecentJobs([]);
+      if (!activeJobIdRef.current) setJob(null);
+      return;
+    }
+    void loadJobs(subject);
+    if (configError) void loadConfig();
+    // configError is checked only to retry after the API becomes available.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subject]);
+
+  // Poll the active job until it reaches a terminal state.
+  useEffect(() => {
+    if (!activeJobId) return;
+    let disposed = false;
+    let timer = 0;
+    let failures = 0;
+    const poll = async () => {
+      try {
+        const next = await fetchAgentJob(activeJobId);
+        if (disposed) return;
+        failures = 0;
+        setJob(next);
+        setRecentJobs((list) => {
+          if (!list.some((item) => item.id === next.id)) return list;
+          return list.map((item) => (item.id === next.id ? next : item));
+        });
+        if (next.status === 'queued' || next.status === 'running') {
+          timer = window.setTimeout(() => void poll(), POLL_INTERVAL_MS);
+          return;
+        }
+        setActiveJobId(null);
+        setRecentJobs((list) => {
+          const exists = list.some((item) => item.id === next.id);
+          return exists
+            ? list.map((item) => (item.id === next.id ? next : item))
+            : [next, ...list].slice(0, 8);
+        });
+        onJobFinishedRef.current?.(next);
+      } catch (error) {
+        if (disposed) return;
+        failures += 1;
+        if (failures >= POLL_ERROR_LIMIT) {
+          setActiveJobId(null);
+          setStartError(`无法刷新任务状态：${errorMessage(error)}`);
+          return;
+        }
+        timer = window.setTimeout(() => void poll(), POLL_INTERVAL_MS * 2);
+      }
+    };
+    timer = window.setTimeout(() => void poll(), 220);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeJobId]);
+
+  const saveConfig = useCallback(async (update: AgentConfigUpdate): Promise<AgentConfig> => {
+    const next = await updateAgentConfig(update);
+    setConfig(next);
+    setConfigError(null);
+    return next;
+  }, []);
+
+  const testConnection = useCallback(
+    async (overrides: {
+      base_url?: string;
+      model?: string;
+      api_key?: string;
+    }): Promise<AgentTestResult> => testAgentConnection(overrides),
+    [],
+  );
+
+  const startJob = useCallback(async (request: AgentJobRequest): Promise<string | null> => {
+    if (activeJobIdRef.current) {
+      const message = '已有助手任务正在运行';
+      setStartError(message);
+      return message;
+    }
+    setStarting(true);
+    setStartError(null);
+    try {
+      const created = await startAgentJob(request);
+      setJob(created);
+      setActiveJobId(created.id);
+      activeJobIdRef.current = created.id;
+      setRecentJobs((list) => [created, ...list.filter((item) => item.id !== created.id)].slice(0, 8));
+      return null;
+    } catch (error) {
+      const message = errorMessage(error);
+      setStartError(message);
+      return message;
+    } finally {
+      setStarting(false);
+    }
+  }, []);
+
+  const cancelJob = useCallback(async (): Promise<string | null> => {
+    const current = activeJobIdRef.current;
+    if (!current) return null;
+    try {
+      const next = await cancelAgentJob(current);
+      setJob(next);
+      return null;
+    } catch (error) {
+      const message = errorMessage(error);
+      setStartError(message);
+      return message;
+    }
+  }, []);
+
+  const selectJob = useCallback((next: AgentJobSnapshot) => {
+    if (activeJobIdRef.current) return;
+    setJob(next);
+  }, []);
+
+  const clearStartError = useCallback(() => setStartError(null), []);
+
+  return {
+    config,
+    configLoading,
+    configError,
+    job,
+    recentJobs,
+    starting,
+    startError,
+    loadConfig,
+    loadJobs,
+    saveConfig,
+    testConnection,
+    startJob,
+    cancelJob,
+    selectJob,
+    clearStartError,
+  };
+}
+
+export type AgentState = ReturnType<typeof useAgent>;

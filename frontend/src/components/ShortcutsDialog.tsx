@@ -56,6 +56,7 @@ const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
       ['Ctrl/⌘ + Z', '撤销上次修改（模板轮廓编辑时删除最后顶点）'],
       ['Ctrl/⌘ + Shift + Z / Ctrl + Y', '重做上次撤销'],
       ['F1', '打开 / 关闭快捷键帮助'],
+      ['Ctrl/⌘ + ,', '打开设置'],
     ],
   },
 ];

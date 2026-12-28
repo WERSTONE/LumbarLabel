@@ -1,0 +1,385 @@
+import { useState } from 'react';
+import { buildAgentPreviewUrl } from '../api/client';
+import type {
+  AgentConfig,
+  AgentJobRequest,
+  AgentJobSnapshot,
+  AgentTask,
+  Vertebra,
+} from '../api/types';
+import { fmtSigned } from '../geometry';
+import { MISSING_REASON_LABELS } from '../state';
+import { Dropdown } from './Dropdown';
+import { Icon } from './Icons';
+
+interface AgentPanelProps {
+  subject: string | null;
+  series: string | null;
+  frame: string | null;
+  repeat: string | null;
+  vertebra: Vertebra;
+  config: AgentConfig | null;
+  configLoading: boolean;
+  configError: string | null;
+  job: AgentJobSnapshot | null;
+  starting: boolean;
+  error: string | null;
+  onRetryConfig: () => void;
+  onOpenSettings: () => void;
+  onStart: (request: AgentJobRequest) => Promise<string | null>;
+  onCancel: () => void;
+  onJump: (job: AgentJobSnapshot, vertebra: Vertebra) => void;
+  onUndoJob: () => void;
+  canUndoJob: boolean;
+}
+
+const STATUS_LABELS: Record<string, string> = {
+  queued: '排队中',
+  running: '运行中',
+  completed: '已完成',
+  failed: '失败',
+  cancelled: '已取消',
+};
+
+function isRunning(job: AgentJobSnapshot | null): boolean {
+  return Boolean(job && (job.status === 'queued' || job.status === 'running'));
+}
+
+function draftMeta(angle: number | null | undefined, lam: number | null | undefined): string {
+  const parts: string[] = [];
+  if (typeof angle === 'number' && Number.isFinite(angle)) {
+    parts.push(`${fmtSigned(angle, 1)}°`);
+  }
+  if (typeof lam === 'number' && Number.isFinite(lam)) {
+    parts.push(`×${lam.toFixed(2)}`);
+  }
+  return parts.join(' · ');
+}
+
+function JobView({
+  job,
+  canUndoJob,
+  onJump,
+  onUndoJob,
+}: {
+  job: AgentJobSnapshot;
+  canUndoJob: boolean;
+  onJump: (job: AgentJobSnapshot, vertebra: Vertebra) => void;
+  onUndoJob: () => void;
+}) {
+  const running = isRunning(job);
+  const runningEvent = job.events.some((event) => event.status === 'running');
+  const result = job.result;
+  const counts = result.drafts.length + result.missing.length;
+  const showMessage =
+    job.task === 'review' || (!counts && Boolean(result.message));
+  const terminal =
+    job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled';
+  return (
+    <section className="agent-job" aria-label="助手运行">
+      <div className="agent-job-head">
+        <span className={`agent-status is-${job.status}`}>
+          <span className="agent-status-dot" aria-hidden="true" />
+          {job.cancel_requested && running ? '停止中…' : STATUS_LABELS[job.status] ?? job.status}
+        </span>
+        {running ? (
+          <span className="agent-step-count">
+            {job.step}/{job.max_steps}
+          </span>
+        ) : null}
+      </div>
+
+      {job.events.length > 0 || running ? (
+        <ol className="agent-steps" aria-live="polite">
+          {job.events.map((event) => (
+            <li
+              key={event.seq}
+              className={`agent-step-row is-${event.status}`}
+            >
+              <span className="agent-step-icon" aria-hidden="true">
+                {event.status === 'running' ? (
+                  <span className="spinner spinner-sm" />
+                ) : event.status === 'error' ? (
+                  <Icon name="alert" size={12} />
+                ) : (
+                  <Icon name="check" size={12} />
+                )}
+              </span>
+              <span className="agent-step-title">{event.title}</span>
+              {event.detail ? (
+                <span className="agent-step-detail" title={event.detail}>
+                  {event.detail}
+                </span>
+              ) : null}
+            </li>
+          ))}
+          {running && !runningEvent ? (
+            <li className="agent-step-row is-running">
+              <span className="agent-step-icon" aria-hidden="true">
+                <span className="spinner spinner-sm" />
+              </span>
+              <span className="agent-step-title">分析中</span>
+            </li>
+          ) : null}
+        </ol>
+      ) : null}
+
+      {job.has_preview ? (
+        <div className="agent-preview">
+          <img
+            key={job.preview_version}
+            src={buildAgentPreviewUrl(job.id, job.preview_version)}
+            alt="助手渲染预览"
+            loading="lazy"
+            decoding="async"
+          />
+        </div>
+      ) : null}
+
+      {job.error && terminal ? (
+        <div className="dialog-error agent-error" role="alert">
+          {job.error}
+        </div>
+      ) : null}
+
+      {showMessage && result.message ? (
+        <div className="agent-message">{result.message}</div>
+      ) : null}
+
+      {terminal && counts > 0 ? (
+        <div className="agent-counts">
+          {result.drafts.length > 0 ? (
+            <span className="chip chip-green">草稿 {result.drafts.length}</span>
+          ) : null}
+          {result.missing.length > 0 ? (
+            <span className="chip chip-muted">缺失 {result.missing.length}</span>
+          ) : null}
+          {result.warnings.length > 0 ? (
+            <span className="chip chip-yellow">提示 {result.warnings.length}</span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {terminal && counts > 0 ? (
+        <div className="agent-results">
+          {result.drafts.map((draft) => {
+            const level = draft.vertebra as Vertebra;
+            return (
+              <button
+                key={`draft-${draft.vertebra}`}
+                type="button"
+                className="agent-result-row"
+                onClick={() => onJump(job, level)}
+                title={`定位到 ${draft.vertebra}`}
+              >
+                <span
+                  className="status-dot"
+                  style={{ backgroundColor: '#ffd60a' }}
+                  aria-hidden="true"
+                />
+                <span className="agent-result-level">{draft.vertebra}</span>
+                <span className="agent-result-meta">
+                  {draftMeta(draft.angle_deg, draft.lam)}
+                </span>
+                <span className="agent-result-state">AI草稿</span>
+              </button>
+            );
+          })}
+          {result.missing.map((record) => {
+            const level = record.vertebra as Vertebra;
+            return (
+              <button
+                key={`missing-${record.vertebra}`}
+                type="button"
+                className="agent-result-row"
+                onClick={() => onJump(job, level)}
+                title={`定位到 ${record.vertebra}`}
+              >
+                <span
+                  className="status-dot"
+                  style={{ backgroundColor: '#8e8e93' }}
+                  aria-hidden="true"
+                />
+                <span className="agent-result-level">{record.vertebra}</span>
+                <span className="agent-result-meta">
+                  {MISSING_REASON_LABELS[record.reason] ?? record.reason}
+                </span>
+                <span className="agent-result-state">缺失</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {terminal && result.warnings.length > 0 ? (
+        <div className="agent-warnings">
+          {result.warnings.map((warning, index) => (
+            <div key={index} className="agent-warning" role="status">
+              <Icon name="alert" size={12} />
+              <span>{warning}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {terminal && result.history_recorded && canUndoJob ? (
+        <button
+          type="button"
+          className="btn btn-sm agent-undo-btn"
+          onClick={onUndoJob}
+        >
+          <Icon name="undo" size={13} />
+          撤销本次运行
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
+export function AgentPanel({
+  subject,
+  series,
+  frame,
+  repeat,
+  vertebra,
+  config,
+  configLoading,
+  configError,
+  job,
+  starting,
+  error,
+  onRetryConfig,
+  onOpenSettings,
+  onStart,
+  onCancel,
+  onJump,
+  onUndoJob,
+  canUndoJob,
+}: AgentPanelProps) {
+  const [task, setTask] = useState<AgentTask>('annotate_vertebra');
+
+  const configured = Boolean(config?.configured);
+  const running = isRunning(job);
+  const disabledRun = starting || running || !configured || !subject || !series || !frame;
+  const taskOptions = [
+    { value: 'annotate_vertebra', label: `标注 ${vertebra}` },
+    { value: 'annotate_frame', label: '标注当前帧' },
+    { value: 'review', label: '复核当前帧' },
+  ];
+
+  const handleRun = () => {
+    if (!subject || !series || !frame || disabledRun) return;
+    void onStart({
+      subject,
+      series,
+      frame,
+      task,
+      vertebra: task === 'annotate_vertebra' ? vertebra : undefined,
+      repeat: repeat ?? undefined,
+    });
+  };
+
+  if (!configured) {
+    return (
+      <div className="agent-panel">
+        <div className="agent-empty">
+          <div className="agent-empty-icon" aria-hidden="true">
+            <Icon name="sparkles" size={22} />
+          </div>
+          <div className="agent-empty-text">
+            {configLoading
+              ? '正在载入配置…'
+              : configError
+                ? '无法读取助手配置'
+                : config && !config.enabled
+                  ? '助手未启用'
+                  : '请配置模型端点'}
+          </div>
+          {configError ? (
+            <button type="button" className="btn btn-sm" onClick={onRetryConfig}>
+              <Icon name="refresh" size={13} />
+              重试
+            </button>
+          ) : null}
+          {!configLoading ? (
+            <button type="button" className="btn btn-primary" onClick={onOpenSettings}>
+              <Icon name="settings" size={14} />
+              配置助手
+            </button>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="agent-panel">
+      <div className="agent-scroll">
+        <div className="agent-head">
+          <span
+            className="chip chip-muted agent-model-chip"
+            title={`${config?.base_url ?? ''} · ${config?.model ?? ''}`}
+          >
+            {config?.model || '未配置模型'}
+          </span>
+          {repeat ? <span className="chip chip-repeat">盲标 {repeat}</span> : null}
+          <span className={`chip ${task === 'review' ? 'chip-muted' : 'chip-accent'}`}>
+            {task === 'review' ? '只读' : '仅草稿'}
+          </span>
+        </div>
+
+        <div className="agent-controls">
+          <Dropdown
+            value={task}
+            options={taskOptions}
+            onChange={(value) => setTask(value as AgentTask)}
+            ariaLabel="助手任务"
+            className="agent-task-dropdown"
+            size="sm"
+            disabled={running || starting}
+          />
+          {running ? (
+            <button
+              type="button"
+              className="btn agent-run-btn"
+              disabled={Boolean(job?.cancel_requested)}
+              onClick={onCancel}
+            >
+              <Icon name="stop" size={12} />
+              {job?.cancel_requested ? '停止中' : '停止'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary agent-run-btn"
+              disabled={disabledRun}
+              onClick={handleRun}
+            >
+              <Icon name="sparkles" size={14} />
+              {starting ? '启动中' : '开始'}
+            </button>
+          )}
+        </div>
+
+        {error ? (
+          <div className="dialog-error agent-error" role="alert">
+            {error}
+          </div>
+        ) : null}
+
+        {job ? (
+          <JobView
+            job={job}
+            canUndoJob={canUndoJob}
+            onJump={onJump}
+            onUndoJob={onUndoJob}
+          />
+        ) : (
+          <div className="agent-idle">
+            <Icon name="sparkles" size={18} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

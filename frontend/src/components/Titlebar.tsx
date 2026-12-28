@@ -15,6 +15,7 @@ interface TitlebarProps {
   onUndo?: () => void;
   onRedo?: () => void;
   onOpenShortcuts?: () => void;
+  onOpenSettings?: () => void;
   onOpenRepeats?: () => void;
   onOpenQc?: () => void;
   onOpenExport?: () => void;
@@ -36,6 +37,7 @@ export function Titlebar({
   onUndo,
   onRedo,
   onOpenShortcuts,
+  onOpenSettings,
   onOpenRepeats,
   onOpenQc,
   onOpenExport,
@@ -200,6 +202,18 @@ export function Titlebar({
             onClick={onOpenQc}
           >
             <Icon name="qc" size={15} />
+          </button>
+        ) : null}
+        {onOpenSettings ? (
+          <button
+            type="button"
+            className="icon-btn titlebar-help"
+            data-no-drag
+            aria-label="设置"
+            title="设置"
+            onClick={onOpenSettings}
+          >
+            <Icon name="settings" size={15} />
           </button>
         ) : null}
         {onOpenShortcuts ? (

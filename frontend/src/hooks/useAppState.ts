@@ -1881,7 +1881,7 @@ export function useAppState() {
     [beginBusy, endBusy, loadContextFor, setSelection, showToast],
   );
 
-  const reloadFrame = useCallback(async (): Promise<void> => {
+  const reloadFrame = useCallback(async (silent = false): Promise<void> => {
     if (busyRef.current) return;
     if (templateDraftRef.current) {
       showToast('请先保存或取消模板编辑，再重新载入', 'info');
@@ -1954,10 +1954,12 @@ export function useAppState() {
           repeat,
         });
       }
-      showToast(
-        hadCandidate ? '已取消未保存的调整并重新载入当前帧' : '已重新载入当前帧',
-        'success',
-      );
+      if (!silent) {
+        showToast(
+          hadCandidate ? '已取消未保存的调整并重新载入当前帧' : '已重新载入当前帧',
+          'success',
+        );
+      }
     } catch (error) {
       if (token !== contextTokenRef.current) return;
       setContextLoading(false);
@@ -2547,6 +2549,98 @@ export function useAppState() {
     [beginBusy, endBusy, openSeriesFrame, setActiveVertebra, setSelection, showToast],
   );
 
+  const jumpToAgentResult = useCallback(
+    async (target: {
+      series: string;
+      frame: string;
+      vertebra?: Vertebra | null;
+      repeat?: string | null;
+    }): Promise<void> => {
+      if (candidateRef.current || templateDraftRef.current) {
+        showToast('请先完成或取消当前操作，再跳转', 'error');
+        return;
+      }
+      if (!beginBusy('agent-jump')) return;
+      try {
+        const subjectName = subjectRef.current;
+        if (!subjectName) return;
+        const targetSeries = target.series || seriesRef.current;
+        if (!targetSeries) return;
+        const targetRepeat = target.repeat ?? null;
+        if (targetRepeat !== (activeRepeatRef.current ?? null)) {
+          setRepeatState(targetRepeat);
+          if (targetRepeat) {
+            setRepeatIdsBoth([...new Set([...repeatIdsRef.current, targetRepeat])]);
+          }
+        }
+        if (targetSeries !== seriesRef.current) {
+          seriesRef.current = targetSeries;
+          setSeries(targetSeries);
+          framesRef.current = [];
+          setFrames([]);
+          setFramesLoading(true);
+        }
+        applyCandidate(null);
+        applyTemplateDraft(null);
+        const framesResponse = await fetchFrames({
+          subject: subjectName,
+          series: targetSeries,
+          offset: 0,
+          limit: 5000,
+          repeat: targetRepeat ?? undefined,
+        });
+        const list = normalizeFrameList(framesResponse.frames);
+        framesRef.current = list;
+        setFrames(list);
+        setFramesLoading(false);
+        setFramesError(null);
+        const match = list.find(
+          (item) => item.name === target.frame || item.stem === target.frame,
+        );
+        const frameName = match?.name ?? target.frame;
+        frameRef.current = frameName;
+        setFrame(frameName);
+        contextRef.current = null;
+        setContext(null);
+        setContextError(null);
+        const loaded = await loadContextFor(subjectName, targetSeries, frameName, {
+          repeat: targetRepeat,
+          preserveSelection: false,
+        });
+        if (!loaded) {
+          showToast('无法跳转到该结果', 'error');
+          return;
+        }
+        const level =
+          target.vertebra && VERTEBRAE.includes(target.vertebra as Vertebra)
+            ? (target.vertebra as Vertebra)
+            : null;
+        if (level) {
+          setActiveVertebra(level);
+          if (frameSignatureHas(loaded.frame_detail, level)) {
+            setSelection(level);
+          }
+        }
+      } catch (error) {
+        showToast(`跳转失败：${errorMessage(error)}`, 'error');
+      } finally {
+        endBusy();
+      }
+    },
+    [
+      applyCandidate,
+      applyTemplateDraft,
+      beginBusy,
+      endBusy,
+      loadContextFor,
+      setActiveVertebra,
+      setRepeatIdsBoth,
+      setRepeatState,
+      setSelection,
+      showToast,
+    ],
+  );
+
   const exportData = useCallback(
     async (format: ExportFormat): Promise<string | null> => {
       const subjectName = subjectRef.current;
@@ -2747,6 +2841,7 @@ export function useAppState() {
     deleteBranch,
     runQc,
     jumpToQcIssue,
+    jumpToAgentResult,
     exportData,
     runExportSummary,
     // display toggles / toast
