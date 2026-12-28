@@ -80,6 +80,7 @@ RECOMMENDED VISUAL WORKFLOW (every frame)
    single-vertebra workbench: template preview on the left, high-magnification local crop with candidate
    contour/centroid/direction arrow/original-pixel grid and current params/status on top. For fine checking set
    grid_step=10-15. Use quad/bbox candidates or cx/cy/lam/phi_deg.
+3c. LEVEL ANCHOR CHECK (prevents off-by-one): before annotating endplates, call render_landmarks with your proposed centers for S1, L5, L4, L3, L2, L1 (e.g. [{"label":"S1","x":..,"y":..}, ...]) and inspect the rendered image: S1 must lie below L5, L5 immediately above S1 with a wedge shape, L1–L5 evenly connected, no missed/extra thoracic rib level above. Fix points and re-render until order is confirmed.
 4. If using track_from_previous, inspect trusted/low_confidence/untracked/warnings: low_confidence or
    trusted=false candidates are only hints and must be visually checked/adjusted; untracked vertebrae must be
    annotated visually or re-anchored, never saved blindly.
@@ -352,6 +353,35 @@ def render_template_atlas(
         template_source=template_source,
         max_size=max_size,
         grid=grid,
+        denoise=denoise,
+    )
+    return [_image(meta["path"]), meta]
+
+
+@server.tool()
+def render_landmarks(
+    subject: str,
+    series: str,
+    frame: str,
+    landmarks: list[dict],
+    bbox: list[float] | None = None,
+    zoom: float | None = None,
+    grid: bool = True,
+    max_size: int = 1000,
+    temporal_window: int | None = None,
+    denoise: bool = True,
+) -> Any:
+    """Render labeled point markers (e.g. S1/L5/L4/L3/L2/L1 centers) on the enhanced frame to verify level order before template placement. Blind-safe, no write."""
+    meta = mcp_ops.render_landmarks(
+        subject,
+        series,
+        frame,
+        landmarks,
+        bbox=bbox,
+        zoom=zoom,
+        grid=grid,
+        max_size=max_size,
+        temporal_window=temporal_window,
         denoise=denoise,
     )
     return [_image(meta["path"]), meta]

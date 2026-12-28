@@ -656,6 +656,77 @@ def render_template_atlas(
     return sheet
 
 
+def render_landmarks(
+    subject: str,
+    series: str,
+    frame: str,
+    landmarks: Sequence[dict],
+    *,
+    bbox: Sequence[float] | None = None,
+    zoom: float | None = None,
+    grid: bool = True,
+    grid_step: float | None = None,
+    max_size: int = 1000,
+    temporal_window: int | None = None,
+    denoise: bool = True,
+    output_path: str | None = None,
+    data_root: str | None = None,
+) -> dict:
+    """Render the frame with labeled point markers (e.g. S1, L5..L1 centers).
+
+    Useful before placing templates to verify vertebral level count/order and
+    avoid off-by-one errors.  Blind-safe: only the given points are drawn; no
+    existing annotations are read.
+    """
+    if not landmarks:
+        raise ValueError("landmarks must not be empty")
+    clean = []
+    for index, item in enumerate(landmarks):
+        if not isinstance(item, dict):
+            raise ValueError(f"landmark {index} must be an object {{label,x,y}}")
+        for key in ("x", "y"):
+            if key not in item:
+                raise ValueError(f"landmark {index} missing field {key!r}")
+        clean.append(
+            {
+                "label": str(item.get("label", f"P{index + 1}")),
+                "x": _finite_number(item["x"], f"landmark[{index}].x"),
+                "y": _finite_number(item["y"], f"landmark[{index}].y"),
+            }
+        )
+    root = resolve_subject(subject, data_root)
+    entry = _resolve_series(root, series)
+    image_path = _resolve_frame(entry, frame)
+    temporal = _resolve_temporal_window(entry, temporal_window)
+    image_index = entry.images.index(image_path)
+    meta = render_annotation_png(
+        image_path,
+        [],
+        grid=grid,
+        grid_step=grid_step,
+        crop_bbox=bbox,
+        zoom=zoom,
+        max_size=max_size,
+        denoise=denoise,
+        output_path=output_path,
+        title="landmark check",
+        markers=clean,
+        temporal_paths=entry.images,
+        temporal_index=image_index,
+        temporal_window=temporal,
+    )
+    meta.update(
+        {
+            "subject": root.name,
+            "series": entry.name,
+            "frame": image_path.name,
+            "frame_stem": image_path.stem,
+            "temporal_window": temporal,
+        }
+    )
+    return meta
+
+
 def render_grid(
     subject: str,
     series: str,
@@ -3101,6 +3172,10 @@ sign 只影响方向箭头，不改变轮廓/终板倾角。不要把箭头方�
 步骤 1：get_frame_context(subject, series, frame) 获取图像尺寸、已有标注/缺失、模板列表与邻近已标注帧。
 步骤 2：list_templates(subject, vertebra) / render_template(subject, vertebra) 确认模板变体、角度、面积、
         bbox 与 version/source；不要凭空猜模板版本。
+步骤 2b（强烈推荐，防错层）：先用 render_landmarks 标出你判定的 S1、L5、L4、L3、L2、L1 椎体中心点，
+        在整帧/局部增强图上检查：S1 是否在 L5 下方、L5 是否紧邻 S1 且呈楔形、L1–L5 是否等距连续、
+        上方是否还有未计入的胸椎/肋骨影。若发现错位/多一节省心，修正点后重新 render_landmarks 确认；
+        确认层级后再做上终板端点标注。
 步骤 3：定位优先使用“由粗到细网格”：
         a) render_grid(subject, series, frame, rows=4, cols=4) 看全图带 A1/C3 标签的粗网格；
         b) 选包含目标椎体的格子，调用 render_grid(bbox=该格 cells[id].bbox, rows=4, cols=4) 继续放大；
@@ -3190,7 +3265,8 @@ sign 只影响方向箭头，不改变轮廓/终板倾角。不要把箭头方�
 - 低剂量图放大后噪声明显，可传 denoise=True 使用平滑+温和锐化视图；并可与原始增强视图对比。
 
 7. 工具速查
-- 观察：get_frame_context, list_templates, render_template, render_template_atlas, render_grid, render_frame, render_vertebra
+- 观察：get_frame_context, list_templates, render_template, render_template_atlas, render_grid, render_frame, render_vertebra, render_landmarks
+  （render_landmarks 用带标签的十字点验证 S1→L1 层级顺序，防止 T12 误当 L1）
   （render_grid/render_frame/render_vertebra 都支持 temporal_window 时域平均与 denoise；低剂量默认时域平均=8）
 - 观察定位：render_grid（A1.. 粗/细网格逐级放大，返回每格原图 bbox）, render_frame, render_vertebra, render_template
 - 候选计算：candidate_from_bbox / candidate_from_quad（由 bbox/四角点反推参数）, adjust_candidate（相对微调）

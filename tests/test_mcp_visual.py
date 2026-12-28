@@ -869,3 +869,28 @@ def test_endplate_candidate_and_focus_workspace(tmp_path: Path):
 
     tool = next(t for t in mcp_server.server._tool_manager.list_tools() if t.name == "render_vertebra")
     assert "focus_endplate" in getattr(tool, "inputSchema", {}).get("properties", {}) or "focus_endplate" in getattr(tool, "parameters", {}).get("properties", {})
+
+
+def test_render_landmarks_draws_markers_and_metadata(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    out = tmp_path / "landmarks.png"
+    meta = mcp_ops.render_landmarks(
+        str(root),
+        "low_dose",
+        "f0001",
+        [{"label": "S1", "x": 50, "y": 150}, {"label": "L5", "x": 60, "y": 110}],
+        max_size=500,
+        output_path=str(out),
+        temporal_window=0,
+    )
+    assert out.exists()
+    assert meta["markers"] == [{"label": "S1", "x": 50.0, "y": 150.0}, {"label": "L5", "x": 60.0, "y": 110.0}]
+    with Image.open(out) as im:
+        assert max(im.size) <= 500
+    with pytest.raises(ValueError):
+        mcp_ops.render_landmarks(str(root), "low_dose", "f0001", [{"label": "L5"}])
+    pytest.importorskip("mcp")
+    from lumbarlabel import mcp_server
+
+    names = {tool.name for tool in mcp_server.server._tool_manager.list_tools()}
+    assert "render_landmarks" in names

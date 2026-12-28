@@ -306,3 +306,7 @@ render_vertebra(
 {"vertebra":"L3","endplate_points":[[x1,y1],[x2,y2]],"template_version":1,"template_source":"高剂量X线/R01.jpg"}
 ```
 两点是目标椎体**上终板可见的左右两端点**（顺序不限）。服务端会从模板 endplate 弧端点弦计算 `lam`、直线角差计算 `phi_deg`，并反推 `cx/cy`；`render_vertebra(..., candidate=..., focus_endplate=True, grid_step=10)` 会把上终板用橙色粗线 + A/B 标出并放大该区域，便于检查端点是否踩在终板两端。角度语义：`angle_deg` 是终板直线绝对倾角，`phi_deg` 是相对模板角度，`sign` 仅控制方向箭头、不改变倾角。
+
+## 层级锚点校验 `render_landmarks`
+
+在标上终板端点之前，先用 `render_landmarks(subject, series, frame, landmarks=[{"label":"S1","x":..,"y":..}, {"label":"L5",...}, ...])` 把判定的 S1/L5/L4/L3/L2/L1 中心点画在时域平均增强图上，确认 S1 在 L5 下方、L5 紧邻 S1、无漏椎/多椎（尤其不要把 T12 当 L1），再进入网格/上终板端点标注。该工具盲测安全（只画输入点，不读帧标注）。

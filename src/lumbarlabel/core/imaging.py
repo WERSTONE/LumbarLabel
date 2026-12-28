@@ -359,6 +359,7 @@ def render_annotation_png(
     output_path: Path | str | None = None,
     title: str = "",
     notes: Sequence[str] | None = None,
+    markers: Sequence[dict] | None = None,
     temporal_paths: Sequence[Path | str] | None = None,
     temporal_index: int = -1,
     temporal_window: int = 0,
@@ -536,6 +537,30 @@ def render_annotation_png(
             }
         )
 
+    marker_summaries = []
+    for index, marker in enumerate(markers or []):
+        try:
+            mx = float(marker["x"])
+            my = float(marker["y"])
+            label = str(marker.get("label", f"P{index + 1}"))
+        except (KeyError, TypeError, ValueError):
+            continue
+        color = str(marker.get("color", "#facc15"))
+        px, py = to_canvas((mx, my))
+        mr = max(7.0, 9.0 * max(scale, 0.5))
+        draw.ellipse([px - mr, py - mr, px + mr, py + mr], outline=color, width=2)
+        draw.line([(px - mr * 1.4, py), (px + mr * 1.4, py)], fill=color, width=2)
+        draw.line([(px, py - mr * 1.4), (px, py + mr * 1.4)], fill=color, width=2)
+        tag_box = draw.textbbox((px + mr + 2, py - mr - 14), label, font=font_label)
+        draw.rectangle(
+            [tag_box[0] - 3, tag_box[1] - 2, tag_box[2] + 3, tag_box[3] + 2],
+            fill=(8, 12, 18, 205),
+        )
+        draw.text(
+            (px + mr + 2, py - mr - 14), label, fill=color, font=font_label
+        )
+        marker_summaries.append({"label": label, "x": mx, "y": my})
+
     note_lines = [str(line) for line in (notes or []) if str(line)]
     y_cursor = 6.0
     if title:
@@ -566,6 +591,7 @@ def render_annotation_png(
         "inverted": bool(was_inverted),
         "overlays": overlay_summaries,
         "notes": note_lines,
+        "markers": marker_summaries,
     }
 
 
