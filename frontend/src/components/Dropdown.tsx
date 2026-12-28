@@ -264,6 +264,7 @@ export function Dropdown({
                 top: position.top,
                 width: position.width,
                 maxHeight: position.maxHeight,
+                transformOrigin: position.above ? 'bottom center' : 'top center',
               }}
             >
               {options.map((option, index) => (

@@ -122,7 +122,7 @@ export function RepeatsDialog({
           />
         </div>
         <p className="dialog-hint">
-          盲标副本与原始标注完全隔离；切换后放置/保存/确认/删除/缺失只作用于当前副本。
+          切换后所有写入只作用于当前副本，不会改动原始标注。
         </p>
 
         <div className="repeat-start-row">

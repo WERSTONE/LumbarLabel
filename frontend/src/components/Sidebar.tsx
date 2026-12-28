@@ -176,12 +176,10 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
           onChange={onSelectSubject}
           ariaLabel="选择对象"
           placeholder="未选择对象"
+          title={subjectInfo?.path}
           className="subject-select"
           disabled={subjects.length === 0}
         />
-        <div className="sidebar-path" title={subjectInfo?.path ?? ''}>
-          {subjectInfo?.path ?? '选择患者/对象后浏览序列'}
-        </div>
       </div>
 
       <div className="sidebar-section series-section">
@@ -222,8 +220,8 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
           <span className="section-label">帧</span>
           <span className="section-meta" title={`已确认 ${confirmedCount} / ${frames.length}`}>
             {filtered.length === frames.length
-              ? `${frames.length} 帧`
-              : `${filtered.length} / ${frames.length}`}
+              ? `已确认 ${confirmedCount}/${frames.length}`
+              : `${filtered.length}/${frames.length} 帧`}
           </span>
         </div>
         <div className="search-row">
@@ -233,7 +231,7 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
               ref={searchRef}
               type="text"
               value={query}
-              placeholder="搜索帧号 / 文件名"
+              placeholder="搜索帧"
               aria-label="搜索帧号或文件名"
               spellCheck={false}
               onChange={(event) => setQuery(event.target.value)}
@@ -351,7 +349,6 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
             </div>
           )}
         </div>
-        <div className="sidebar-footer">← → 切帧 · F5 重载 · Ctrl+F 搜索</div>
       </div>
     </aside>
   );

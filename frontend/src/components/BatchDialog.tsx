@@ -58,9 +58,8 @@ export function BatchDialog({
           </div>
         ) : null}
         <p className="dialog-hint">
-          从当前帧的下一帧开始，沿用当前测量（或上一帧同椎体结果）生成草稿，最多应用到 N 帧。
-          已有该椎体标注或缺失的帧会跳过；若后续出现已确认锚点，将做线性插值。
-          “全部已有模板”会一次生成所有已配置椎体的草稿，并可一次撤销。
+          从当前帧的下一帧开始生成草稿，已有记录或缺失的帧会跳过；遇到已确认锚点会线性插值。
+          “全部已有模板”会一次生成所有已配置椎体，并可一次撤销。
         </p>
         <div className="field">
           <label className="field-label" htmlFor="batch-scope">

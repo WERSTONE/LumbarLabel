@@ -148,9 +148,6 @@ export function ExportDialog({ subject, onClose, onExport, onLoadSummary }: Expo
           {error}
         </div>
       ) : null}
-      <div className="dialog-hint export-hint">
-        导出文件会在临时目录生成并打包为 ZIP；标注源文件不会被修改。
-      </div>
     </Modal>
   );
 }

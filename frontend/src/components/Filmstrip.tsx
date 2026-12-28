@@ -293,7 +293,7 @@ export function Filmstrip({
           className="film-count"
           title={`已确认 ${confirmed} / ${frames.length}`}
         >
-          {currentIndex >= 0 ? `${currentIndex + 1} / ${frames.length}` : `0 / ${frames.length}`}
+          已确认 {confirmed}/{frames.length}
         </span>
         <span
           className="film-progress"

@@ -38,7 +38,7 @@ export function QcDialog({ subject, onClose, loadIssues, onJump }: QcDialogProps
     <Modal title={`可疑帧检查 · ${subject}`} onClose={onClose} width={790} className="qc-modal">
       <div className="qc-toolbar">
         <span className="muted-inline">
-          {loading ? '正在扫描可疑帧…' : `共 ${issues.length} 条提示（仅提示，不修改标注）`}
+          {loading ? '正在扫描可疑帧…' : `${issues.length} 条可疑记录`}
         </span>
         <span className="modal-actions-spacer" />
         <button

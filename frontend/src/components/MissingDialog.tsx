@@ -92,25 +92,25 @@ export function MissingDialog({
       width={410}
     >
       <form className="dialog-form" onSubmit={handleSubmit}>
-        <div className="dialog-intro">
-          {position !== 'measured' && measurement ? (
+        {position !== 'measured' && measurement ? (
+          <div className="dialog-intro">
             <p className="dialog-warning">
               位置设为“缺失/未尝试”会移除当前 {vertebra} 的测量，并保存缺失记录。
             </p>
-          ) : position === 'measured' && direction !== 'measured' ? (
+          </div>
+        ) : position === 'measured' && direction !== 'measured' ? (
+          <div className="dialog-intro">
             <p className="dialog-warning">
               仅将方向设为缺失：保留轮廓与质心，隐藏方向箭头；可随时用“清除/恢复”还原。
             </p>
-          ) : position === 'measured' && direction === 'measured' && !measurement ? (
+          </div>
+        ) : position === 'measured' && direction === 'measured' && !measurement ? (
+          <div className="dialog-intro">
             <p className="dialog-hint">
               当前没有 {vertebra} 的测量几何；标记为已测量前请先应用模板完成标注。
             </p>
-          ) : (
-            <p className="dialog-hint">
-              记录 {vertebra} 在当前帧的位置/方向可见性；原因与备注会随标注保存。
-            </p>
-          )}
-        </div>
+          </div>
+        ) : null}
 
         <div className="field-grid">
           <div className="field">

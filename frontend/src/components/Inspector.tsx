@@ -549,52 +549,51 @@ export function Inspector({
             </table>
           </div>
 
-          <div className="selected-details">
-            {selectedMeasurement ? (
-              <>
-                <div className="detail-line">
-                  <strong>{selected}</strong> · {measurementStateLabel(selectedMeasurement)} ·
-                  测量模板 v{selectedMeasurement.template_version ?? 1} ·{' '}
-                  {basename(selectedMeasurement.template_source)}
-                </div>
-                <div className="detail-line detail-muted">
-                  质心 ({selectedMeasurement.centroid[0].toFixed(1)},{' '}
-                  {selectedMeasurement.centroid[1].toFixed(1)}) · φ{' '}
-                  {selectedMeasurement.transform
-                    ? `${fmtSigned(selectedMeasurement.transform.phi_deg, 1)}°`
-                    : '—'}{' '}
-                  · 贴合{' '}
-                  {selectedMeasurement.edge_score != null
-                    ? selectedMeasurement.edge_score.toFixed(2)
-                    : '—'}
-                </div>
-                {selectedMismatch && activeTemplate ? (
-                  <div className="detail-warning">
-                    <Icon name="alert" size={13} />
-                    <span>
-                      测量模板 v{selectedMeasurement.template_version ?? 1}（
-                      {basename(selectedMeasurement.template_source)}）与活动模板 v
-                      {activeTemplate.version}（{basename(activeTemplate.source_image)}）不一致
-                    </span>
+          {selectedMeasurement || selectedMissing ? (
+            <div className="selected-details">
+              {selectedMeasurement ? (
+                <>
+                  <div className="detail-line">
+                    <strong>{selected}</strong> · {measurementStateLabel(selectedMeasurement)} ·
+                    测量模板 v{selectedMeasurement.template_version ?? 1} ·{' '}
+                    {basename(selectedMeasurement.template_source)}
                   </div>
-                ) : null}
-              </>
-            ) : selectedMissing ? (
-              <>
-                <div className="detail-line">
-                  <strong>{selected}</strong> · 缺失记录 ·{' '}
-                  {formatMissingReason(selectedMissing.reason)} · {missingStateLabel(selectedMissing)}
-                </div>
-                {selectedMissing.note ? (
-                  <div className="detail-line detail-muted">备注：{selectedMissing.note}</div>
-                ) : null}
-              </>
-            ) : (
-              <div className="detail-line detail-faint">
-                选择表格行或画布轮廓查看详情
-              </div>
-            )}
-          </div>
+                  <div className="detail-line detail-muted">
+                    质心 ({selectedMeasurement.centroid[0].toFixed(1)},{' '}
+                    {selectedMeasurement.centroid[1].toFixed(1)}) · φ{' '}
+                    {selectedMeasurement.transform
+                      ? `${fmtSigned(selectedMeasurement.transform.phi_deg, 1)}°`
+                      : '—'}{' '}
+                    · 贴合{' '}
+                    {selectedMeasurement.edge_score != null
+                      ? selectedMeasurement.edge_score.toFixed(2)
+                      : '—'}
+                  </div>
+                  {selectedMismatch && activeTemplate ? (
+                    <div className="detail-warning">
+                      <Icon name="alert" size={13} />
+                      <span>
+                        测量模板 v{selectedMeasurement.template_version ?? 1}（
+                        {basename(selectedMeasurement.template_source)}）与活动模板 v
+                        {activeTemplate.version}（{basename(activeTemplate.source_image)}）不一致
+                      </span>
+                    </div>
+                  ) : null}
+                </>
+              ) : selectedMissing ? (
+                <>
+                  <div className="detail-line">
+                    <strong>{selected}</strong> · 缺失记录 ·{' '}
+                    {formatMissingReason(selectedMissing.reason)} ·{' '}
+                    {missingStateLabel(selectedMissing)}
+                  </div>
+                  {selectedMissing.note ? (
+                    <div className="detail-line detail-muted">备注：{selectedMissing.note}</div>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="frame-summary-row">
             <div
@@ -667,7 +666,7 @@ export function Inspector({
                     aria-label="新建模板"
                     onClick={onNewTemplate}
                   >
-                    <Icon name="polygon" size={13} />
+                    <Icon name="polygon" size={14} />
                   </button>
                   <button
                     type="button"
@@ -677,7 +676,7 @@ export function Inspector({
                     aria-label="编辑活动模板"
                     onClick={onEditTemplate}
                   >
-                    <Icon name="edit" size={13} />
+                    <Icon name="edit" size={14} />
                   </button>
                   <button
                     type="button"
@@ -687,7 +686,7 @@ export function Inspector({
                     aria-label="删除活动模板变体"
                     onClick={onDeleteTemplate}
                   >
-                    <Icon name="trash" size={13} />
+                    <Icon name="trash" size={14} />
                   </button>
                   <button
                     type="button"
@@ -702,7 +701,7 @@ export function Inspector({
                     }
                     onClick={onPlaceTemplate}
                   >
-                    <Icon name="template" size={13} />
+                    <Icon name="template" size={14} />
                     <span>放置</span>
                   </button>
                 </>
