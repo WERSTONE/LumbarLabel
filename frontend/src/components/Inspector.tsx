@@ -1,0 +1,676 @@
+import { VERTEBRAE, type ContextResponse, type Measurement, type MissingRecord, type Point, type TemplateVariant, type Vertebra } from '../api/types';
+import {
+  boundingBox,
+  directionUnit,
+  fmtSigned,
+  wrapDeg,
+} from '../geometry';
+import {
+  formatMissingReason,
+  FRAME_STATUS_LABELS,
+  isTemplateMismatch,
+  normalizeSourcePath,
+  variantLabel,
+  type Candidate,
+  type FrameStats,
+  type TemplateChoice,
+} from '../state';
+import { Dropdown } from './Dropdown';
+import { Icon } from './Icons';
+
+interface InspectorProps {
+  context: ContextResponse | null;
+  vertebra: Vertebra;
+  selected: Vertebra | null;
+  candidate: Candidate | null;
+  activeTemplate: TemplateVariant | null;
+  variants: TemplateVariant[];
+  templateChoice: TemplateChoice | null;
+  frameStats: FrameStats;
+  canPlaceTemplate: boolean;
+  canSaveDraft: boolean;
+  canConfirm: boolean;
+  canConfirmFrame: boolean;
+  canDelete: boolean;
+  canMissing: boolean;
+  canEdit: boolean;
+  canFlip: boolean;
+  busy: string | null;
+  onSelectMeasurement: (vertebra: Vertebra) => void;
+  onSelectVariant: (variant: TemplateVariant) => void;
+  onPlaceTemplate: () => void;
+  onEditSelected: () => void;
+  onFlip: () => void;
+  onSaveDraft: () => void;
+  onConfirm: () => void;
+  onConfirmFrame: () => void;
+  onDelete: () => void;
+  onMissing: () => void;
+}
+
+function basename(path: string | undefined | null): string {
+  if (!path) return '未知来源';
+  return normalizeSourcePath(path).split('/').pop() || path;
+}
+
+function formatArea(value: number): string {
+  if (!Number.isFinite(value)) return '—';
+  return `${Math.round(value).toLocaleString('zh-CN')} px²`;
+}
+
+function measurementStateLabel(measurement: Measurement): string {
+  const ai = Boolean(measurement.source?.toLowerCase().startsWith('llm'));
+  if (measurement.review_state === 'draft') return ai ? 'AI草稿' : '草稿';
+  return ai ? 'AI已确认' : '已确认';
+}
+
+function missingStateLabel(record: MissingRecord): string {
+  const ai = Boolean(record.source?.toLowerCase().startsWith('llm'));
+  if (record.review_state === 'draft') return ai ? 'AI草稿' : '草稿';
+  return ai ? 'AI缺失' : '缺失';
+}
+
+function variantKey(variant: TemplateVariant): string {
+  return `${variant.source_image}::${variant.version}`;
+}
+
+function TemplatePreview({ template }: { template: TemplateVariant | null }) {
+  if (!template || template.contour.length < 3) {
+    return (
+      <div className="template-preview template-preview-empty">
+        <span>该椎体无模板</span>
+      </div>
+    );
+  }
+  const W = 304;
+  const H = 112;
+  const padding = 16;
+  const box = boundingBox(template.contour);
+  const spanX = Math.max(box.width, 1);
+  const spanY = Math.max(box.height, 1);
+  const scale = Math.min((W - padding * 2) / spanX, (H - padding * 2) / spanY);
+  const ox = (W - spanX * scale) / 2 - box.minX * scale;
+  const oy = (H - spanY * scale) / 2 - box.minY * scale;
+  const map = (point: Point): [number, number] => [
+    ox + point[0] * scale,
+    oy + point[1] * scale,
+  ];
+  const contour = template.contour.map(map);
+  const centroid = map(template.centroid);
+  const arc = (template.endplate?.arc_points ?? []).map(map);
+  const unit = directionUnit(template.angle_deg, template.sign);
+  const arrowLength = 26;
+  const tip: [number, number] = [
+    centroid[0] + unit[0] * arrowLength,
+    centroid[1] + unit[1] * arrowLength,
+  ];
+  const head = 7;
+  const base: [number, number] = [tip[0] - unit[0] * head, tip[1] - unit[1] * head];
+  const side: [number, number] = [-unit[1] * head * 0.48, unit[0] * head * 0.48];
+  const arcStart = arc.length ? arc[0] : null;
+  const arcEnd = arc.length ? arc[arc.length - 1] : null;
+  const label = `${template.vertebra ?? ''} 模板预览 · v${template.version}`;
+
+  return (
+    <div className="template-preview">
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className="template-preview-svg"
+        role="img"
+        aria-label={label}
+      >
+        <polygon
+          points={contour.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ')}
+          fill="rgba(100, 210, 255, 0.10)"
+          stroke="#64d2ff"
+          strokeWidth="1.7"
+          strokeLinejoin="round"
+        />
+        {arc.length >= 2 ? (
+          <>
+            <polyline
+              points={arc.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ')}
+              fill="none"
+              stroke="#ff9f0a"
+              strokeWidth="3.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            {[arcStart, arcEnd].map((point, index) =>
+              point ? (
+                <circle
+                  key={index}
+                  cx={point[0]}
+                  cy={point[1]}
+                  r="3.4"
+                  fill="#ff9f0a"
+                  stroke="#1c1c1e"
+                  strokeWidth="1.2"
+                />
+              ) : null,
+            )}
+          </>
+        ) : null}
+        <path
+          d={`M${centroid[0] - 5} ${centroid[1]}H${centroid[0] + 5}M${centroid[0]} ${
+            centroid[1] - 5
+          }V${centroid[1] + 5}`}
+          stroke="#ffd60a"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+        />
+        <circle cx={centroid[0]} cy={centroid[1]} r="1.8" fill="#ffd60a" />
+        <line
+          x1={centroid[0]}
+          y1={centroid[1]}
+          x2={base[0]}
+          y2={base[1]}
+          stroke="#0a84ff"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+        />
+        <polygon
+          points={`${tip[0]},${tip[1]} ${base[0] + side[0]},${base[1] + side[1]} ${
+            base[0] - side[0]
+          },${base[1] - side[1]}`}
+          fill="#0a84ff"
+        />
+      </svg>
+      <div className="template-preview-caption">
+        <span>
+          {template.vertebra ?? '—'} · v{template.version}
+        </span>
+        <span className="template-preview-source" title={template.source_image}>
+          {basename(template.source_image)}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export function Inspector({
+  context,
+  vertebra,
+  selected,
+  candidate,
+  activeTemplate,
+  variants,
+  templateChoice,
+  frameStats,
+  canPlaceTemplate,
+  canSaveDraft,
+  canConfirm,
+  canConfirmFrame,
+  canDelete,
+  canMissing,
+  canEdit,
+  canFlip,
+  busy,
+  onSelectMeasurement,
+  onSelectVariant,
+  onPlaceTemplate,
+  onEditSelected,
+  onFlip,
+  onSaveDraft,
+  onConfirm,
+  onConfirmFrame,
+  onDelete,
+  onMissing,
+}: InspectorProps) {
+  const detail = context?.frame_detail;
+  const vertebrae = detail?.vertebrae ?? {};
+  const missing = detail?.missing ?? {};
+  const selectedMeasurement = selected ? vertebrae[selected] ?? null : null;
+  const selectedMissing = selected ? missing[selected] ?? null : null;
+  const selectedMismatch = isTemplateMismatch(selectedMeasurement, activeTemplate);
+  const locked = Boolean(busy);
+
+  const readout = (() => {
+    if (candidate) {
+      const lam = candidate.transform.lam;
+      const angle = wrapDeg(candidate.template.angle_deg + candidate.transform.phi_deg);
+      const area = candidate.template.area_px2 * lam * lam;
+      return {
+        lam,
+        angle,
+        area,
+        directionMissing: false,
+        kind: 'candidate' as const,
+      };
+    }
+    if (selectedMeasurement) {
+      const lam = selectedMeasurement.transform?.lam ?? 1;
+      const directionMissing =
+        selectedMeasurement.direction_status != null &&
+        selectedMeasurement.direction_status !== 'measured';
+      return {
+        lam,
+        angle: selectedMeasurement.angle_deg,
+        area: selectedMeasurement.area_px2,
+        directionMissing,
+        kind: 'measurement' as const,
+      };
+    }
+    return null;
+  })();
+
+  const activeKey =
+    activeTemplate != null ? variantKey(activeTemplate) : templateChoice ? `${templateChoice.source_image}::${templateChoice.version}` : '';
+  const recordedRows = VERTEBRAE.filter(
+    (level) => level in vertebrae || level in missing,
+  );
+
+  return (
+    <aside className="inspector" aria-label="读数与属性检查器">
+      <div className="inspector-scroll">
+        <section className="card readout-card" aria-label="读数">
+          <div className="card-head">
+            <h3 className="card-title">读数</h3>
+            {candidate ? (
+              <span className="chip chip-accent">{candidate.stage === 'place' ? '放置中' : '调整中'}</span>
+            ) : selectedMeasurement ? (
+              <span
+                className={`chip ${
+                  selectedMeasurement.review_state === 'draft' ? 'chip-yellow' : 'chip-green'
+                }`}
+              >
+                {selected} · {measurementStateLabel(selectedMeasurement)}
+              </span>
+            ) : selectedMissing ? (
+              <span className="chip chip-muted">{selected} · 缺失</span>
+            ) : null}
+          </div>
+          <div className="readout-main">
+            <span className={`lambda-value ${readout ? '' : 'is-empty'}`} title="λ = 目标线性尺寸 / 模板线性尺寸">
+              {readout ? `×${readout.lam.toFixed(3)}` : '—'}
+            </span>
+            <span className="lambda-percent">
+              {readout ? `${(readout.lam * 100).toFixed(1)}%` : ''}
+            </span>
+          </div>
+          <div className="readout-grid">
+            <div className="readout-cell">
+              <span className="metric-label">方向 θ</span>
+              <span className="metric-value">
+                {readout
+                  ? readout.directionMissing
+                    ? '方向缺失'
+                    : `${fmtSigned(readout.angle, 1)}°`
+                  : '—'}
+              </span>
+            </div>
+            <div className="readout-cell">
+              <span className="metric-label">面积</span>
+              <span className="metric-value">{readout ? formatArea(readout.area) : '—'}</span>
+            </div>
+            {selectedMeasurement && !candidate ? (
+              <div className="readout-cell">
+                <span className="metric-label">边缘贴合</span>
+                <span className="metric-value">
+                  {selectedMeasurement.edge_score != null
+                    ? selectedMeasurement.edge_score.toFixed(2)
+                    : '—'}
+                </span>
+              </div>
+            ) : null}
+          </div>
+        </section>
+
+        <section className="card measurements-card" aria-label="当前帧测量">
+          <div className="card-head">
+            <h3 className="card-title">当前帧测量</h3>
+            <div className="card-head-right">
+              {canConfirmFrame ? (
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  disabled={locked}
+                  title="确认本帧所有草稿（未记录的椎体保持未记录）"
+                  onClick={onConfirmFrame}
+                >
+                  确认整帧
+                </button>
+              ) : null}
+              <span className="chip chip-muted" title={`本帧已记录 ${frameStats.recorded}/6 椎体`}>
+                {frameStats.recorded}/{VERTEBRAE.length}
+              </span>
+            </div>
+          </div>
+
+          <div className="measure-table-wrap">
+            <table className="measure-table">
+              <thead>
+                <tr>
+                  <th scope="col">椎体</th>
+                  <th scope="col">角度</th>
+                  <th scope="col">λ</th>
+                  <th scope="col">模板</th>
+                  <th scope="col">状态</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recordedRows.length === 0 ? (
+                  <tr className="empty-row">
+                    <td colSpan={5}>本帧尚无标注</td>
+                  </tr>
+                ) : (
+                  recordedRows.map((level) => {
+                    const measurement = vertebrae[level];
+                    const record = missing[level];
+                    const isSelected = selected === level;
+                    if (measurement) {
+                      const isDraft = measurement.review_state === 'draft';
+                      const directionMissing =
+                        measurement.direction_status != null &&
+                        measurement.direction_status !== 'measured';
+                      const mismatch = isTemplateMismatch(measurement, activeTemplate);
+                      const lam = measurement.transform?.lam ?? 1;
+                      const ai = Boolean(measurement.source?.toLowerCase().startsWith('llm'));
+                      const activeName = activeTemplate
+                        ? `v${activeTemplate.version} · ${basename(activeTemplate.source_image)}`
+                        : '无活动模板';
+                      return (
+                        <tr
+                          key={level}
+                          className={`${isSelected ? 'is-selected' : ''} ${
+                            isDraft ? 'is-draft' : ''
+                          } ${mismatch ? 'is-mismatch' : ''}`}
+                          onClick={() => onSelectMeasurement(level)}
+                        >
+                          <td>
+                            <button
+                              type="button"
+                              className="row-select"
+                              aria-label={`选择 ${level} 测量`}
+                              aria-pressed={isSelected}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onSelectMeasurement(level);
+                              }}
+                            >
+                              <span
+                                className="row-dot"
+                                style={{
+                                  backgroundColor: isDraft ? '#ffd60a' : '#30d158',
+                                }}
+                                aria-hidden="true"
+                              />
+                              {level}
+                              {ai ? <span className="ai-tag">AI</span> : null}
+                            </button>
+                          </td>
+                          <td className={directionMissing ? 'muted-cell' : 'num-cell'}>
+                            {directionMissing
+                              ? '方向缺失'
+                              : `${fmtSigned(measurement.angle_deg, 1)}°`}
+                          </td>
+                          <td className="num-cell">×{lam.toFixed(3)}</td>
+                          <td
+                            className={mismatch ? 'mismatch-cell' : 'num-cell'}
+                            title={
+                              mismatch
+                                ? `测量模板 v${measurement.template_version ?? 1} · ${basename(
+                                    measurement.template_source,
+                                  )}\n活动模板 ${activeName}`
+                                : `v${measurement.template_version ?? 1} · ${basename(
+                                    measurement.template_source,
+                                  )}`
+                            }
+                          >
+                            v{measurement.template_version ?? 1}
+                            {mismatch ? '≠' : ''}
+                          </td>
+                          <td>
+                            <span
+                              className={`state-text ${isDraft ? 'is-draft' : 'is-confirmed'}`}
+                            >
+                              {measurementStateLabel(measurement)}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    }
+                    if (record) {
+                      return (
+                        <tr
+                          key={level}
+                          className={`is-missing ${isSelected ? 'is-selected' : ''}`}
+                          onClick={() => onSelectMeasurement(level)}
+                        >
+                          <td>
+                            <button
+                              type="button"
+                              className="row-select"
+                              aria-label={`选择 ${level} 缺失记录`}
+                              aria-pressed={isSelected}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onSelectMeasurement(level);
+                              }}
+                            >
+                              <span
+                                className="row-dot"
+                                style={{ backgroundColor: '#8e8e93' }}
+                                aria-hidden="true"
+                              />
+                              {level}
+                            </button>
+                          </td>
+                          <td className="muted-cell" colSpan={2} title={record.note || ''}>
+                            {formatMissingReason(record.reason)}
+                          </td>
+                          <td className="num-cell">—</td>
+                          <td>
+                            <span className="state-text is-missing">
+                              {missingStateLabel(record)}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    }
+                    return null;
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="selected-details">
+            {selectedMeasurement ? (
+              <>
+                <div className="detail-line">
+                  <strong>{selected}</strong> · {measurementStateLabel(selectedMeasurement)} ·
+                  测量模板 v{selectedMeasurement.template_version ?? 1} ·{' '}
+                  {basename(selectedMeasurement.template_source)}
+                </div>
+                <div className="detail-line detail-muted">
+                  质心 ({selectedMeasurement.centroid[0].toFixed(1)},{' '}
+                  {selectedMeasurement.centroid[1].toFixed(1)}) · φ{' '}
+                  {selectedMeasurement.transform
+                    ? `${fmtSigned(selectedMeasurement.transform.phi_deg, 1)}°`
+                    : '—'}{' '}
+                  · 贴合{' '}
+                  {selectedMeasurement.edge_score != null
+                    ? selectedMeasurement.edge_score.toFixed(2)
+                    : '—'}
+                </div>
+                {selectedMismatch && activeTemplate ? (
+                  <div className="detail-warning">
+                    <Icon name="alert" size={13} />
+                    <span>
+                      测量模板 v{selectedMeasurement.template_version ?? 1}（
+                      {basename(selectedMeasurement.template_source)}）与活动模板 v
+                      {activeTemplate.version}（{basename(activeTemplate.source_image)}）不一致
+                    </span>
+                  </div>
+                ) : null}
+              </>
+            ) : selectedMissing ? (
+              <>
+                <div className="detail-line">
+                  <strong>{selected}</strong> · 缺失记录 ·{' '}
+                  {formatMissingReason(selectedMissing.reason)} · {missingStateLabel(selectedMissing)}
+                </div>
+                {selectedMissing.note ? (
+                  <div className="detail-line detail-muted">备注：{selectedMissing.note}</div>
+                ) : null}
+              </>
+            ) : (
+              <div className="detail-line detail-faint">
+                点击表格行或画布轮廓选择已标注椎体；{vertebra} 为当前活动椎体。
+              </div>
+            )}
+          </div>
+
+          <div
+            className={`frame-summary ${
+              frameStats.unrecorded.length === 0 ? 'is-complete' : 'is-incomplete'
+            }`}
+          >
+            {frameStats.unrecorded.length === 0
+              ? '本帧 6/6 椎体已记录'
+              : `未记录：${frameStats.unrecorded.join('、')}`}
+            {context?.frame_status ? ` · ${FRAME_STATUS_LABELS[context.frame_status]}` : ''}
+          </div>
+        </section>
+
+        <section className="card template-card" aria-label="活动模板">
+          <div className="card-head">
+            <h3 className="card-title">活动模板</h3>
+            <span className="chip chip-muted">{vertebra}</span>
+          </div>
+          {variants.length > 1 ? (
+            <div className="variant-row">
+              <span className="field-label">模板变体</span>
+              <Dropdown
+                value={activeKey}
+                options={variants.map((variant) => ({
+                  value: variantKey(variant),
+                  label: `${variantLabel(variant)}${variant.active ? ' · 当前' : ''}`,
+                }))}
+                onChange={(key) => {
+                  const next = variants.find((variant) => variantKey(variant) === key);
+                  if (next) onSelectVariant(next);
+                }}
+                ariaLabel="选择活动模板变体"
+                disabled={Boolean(candidate) || locked}
+                className="variant-dropdown"
+              />
+            </div>
+          ) : null}
+          <TemplatePreview template={activeTemplate} />
+          <div className="template-metrics">
+            <div className="metric-box">
+              <span className="metric-label">版本</span>
+              <span className="metric-value">
+                {activeTemplate ? `v${activeTemplate.version}` : '—'}
+              </span>
+            </div>
+            <div className="metric-box">
+              <span className="metric-label">角度</span>
+              <span className="metric-value">
+                {activeTemplate ? `${fmtSigned(activeTemplate.angle_deg, 1)}°` : '—'}
+              </span>
+            </div>
+            <div className="metric-box">
+              <span className="metric-label">面积</span>
+              <span className="metric-value">
+                {activeTemplate ? formatArea(activeTemplate.area_px2) : '—'}
+              </span>
+            </div>
+            <div className="metric-box">
+              <span className="metric-label">线性尺寸</span>
+              <span className="metric-value">
+                {activeTemplate ? `${activeTemplate.linear_size_px.toFixed(1)} px` : '—'}
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-block"
+            disabled={!canPlaceTemplate || locked}
+            title={
+              canPlaceTemplate
+                ? '在当前椎体放置模板（T）'
+                : activeTemplate
+                  ? '请先确认或取消当前操作'
+                  : '当前椎体还没有模板'
+            }
+            onClick={onPlaceTemplate}
+          >
+            <Icon name="template" size={15} />
+            <span>放置 {vertebra} 模板</span>
+            <kbd>T</kbd>
+          </button>
+        </section>
+      </div>
+
+      <div className="inspector-actions" role="group" aria-label="标注操作">
+        <div className="actions-row">
+          <button
+            type="button"
+            className="btn action-btn"
+            disabled={!canSaveDraft || locked}
+            title="保存草稿（不确认）"
+            onClick={onSaveDraft}
+          >
+            <Icon name="save" size={15} />
+            <span>保存草稿</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary action-btn"
+            disabled={!canConfirm || locked}
+            title="确认（Enter）"
+            onClick={onConfirm}
+          >
+            <Icon name="check" size={15} />
+            <span>确认</span>
+          </button>
+        </div>
+        <div className="actions-row">
+          <button
+            type="button"
+            className="btn action-btn"
+            disabled={!canEdit || locked}
+            title="编辑选中标注（E）"
+            onClick={onEditSelected}
+          >
+            <Icon name="edit" size={15} />
+            <span>编辑</span>
+          </button>
+          <button
+            type="button"
+            className="btn action-btn"
+            disabled={!canFlip || locked}
+            title="反转方向（F）"
+            onClick={onFlip}
+          >
+            <Icon name="flip" size={15} />
+            <span>反转</span>
+          </button>
+          <button
+            type="button"
+            className="btn action-btn"
+            disabled={!canMissing || locked}
+            title="标记/修改缺失（M）"
+            onClick={onMissing}
+          >
+            <Icon name="target" size={15} />
+            <span>缺失</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-danger action-btn"
+            disabled={!canDelete || locked}
+            title="删除选中标注或缺失（Delete）"
+            onClick={onDelete}
+          >
+            <Icon name="trash" size={15} />
+            <span>删除</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+  );
+}

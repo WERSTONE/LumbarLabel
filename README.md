@@ -11,6 +11,25 @@
 
 需求与验收标准见 [`specs/001-annotation-tool.md`](specs/001-annotation-tool.md)；真实鼠标/键盘审计见 [`specs/003-ui-audit.md`](specs/003-ui-audit.md)。
 
+## Tauri + React/TS + Python sidecar 迁移（进行中）
+
+新的跨平台桌面前端位于 `frontend/`（React + TypeScript + Vite，macOS 原生深色风格），通过本地 Python API sidecar（`src/lumbarlabel/api/`）复用全部核心几何、存储、Session、MCP 与安全逻辑；Tauri v2 外壳位于 `src-tauri/`。原 PySide6 桌面端 `src/lumbarlabel/ui/` 仍保留可用，Qt 实验润色备份在分支 `ui/qt-polish-experiment`。
+
+```powershell
+# 浏览器模式：Python API + 构建后的 React 前端
+.\run-web.ps1
+
+# Tauri 桌面模式（需 Rust/Cargo + MSVC Build Tools + WebView2）
+.\run-tauri.ps1
+```
+
+- 迁移设计/API 契约：[`docs/tauri_migration.md`](docs/tauri_migration.md)
+- 环境/运行/打包说明：[`docs/tauri_setup.md`](docs/tauri_setup.md)
+- 前端验证：`npm --prefix frontend run build`、`npm --prefix frontend run test`
+- Python API 测试：`tests/test_api_server.py`
+
+当前环境未安装 Rust/Cargo，因此 Tauri Rust 外壳已做静态检查但未编译；浏览器模式与 Python API 已实测通过。
+
 ## 界面
 
 空状态：拖入或打开对象文件夹。

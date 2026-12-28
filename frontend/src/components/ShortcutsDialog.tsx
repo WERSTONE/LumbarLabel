@@ -1,0 +1,69 @@
+import { Modal } from './Modal';
+
+const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
+  {
+    title: '导航与视图',
+    items: [
+      ['← / →', '上一帧 / 下一帧（空闲时）'],
+      ['1 – 6', '选择 L1–L5 / S1'],
+      ['H', '显示 / 隐藏已有标注'],
+      ['I', '反色显示'],
+      ['G', '十字参考线'],
+      ['Ctrl/⌘ + F', '聚焦帧搜索'],
+      ['Ctrl/⌘ + 0', '适合窗口'],
+      ['Ctrl/⌘ + 1', '原始像素 1:1'],
+      ['F5', '重新载入当前帧与帧列表'],
+    ],
+  },
+  {
+    title: '放置与调整模板',
+    items: [
+      ['T', '放置当前活动模板'],
+      ['单击', '定位模板中心'],
+      ['拖动轮廓', '平移模板'],
+      ['拖动 R / S 手柄', '旋转 / 缩放模板'],
+      ['R / Shift + R', '旋转 ±1°'],
+      ['S / Shift + S', '缩放 ±1%'],
+      [', / .', '旋转 -1° / +1°'],
+      ['[ / ] 或 - / =', '缩小 / 放大 1%'],
+      ['方向键', '微调位置 1 px（Shift 为 10 px）'],
+      ['F', '反转方向箭头'],
+      ['Enter / Shift + Enter', '确认 / 确认并跳到下一帧'],
+      ['Esc', '取消当前放置或调整'],
+    ],
+  },
+  {
+    title: '标注管理',
+    items: [
+      ['E / 双击', '编辑选中的标注'],
+      ['Delete / Backspace', '删除选中的标注或缺失'],
+      ['M', '标记 / 修改当前椎体缺失'],
+      ['Ctrl/⌘ + S', '保存当前候选为草稿'],
+      ['F1', '打开 / 关闭快捷键帮助'],
+    ],
+  },
+];
+
+export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal title="快捷键" onClose={onClose} width={460} className="shortcuts-modal">
+      <div className="shortcuts-body">
+        {GROUPS.map((group) => (
+          <section key={group.title} className="shortcut-group">
+            <h3 className="shortcut-group-title">{group.title}</h3>
+            <dl className="shortcut-list">
+              {group.items.map(([key, description]) => (
+                <div key={key} className="shortcut-row">
+                  <dt>
+                    <kbd>{key}</kbd>
+                  </dt>
+                  <dd>{description}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
+      </div>
+    </Modal>
+  );
+}

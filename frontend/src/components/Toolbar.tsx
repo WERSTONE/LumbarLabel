@@ -1,0 +1,295 @@
+import { VERTEBRAE, type Vertebra } from '../api/types';
+import type { LabelMode } from '../state';
+import { Dropdown } from './Dropdown';
+import { Icon } from './Icons';
+
+interface ToolbarProps {
+  hasFrame: boolean;
+  vertebra: Vertebra;
+  onSelectVertebra: (vertebra: Vertebra) => void;
+  templateSet: Set<string>;
+  recordedSet: Set<string>;
+  candidateActive: boolean;
+  candidateVertebra: Vertebra | null;
+  hasTemplate: boolean;
+  canSaveDraft: boolean;
+  canConfirm: boolean;
+  canDelete: boolean;
+  canMissing: boolean;
+  canFlip: boolean;
+  busy: string | null;
+  onPlaceTemplate: () => void;
+  onCancelCandidate: () => void;
+  onFlip: () => void;
+  invert: boolean;
+  overlay: boolean;
+  crosshair: boolean;
+  labelMode: LabelMode;
+  onToggleInvert: () => void;
+  onToggleOverlay: () => void;
+  onToggleCrosshair: () => void;
+  onLabelModeChange: (mode: LabelMode) => void;
+  zoom: number;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onFit: () => void;
+  onActualSize: () => void;
+  onSaveDraft: () => void;
+  onConfirm: () => void;
+  onDelete: () => void;
+  onMissing: () => void;
+}
+
+const LABEL_OPTIONS = [
+  { value: 'full', label: '标签 · 完整' },
+  { value: 'compact', label: '标签 · 简洁' },
+  { value: 'off', label: '标签 · 隐藏' },
+];
+
+export function Toolbar({
+  hasFrame,
+  vertebra,
+  onSelectVertebra,
+  templateSet,
+  recordedSet,
+  candidateActive,
+  candidateVertebra,
+  hasTemplate,
+  canSaveDraft,
+  canConfirm,
+  canDelete,
+  canMissing,
+  canFlip,
+  busy,
+  onPlaceTemplate,
+  onCancelCandidate,
+  onFlip,
+  invert,
+  overlay,
+  crosshair,
+  labelMode,
+  onToggleInvert,
+  onToggleOverlay,
+  onToggleCrosshair,
+  onLabelModeChange,
+  zoom,
+  onZoomIn,
+  onZoomOut,
+  onFit,
+  onActualSize,
+  onSaveDraft,
+  onConfirm,
+  onDelete,
+  onMissing,
+}: ToolbarProps) {
+  const locked = Boolean(busy);
+
+  return (
+    <div className="toolbar" role="toolbar" aria-label="标注工具栏">
+      <div className="tool-group vertebra-group" role="group" aria-label="活动椎体">
+        {VERTEBRAE.map((level, index) => {
+          const isActive = level === vertebra;
+          const hasTpl = templateSet.has(level);
+          const recorded = recordedSet.has(level);
+          const disabled = candidateActive && candidateVertebra !== null && candidateVertebra !== level;
+          return (
+            <button
+              key={level}
+              type="button"
+              className={`seg-btn ${isActive ? 'is-active' : ''}`}
+              aria-pressed={isActive}
+              disabled={disabled}
+              title={`${level}（${index + 1}）${hasTpl ? ' · 有模板' : ' · 无模板'}${
+                recorded ? ' · 本帧已记录' : ''
+              }`}
+              onClick={() => onSelectVertebra(level)}
+            >
+              <span className="seg-label">{level}</span>
+              <span className="seg-dots" aria-hidden="true">
+                {hasTpl ? <span className="seg-dot seg-dot-template" /> : null}
+                {recorded ? <span className="seg-dot seg-dot-recorded" /> : null}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <span className="tool-divider" aria-hidden="true" />
+
+      <div className="tool-group" role="group" aria-label="模板放置">
+        {candidateActive ? (
+          <>
+            <button
+              type="button"
+              className="btn btn-accent-soft"
+              disabled={locked}
+              title="取消当前放置/调整（Esc）"
+              onClick={onCancelCandidate}
+            >
+              <Icon name="x" size={14} />
+              <span className="btn-label">取消</span>
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="btn"
+            disabled={!hasFrame || !hasTemplate || locked}
+            title={hasTemplate ? '放置模板（T），再单击定位中心' : '当前椎体还没有模板'}
+            onClick={onPlaceTemplate}
+          >
+            <Icon name="template" size={15} />
+            <span className="btn-label">放置模板</span>
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn icon-btn"
+          disabled={!canFlip || locked}
+          aria-label="反转方向"
+          title="反转方向（F）"
+          onClick={onFlip}
+        >
+          <Icon name="flip" size={15} />
+        </button>
+      </div>
+
+      <span className="tool-divider" aria-hidden="true" />
+
+      <div className="tool-group" role="group" aria-label="视图">
+        <button
+          type="button"
+          className={`btn icon-btn ${invert ? 'is-active' : ''}`}
+          aria-pressed={invert}
+          disabled={!hasFrame}
+          aria-label="反色显示"
+          title="反色显示（I）"
+          onClick={onToggleInvert}
+        >
+          <Icon name="contrast" size={15} />
+        </button>
+        <button
+          type="button"
+          className={`btn icon-btn ${overlay ? 'is-active' : ''}`}
+          aria-pressed={overlay}
+          aria-label="显示已有标注"
+          title="显示/隐藏已有标注（H）"
+          onClick={onToggleOverlay}
+        >
+          <Icon name={overlay ? 'eye' : 'eyeOff'} size={15} />
+        </button>
+        <button
+          type="button"
+          className={`btn icon-btn ${crosshair ? 'is-active' : ''}`}
+          aria-pressed={crosshair}
+          aria-label="十字参考线"
+          title="十字参考线（G）"
+          onClick={onToggleCrosshair}
+        >
+          <Icon name="crosshair" size={15} />
+        </button>
+        <Dropdown
+          value={labelMode}
+          options={LABEL_OPTIONS}
+          onChange={(value) => onLabelModeChange(value as LabelMode)}
+          ariaLabel="轮廓标签密度"
+          className="toolbar-dropdown"
+          size="sm"
+          title="轮廓标签密度"
+        />
+      </div>
+
+      <span className="tool-divider" aria-hidden="true" />
+
+      <div className="tool-group zoom-group" role="group" aria-label="缩放">
+        <button
+          type="button"
+          className="btn icon-btn"
+          disabled={!hasFrame}
+          aria-label="缩小"
+          title="缩小"
+          onClick={onZoomOut}
+        >
+          <Icon name="minus" size={14} />
+        </button>
+        <span className="zoom-readout" aria-live="off" title="当前缩放">
+          {hasFrame && zoom > 0 ? `${Math.round(zoom * 100)}%` : '—'}
+        </span>
+        <button
+          type="button"
+          className="btn icon-btn"
+          disabled={!hasFrame}
+          aria-label="放大"
+          title="放大"
+          onClick={onZoomIn}
+        >
+          <Icon name="plus" size={14} />
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={!hasFrame}
+          title="适合窗口（Ctrl+0）"
+          onClick={onFit}
+        >
+          <Icon name="fit" size={15} />
+          <span className="btn-label">适合</span>
+        </button>
+        <button
+          type="button"
+          className="btn btn-11"
+          disabled={!hasFrame}
+          title="原始像素比例（Ctrl+1）"
+          onClick={onActualSize}
+        >
+          1:1
+        </button>
+      </div>
+
+      <div className="toolbar-spacer" />
+
+      <div className="tool-group actions-group" role="group" aria-label="标注操作">
+        <button
+          type="button"
+          className="btn"
+          disabled={!canSaveDraft || locked}
+          title="保存草稿（不确认）"
+          onClick={onSaveDraft}
+        >
+          <Icon name="save" size={15} />
+          <span className="btn-label">保存草稿</span>
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={!canConfirm || locked}
+          title="确认（Enter）"
+          onClick={onConfirm}
+        >
+          <Icon name="check" size={15} />
+          <span className="btn-label">确认</span>
+        </button>
+        <button
+          type="button"
+          className="btn icon-btn"
+          disabled={!canMissing || locked}
+          aria-label="标记缺失"
+          title="标记/修改缺失（M）"
+          onClick={onMissing}
+        >
+          <Icon name="target" size={15} />
+        </button>
+        <button
+          type="button"
+          className="btn icon-btn btn-danger-ghost"
+          disabled={!canDelete || locked}
+          aria-label="删除选中标注"
+          title="删除选中标注（Delete）"
+          onClick={onDelete}
+        >
+          <Icon name="trash" size={15} />
+        </button>
+      </div>
+    </div>
+  );
+}
