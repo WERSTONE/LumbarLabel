@@ -71,6 +71,9 @@ class CanvasState:
     show_vertices: bool = False
     close_hint: bool = False
     show_measurements: bool = True
+    label_mode: str = "compact"  # full | compact | off
+    display_filter: str = "all"  # all | draft | confirmed
+    only_selected: bool = False
     guides: list[tuple[float, float, float, float, str]] = field(default_factory=list)
     ghost: np.ndarray | None = None
     ghost_label: str = ""
@@ -232,13 +235,20 @@ class OverlayItem(QGraphicsItem):
         if st.show_measurements:
             for vertebra, measurement in st.measurements.items():
                 selected = vertebra == st.selected
+                state = getattr(measurement, "review_state", "confirmed")
+                if st.display_filter == "draft" and state == "confirmed":
+                    continue
+                if st.display_filter == "confirmed" and state != "confirmed":
+                    continue
+                if st.only_selected and st.selected is not None and not selected:
+                    continue
                 color = C_SELECTED if selected else C_MEASURE
                 if selected:
                     painter.setPen(self._pen(color, 6.0))
                     painter.setOpacity(0.18)
                     painter.drawPolygon(self._polygon(measurement.contour))
                     painter.setOpacity(1.0)
-                painter.setPen(self._pen(color, 2.0))
+                painter.setPen(self._pen(color, 2.4 if selected else 1.7))
                 painter.drawPolygon(self._polygon(measurement.contour))
                 self._draw_cross(painter, measurement.centroid, color)
                 direction_missing = (
@@ -253,13 +263,24 @@ class OverlayItem(QGraphicsItem):
                         measurement.area_px2,
                         color,
                     )
-                if direction_missing:
+                if st.label_mode == "off":
+                    label = None
+                elif not selected and st.label_mode == "compact":
+                    label = vertebra
+                elif direction_missing:
                     label = f"{vertebra}  方向缺失"
                 else:
                     label = f"{vertebra}  {measurement.angle_deg:+.1f}°"
                     if measurement.transform is not None:
                         label += f"  ×{measurement.transform.lam:.3f}"
-                self._draw_text(painter, self._label_point(measurement.contour), label, color)
+                if label is not None:
+                    self._draw_text(
+                        painter,
+                        self._label_point(measurement.contour),
+                        label,
+                        color,
+                        size_px=13 if selected or st.label_mode == "full" else 11,
+                    )
 
         if st.closed_contour is not None:
             painter.setPen(self._pen(C_DRAFT, 2.0))
@@ -491,6 +512,7 @@ class CanvasView(QGraphicsView):
         self._hover_scene: QPointF | None = None
 
         self._build_mode_badge()
+        self.mode_badge.hide()
         self._build_zoom_panel()
         self._build_empty_state()
         self.zoom_panel.setVisible(False)
@@ -614,6 +636,7 @@ class CanvasView(QGraphicsView):
         self._image_size = (0, 0)
         self._hover_scene = None
         self.zoom_panel.setVisible(False)
+        self.mode_badge.hide()
         self.empty_state.show()
         self.empty_state.raise_()
 
@@ -655,14 +678,33 @@ class CanvasView(QGraphicsView):
         else:
             self.setCursor(Qt.ArrowCursor)
 
-    def set_mode_badge(self, text: str, color: str) -> None:
+    def set_mode_badge(self, text: str, color: str, visible: bool = True) -> None:
         self._mode_color = color
         self.mode_badge.setText(text)
         self.mode_badge.setStyleSheet(
             f"QLabel#ModeBadge {{ border-color: {color}; color: {color}; }}"
         )
         self.mode_badge.adjustSize()
+        self.mode_badge.setVisible(bool(visible))
+        if visible:
+            self.mode_badge.raise_()
         self._position_overlays()
+
+    def set_label_mode(self, mode: str) -> None:
+        if mode not in ("full", "compact", "off"):
+            mode = "compact"
+        self.overlay.state.label_mode = mode
+        self.overlay.update()
+
+    def set_display_filter(self, mode: str) -> None:
+        if mode not in ("all", "draft", "confirmed"):
+            mode = "all"
+        self.overlay.state.display_filter = mode
+        self.overlay.update()
+
+    def set_only_selected(self, enabled: bool) -> None:
+        self.overlay.state.only_selected = bool(enabled)
+        self.overlay.update()
 
     def set_crosshair(self, enabled: bool) -> None:
         self.show_crosshair = bool(enabled)

@@ -51,27 +51,27 @@ D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.mcp_server
 | `list_templates` | 列出某椎体的全部模板变体（版本、来源、角度、面积、质心、bbox） |
 | `get_frame_context` | 当前帧尺寸、已有标注/缺失、全部模板摘要、之前最近若干已标注帧 |
 | `render_template` | 渲染单个模板轮廓预览 |
-| `render_frame` | 渲染增强后的帧（自动反相+对比度增强+CLAHE可选+坐标网格），叠加已有标注和候选模板位置，支持 crop/zoom、候选 bbox 自动反推参数 |
+| `render_frame` | 渲染增强后的帧（自动反相+对比度增强+CLAHE可选+坐标网格），叠加已有标注和候选模板位置，支持 crop/zoom、bbox/quad/endplate_points 自动反推参数 |
 | `render_vertebra` | **单椎体视觉工作台**：左侧模板轮廓预览，右侧局部高倍裁剪（候选轮廓 25% padding）+ 候选/质心/方向箭头/原图坐标网格 + 当前参数与已有标注状态；返回单张合成图 + 元数据 |
 | `adjust_candidate` | 对标准候选做相对微调：`dx/dy/scale_factor/rotate_deg`，返回调整后的候选与 deltas（不写盘） |
 | `get_annotation_guide` | 返回完整可读的视觉标注 system prompt/checklist（纯文本），任何客户端可主动获取 |
-| `save_draft` | 把单个候选参数保存为**草稿**（`review_state="draft"`、`source="llm"`）；支持 `cx/cy/lam/phi_deg` 或 `bbox`；默认拒绝覆盖已确认记录 |
-| `save_drafts` | 批量保存多个候选，一次事务只写一次 JSON；候选同样支持 bbox；重复椎体/已确认冲突会报错；不自动确认 |
+| `save_draft` | 把单个候选保存为**草稿**（`review_state="draft"`、`source="llm"`）；支持标准参数、`bbox`、`quad` 或 `endplate_points`（四选一）；默认拒绝覆盖已确认记录 |
+| `save_drafts` | 批量保存多个候选，一次事务只写一次 JSON；每个候选同样支持标准参数/bbox/quad/endplate_points；重复椎体/已确认冲突会报错；不自动确认 |
 | `mark_missing` | 标记某椎体缺失/出视野（带原因与备注）；写入 `review_state="draft"`、`source="llm"`；默认拒绝覆盖已确认记录 |
 | `track_from_previous` | 从最近的前/后已标注帧做局部相似变换跟踪，返回候选与 NCC 置信度（不写盘） |
 | `get_qc_issues` | 扫描可疑标注 |
 
-### 候选参数（标准参数或视觉 bbox 二选一）
+### 候选参数（标准参数 / bbox / quad / endplate_points 四选一）
 
 标准参数：
 
 ```json
 {
   "vertebra": "L3",
-  "cx": 262.6,
-  "cy": 535.8,
-  "lam": 0.351,
-  "phi_deg": 11.6,
+  "cx": 300.0,
+  "cy": 520.0,
+  "lam": 0.42,
+  "phi_deg": 12.5,
   "sign": -1,
   "template_version": 1
 }
@@ -82,8 +82,8 @@ D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.mcp_server
 ```json
 {
   "vertebra": "L3",
-  "bbox": [210, 490, 330, 590],
-  "endplate_angle_deg": 11.6,
+  "bbox": [220, 470, 360, 590],
+  "endplate_angle_deg": 12.5,
   "sign": -1,
   "template_version": 1
 }
@@ -100,6 +100,16 @@ bbox 自动反推公式（`candidate_from_bbox` / `_resolve_candidate` 统一实
   `render_frame` 的 `meta["candidates"]`、`save_drafts` 的 `results[*]` 与 `render_vertebra` 的 `meta["candidate"]` 中；
   渲染与保存均使用解析后的最终参数
 
+quad 候选：`{"vertebra":"L3","quad":[[x,y],[x,y],[x,y],[x,y]],"endplate_angle_deg":12.5}`，四角顺序
+`[上-前, 上-后, 下-后, 下-前]`；由上下边估计终板方向，端板对齐框拟合 `lam`。
+
+上终板两端点候选（角度/尺度精修推荐）：
+`{"vertebra":"L3","endplate_points":[[x1,y1],[x2,y2]],"template_version":1,"template_source":"高剂量X线/R01.jpg"}`。
+两点是目标椎体**上终板可见的左右两端点**（顺序可反）。服务端用模板 endplate 弧端点弦长比求 `lam`、
+直线角差求 `phi_deg`，并按模板质心相对弦中点的偏移反推 `cx/cy`。`render_vertebra(..., focus_endplate=True, grid_step=10)`
+会用橙色上终板线 + A/B 端点放大检查。不要在同一候选里混用标准参数与 bbox/quad/endplate_points；
+`save_draft` 与 `save_drafts` 均支持以上四种模式。
+
 通用说明：
 
 - 坐标是原图像素：x 向右，y 向下；角度单位为度
@@ -114,7 +124,7 @@ bbox 自动反推公式（`candidate_from_bbox` / `_resolve_candidate` 统一实
 
 ```json
 adjust_candidate(
-  candidate={"vertebra": "L3", "cx": 262.6, "cy": 535.8, "lam": 0.351, "phi_deg": 11.6},
+  candidate={"vertebra": "L3", "cx": 300.0, "cy": 520.0, "lam": 0.42, "phi_deg": 12.5},
   dx=4, dy=-2, scale_factor=1.03, rotate_deg=-2
 )
 ```
@@ -127,8 +137,8 @@ adjust_candidate(
 
 ```json
 render_vertebra(
-  subject="0001", series="低剂量X线序列", frame="f0233.jpg", vertebra="L3",
-  candidate={"bbox": [210, 490, 330, 590], "endplate_angle_deg": 11.6},
+  subject="S01", series="低剂量X线序列", frame="f0100.jpg", vertebra="L3",
+  candidate={"bbox": [220, 470, 360, 590], "endplate_angle_deg": 12.5},
   zoom=3, grid_step=25, show_existing=True
 )
 ```
@@ -153,19 +163,26 @@ render_vertebra(
 5. 对整组候选调用 `save_drafts(subject, series, frame, candidates=[...])`
 6. 回到桌面端人工确认（草稿 -> confirmed）
 
-### B. 首次标注 / 跟踪失效 / 需要 VLM 直接视觉标注
+### B. 首次标注 / 跟踪失效 / 需要 VLM 直接视觉标注（多轮闭环）
 
-1. `get_frame_context(subject, series, frame)` + `list_templates(subject)` / `render_template(...)`
-   确认图像大小、模板变体（version/source/角度/面积/bbox）和已有标注
-2. 需要整帧概览时 `render_frame(..., show_existing=False, grid=True)`；需要局部精调时用
-   `render_vertebra(..., vertebra=..., candidate=..., zoom=3, grid_step=25)` 单椎体工作台
-3. 用 `bbox: [x0,y0,x1,y1]` + 可选 `endplate_angle_deg` 表达目标椎体，或直接用 `cx/cy/lam/phi_deg`
-4. 看图逐项核对：轮廓落在椎体上、前/后/上/下缘贴合、质心在椎体内、与相邻椎体大小协调、终板方向合理
-5. 不满足时用 `adjust_candidate(candidate, dx=..., dy=..., scale_factor=..., rotate_deg=...)`
-   小步微调（或修正 bbox），**每一轮都重新 render 并重新看图**，通常 2–3 轮
-6. 验收通过后 `save_drafts(...)` / `save_draft(...)`（始终是 draft）
-7. 无法看到/遮挡/模糊/终板不可见时 `mark_missing(...)`；不确定时报告 unsure，不要强行保存
-8. 回到桌面端人工确认（F5 刷新外部写入）
+1. `get_annotation_guide()` + `get_frame_context(..., include_annotations=False/True 按是否盲测)` +
+   `list_templates` / `render_template` / `render_template_atlas`：确认图像尺寸、模板变体和 version/source。
+2. **先层级、后轮廓**：`render_frame(..., grid=True)` 看整帧增强图（低剂量可对比 temporal_window 8 与 0/3–5，
+   denoise 开关）；用 `render_landmarks` 画 S1/L5/L4/L3/L2/L1 候选中心，确认 S1→L5 相邻、五节完整、无 T12/L1 错位、
+   中心沿弯曲链；再逐点核对标记确实落在椎体主体内。层级不清时不要保存精修轮廓。
+3. **给每节初值**：用 `bbox` / `quad` / `endplate_points` 或粗略 `cx/cy/lam/phi_deg`；有可靠种子时可用
+   `propose_chain_from_seed(s)` 生成粗链作参照。整帧用 `render_frame(candidates=..., auto_crop=True)`，
+   局部用 `render_vertebra(..., zoom=3, grid_step=10–25)` 单椎体工作台（必要时 `focus_endplate=True`）。
+4. **逐轮观察→微调→重渲染**：每次依据最新渲染图指出具体可见差异，再用
+   `adjust_candidate(candidate, dx=..., dy=..., scale_factor=..., rotate_deg=...)` 做小幅调整，或修正
+   bbox/quad/endplate_points；**每轮必须重新 render 并重新看图**。`render_candidate_sweep` 只用于生成假设，
+   `edge_score` 区分度弱，二者都不能单独充当自动验收。
+5. **停止 / 继续 / 弃权**：有明确可描述的误差且下一小步能改善时继续；连续两轮无改善应重查层级/模板/可见性；
+   轮廓贴合主体四周皮质、质心在主体内、相邻顺序/间距/曲率合理、终板方向合理且看过最新图后，
+   调用 `save_draft` / `save_drafts` 保存 **draft**（始终由桌面端人工确认）。
+   确实出视野/遮挡/模糊/终板不可见/模板失败时用 `mark_missing(reason=...)`；证据不足时报告 unsure/needs_review，
+   不要把 6 节强行补齐。
+6. 回到桌面端人工确认（F5 刷新外部写入）。
 
 ### 使用 `track_from_previous` 时
 
@@ -177,30 +194,35 @@ render_vertebra(
 ## 推荐的 System Prompt 示例（可直接复制给 Claude / GPT / Qwen-VL 等）
 
 ```text
-你是 LumbarLabel 的视觉标注助手，通过 MCP 工具在腰椎 X 光片上标注椎体轮廓。
+你是 LumbarLabel 的视觉标注助手，通过 MCP 工具在腰椎 X 光片上标注椎体轮廓，并只写入 draft 供人工确认。
 
-坐标与变换：
-- 坐标均为原图像素，x 向右、y 向下；角度单位为度。
-- 测量变换 p' = (cx, cy) + lam * R(phi_deg) * (p - template.centroid)；
-  cx/cy 是目标椎体中心，lam 是相对模板的线性缩放，phi_deg 是相对模板的旋转；
-  目标终板角 = wrap(template.endplate.angle_deg + phi_deg)，sign 只影响方向箭头朝向。
-- 可用标准候选 {vertebra, cx, cy, lam, phi_deg}，也可用视觉框
-  {vertebra, bbox:[x0,y0,x1,y1], endplate_angle_deg}（由工具自动反推标准参数，二者不要混用）。
-- 相对微调优先用 adjust_candidate(candidate, dx, dy, scale_factor, rotate_deg)。
+几何语义：
+- 原图像素坐标（x 右、y 下），角度单位度；p' = (cx, cy) + lam * R(phi_deg) * (p - template.centroid)。
+- cx/cy 是模板质心落点（目标椎体主体中心）；lam 是相对所选模板的线性缩放；phi_deg 是相对模板基础角的旋转。
+- 目标绝对终板角 = wrap(template.endplate.angle_deg + phi_deg)；sign 只控制方向箭头，不改变轮廓/终板角。
+- 多模板变体必须显式 template_version + template_source；不要跨模板复用 lam 或照搬 atlas 源图坐标/角度。
 
-工作流程：
-1. 先调用 get_annotation_guide，再 get_frame_context / list_templates / render_template 确认上下文和模板。
-2. 用 render_frame 看整帧或 render_vertebra 看单椎体高倍工作台（推荐），根据看到的结构提出 bbox 或参数候选。
-3. 每一轮都必须重新查看最新渲染图，逐项核对：轮廓是否落在目标椎体上；前/后/上/下缘是否贴合骨皮质；
-   质心是否在椎体内；与相邻椎体大小是否协调；终板方向/箭头是否合理。
-4. 不满足用 adjust_candidate 小步微调并重新 render，直到满足验收标准。
-5. 验收后 save_drafts / save_draft 保存草稿（永远只是 draft），由桌面端人工确认。
-6. 看不到/遮挡/模糊/终板不可见/模板失败用 mark_missing 并给出原因；看不清或低置信时明确报告 unsure，不要强行保存。
-7. 除非用户明确要求，不要传 overwrite_confirmed=True；不要盲猜，不要凭空复用上一轮结论。
-8. 使用 track_from_previous 时检查 trusted / low_confidence / untracked，可疑项必须视觉核对，untracked 必须视觉标注。
+候选与微调：
+- 候选四选一：标准参数 {vertebra,cx,cy,lam,phi_deg}；bbox:[x0,y0,x1,y1]；
+  quad:[[x,y]×4]（顺序上-前、上-后、下-后、下-前）；endplate_points:[[x1,y1],[x2,y2]]（上终板两端点）。
+  不要混用；单条 save_draft 与批量 save_drafts 均支持这四种模式。
+- 先查看最新渲染图，再用 adjust_candidate(candidate, dx, dy, scale_factor, rotate_deg) 做小幅相对微调并重新渲染。
+
+多轮工作流程：
+1. 先调用 get_annotation_guide() 阅读分椎体解剖示例；get_frame_context()/list_templates/render_template 确认模板。
+2. 先从 S1 向上建立 L5…L1 层级与弯曲脊柱曲线，用 render_frame + render_landmarks 验证（T12 不是 L1）；
+   再给每节初值，用 render_vertebra 查看单椎体高倍工作台。
+3. 每轮只根据最新图中具体可见证据小幅调整（平移/旋转/缩放或端点），随后重新渲染同一椎体并对照。
+   render_candidate_sweep 只是假设对比，edge_score 只是弱诊断，不能当作自动验收。
+4. 通过标准：轮廓完整贴合椎体主体四周皮质（不含椎间盘/椎间孔/后方附件/软组织），质心在主体内，
+   相邻节段大小/间距/顺序/弯曲链合理，终板方向与可见皮质一致，模板版本正确，且确实看过最新渲染图。
+   满足后 save_draft/save_drafts 保存草稿。继续多轮直到满足；若两轮同向调整无改善则停止重查。
+5. 看不清/遮挡/模糊/终板不可见/模板失败时 mark_missing 并给出原因；证据不足时报告 unsure，不要猜测补齐。
+6. 盲测时 include_annotations=False 且 show_existing=False；不要读取 GT/标注文件。
+7. 除非用户明确要求，不要传 overwrite_confirmed=True；永远不自动确认。
 ```
 
-`mcp_server.py` 里的 `instructions` 已内置上述要点，`get_annotation_guide` 工具返回完整版 checklist。
+`mcp_server.py` 里的 `instructions` 与 `get_annotation_guide` 使用同一套流程；后者包含完整分椎体教学示例和逐轮检查清单。
 
 
 ## 跟踪可靠性与分段策略（实测结论）
@@ -235,14 +257,15 @@ render_vertebra(
 - 默认拒绝静默覆盖已确认的人工标注；只有显式传 `overwrite_confirmed=True` 才会覆盖
 - 模板选择同时支持 `template_version` 和 `template_source`；模板版本在同一椎体内全局递增且唯一
 
-## 候选输入：bbox / quad / 标准参数
+## 候选输入：标准参数 / bbox / quad / endplate_points
 
-- 标准参数：`{vertebra, cx, cy, lam, phi_deg, sign?, template_version?, template_source?}`
-- bbox：`{vertebra, bbox:[x0,y0,x1,y1], endplate_angle_deg?, ...}`，按旋转模板外接框最小二乘求 `lam`
-- quad：`{vertebra, quad:[[x,y],[x,y],[x,y],[x,y]], endplate_angle_deg?, ...}`，四角顺序 `[上-前, 上-后, 下-后, 下-前]`；由上下边估计终板方向、按端板对齐框求 `lam`
-- `endplate_angle_deg` 也可与 `cx/cy/lam` 组合代替 `phi_deg`
-- 同一椎体存在多模板变体时必须显式提供 `template_version` + `template_source`，否则报错并列出可用变体
-- 模板预览/渲染元数据会返回完整模板信息（面积、线性尺寸、源图尺寸、source_image、坐标参考系）；模板 centroid/bbox 是**源图坐标系**，不能直接当目标帧 cx/cy
+- 标准参数：`{vertebra, cx, cy, lam, phi_deg, sign?, template_version?, template_source?}`；也可用 `endplate_angle_deg` 代替 `phi_deg`（二者不能同时给）。
+- bbox：`{vertebra, bbox:[x0,y0,x1,y1], endplate_angle_deg?, ...}`，按旋转模板外接框最小二乘求 `lam`。**注意：省略 `endplate_angle_deg` 时会默认 `phi_deg=0`（沿用模板基础角）；需要按当前帧终板旋转时必须显式给出 `endplate_angle_deg`，或改用 `quad`/`endplate_points`。**
+- quad：`{vertebra, quad:[[x,y],[x,y],[x,y],[x,y]], endplate_angle_deg?, ...}`，四角顺序 `[上-前, 上-后, 下-后, 下-前]`；由上下边估计终板方向、按端板对齐框求 `lam`。
+- endplate_points：`{vertebra, endplate_points:[[x1,y1],[x2,y2]], template_version?, template_source?}`，上终板两端点反推 `lam/phi/cx/cy`。
+- 同一候选只能选一种模式；同一椎体存在多模板变体时必须显式提供 `template_version` + `template_source`，否则报错并列出可用变体。
+- 模板预览/渲染元数据会返回完整模板信息（面积、线性尺寸、源图尺寸、source_image、坐标参考系）；模板 centroid/bbox 是**源图坐标系**，不能直接当目标帧 cx/cy。
+- 单条 `save_draft` 与批量 `save_drafts` schema 已统一支持以上四种候选模式；`endplate_angle_deg` 是绝对角，`phi_deg` 是相对模板角。
 
 ## 盲测基线（改进工具前）
 
@@ -275,15 +298,19 @@ render_vertebra(
 
 `render_template_atlas(subject, template_version=1)` 将所选模板轮廓叠加到其源图（如高剂量 R01）上，显示 L1–S1 的形状、角度与相对顺序；仅读取模板、不读帧标注，盲标时也安全。可用于帮助模型判断椎体层级和形状/角度参考。
 
-## 解剖判读提示（低剂量侧位腰椎）
+## 解剖与分椎体教学示例（非单帧答案）
 
-- 椎体是前方的大矩形骨块，上下由终板分隔；后方附件（椎弓根、暗椭圆椎间孔、关节突、棘突）在椎体后侧，不要把后方附件/软组织当作椎体主体。
-- **必须从骶骨/S1 开始向上计数**：S1 是最下方大三角形/融合骨，正上方是 L5（常明显楔形/负倾角），再依次 L4、L3、L2、L1；不要从顶部肋骨/胸椎向下数，T12 容易被误认成 L1 导致整体错一个节段。
-- 画面最下方椎体不一定是 L5（可能包含 S1/骶骨），先对照 `render_template_atlas` 确认 L5 与 S1 形态差异；相邻椎体大小相近、质心沿弯曲的脊柱平滑排列（不是竖直直线）。
-- 每个椎体的终板角度不同，通常 L1 较正、L5 明显负倾（屈曲/后伸时整体变化但各节趋势保持）；不要给所有椎体同一个 `phi_deg`。上腰段 L1 在屈曲帧上终板可明显上倾 +20~40°，不要受肺底/肋骨影影响而设平；用 `render_candidate_sweep` 宽角度（-30~+30）比较。
-- 已确定 2–4 个可靠椎体后，可用 `propose_chain_from_seeds` 以这些椎体拟合整链并外推剩余 L1/L5 初始位置，再 sweep 角度/尺度并微调。
-- `render_template_atlas(subject, template_version=1)` 可看高剂量源图上的 L1–S1 参考形态与相对角度（仅形态参考，不可照搬坐标/lam）。
-- 低剂量图像默认 `denoise=True`；如仍难辨认，使用整帧增强/粗网格定位大结构，再对单个椎体工作台精调，避免在噪声局部图上臆测。
+- 椎体主体是前方较大矩形/梯形骨块，由上/下终板和前后骨皮质围成；椎间盘是相邻终板之间的暗带；后方附件（椎弓根、关节突、椎板、棘突）与暗椭圆椎间孔在主体后方；肋骨/膈肌影在上腰段重叠；软组织/肠气不是皮质。模板只包主体，不包椎间盘、椎间孔或后方附件。
+- **必须从骶骨/S1 开始向上计数**：S1（融合/三角形骶骨）→ 正上方 L5 → L4 → L3 → L2 → L1；不要从顶部肋骨/T12 向下数，T12 常带肋骨，最易造成整链错一节。画面最下方可见骨块可能是骶骨而非 L5。
+- 相邻椎体大小相近，质心沿弯曲的腰椎链排列（不是竖直直线）；每个椎体的绝对终板角不同并随姿势改变。不要硬编码固定角度、像素坐标或形状比例；具体帧需用整帧概览 + 单椎体工作台观察。
+- 分椎体要点（完整教学例与合成 bbox/端点示例见 `get_annotation_guide()`）：
+  - S1：骶骨/骶骨岬锚点，常模糊；不可辨时按证据标 missing 或仅作锚点，不伪造轮廓。
+  - L5：紧邻 S1 上方、常楔形、近髂嵴；确认 L5 下方是 S1 而非把骶骨当 L5。
+  - L4/L3：中腰段主体较大、近矩形，适合作为可靠种子；仍要核对四周皮质与弯曲链。
+  - L2：上腰段过渡区，注意肋骨/膈肌重叠与相邻椎间隙。
+  - L1：最易与 T12 混淆且常受肺底/肋骨遮挡；先确认 L1 与 L2 相邻并排除 T12；看不清时换视图、局部放大或弃权，不强行给高置信坐标。
+- `render_template_atlas(subject, template_version=1)` 可看模板源图上的 L1–S1 形状/顺序，仅作形态参考，禁止照搬坐标/lam/角度。
+- 层级校验用 `render_landmarks` 画 S1/L5..L1 中心点，但该工具只画点、只校验输入顺序，不证明点落在正确椎体上；必须继续用 render_frame/render_vertebra 对主体皮质逐点核对。
 
 ## 低剂量多帧时域平均
 
@@ -309,4 +336,9 @@ render_vertebra(
 
 ## 层级锚点校验 `render_landmarks`
 
-在标上终板端点之前，先用 `render_landmarks(subject, series, frame, landmarks=[{"label":"S1","x":..,"y":..}, {"label":"L5",...}, ...])` 把判定的 S1/L5/L4/L3/L2/L1 中心点画在时域平均增强图上，确认 S1 在 L5 下方、L5 紧邻 S1、无漏椎/多椎（尤其不要把 T12 当 L1），再进入网格/上终板端点标注。该工具盲测安全（只画输入点，不读帧标注）。
+在标上终板端点之前，先用 `render_landmarks(subject, series, frame, landmarks=[{"label":"S1","x":..,"y":..}, {"label":"L5",...}, ...])` 把判定的 S1/L5/L4/L3/L2/L1 中心点画在时域平均增强图上，确认 S1 在 L5 下方、L5 紧邻 S1、无漏椎/多椎（尤其不要把 T12 当 L1），再进入网格/上终板端点标注。该工具盲测安全（只画输入点，不读帧标注）；它只验证顺序与计数，不验证点是否位于正确椎体主体内，仍需局部高倍图核对。
+
+
+## 多轮提示词对照实验（本轮）
+
+固定模型 `gpt-6-astra`、模板 v1/R01、输入帧与评估口径，对比原 guide 与当前精简多轮 guide；输出先锁定再解封参考。完整方法与结果见 `scripts/llm_visual_multiturn_eval_report.md`，锁定后的逐项指标 JSON 见 `scripts/llm_visual_multiturn_eval_results.json`。复现脚本：`scripts/llm_visual_multiturn_eval.py`（`run` 阶段只读干净副本且不接触 GT，`evaluate` 阶段才读取参考）。本轮实验显示提示词改进可改善层级锚定与 S1 弃权，但尚未稳定改善视觉落盘精度；bbox 默认 `phi_deg=0` 是已观察到的高风险接口行为。

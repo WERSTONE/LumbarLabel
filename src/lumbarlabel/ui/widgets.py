@@ -224,9 +224,36 @@ class FilmstripDelegate(QStyledItemDelegate):
     IMAGE_INSET = 3
     IMAGE_WIDTH = 72
     IMAGE_HEIGHT = 86
+    CELL_WIDTH = 84
+    CELL_HEIGHT = 116
+
+    def __init__(self, parent=None, compact: bool = False) -> None:
+        super().__init__(parent)
+        self.compact = bool(compact)
+        self.image_inset = 3
+        self.image_width = 72
+        self.image_height = 86
+        self.cell_width = 84
+        self.cell_height = 116
+        self.set_compact(self.compact)
+
+    def set_compact(self, compact: bool) -> None:
+        self.compact = bool(compact)
+        if self.compact:
+            self.image_inset = 2
+            self.image_width = 56
+            self.image_height = 66
+            self.cell_width = 66
+            self.cell_height = 88
+        else:
+            self.image_inset = self.IMAGE_INSET
+            self.image_width = self.IMAGE_WIDTH
+            self.image_height = self.IMAGE_HEIGHT
+            self.cell_width = self.CELL_WIDTH
+            self.cell_height = self.CELL_HEIGHT
 
     def sizeHint(self, option, index):  # noqa: N802
-        return QSize(84, 116)
+        return QSize(self.cell_width, self.cell_height)
 
     def paint(self, painter, option, index) -> None:
         painter.save()
@@ -239,10 +266,10 @@ class FilmstripDelegate(QStyledItemDelegate):
             painter.setBrush(background)
             painter.drawRoundedRect(cell.adjusted(1, 1, -1, -1), 7, 7)
         image = QRectF(
-            cell.left() + self.IMAGE_INSET,
-            cell.top() + self.IMAGE_INSET,
-            self.IMAGE_WIDTH,
-            self.IMAGE_HEIGHT,
+            cell.left() + self.image_inset,
+            cell.top() + self.image_inset,
+            self.image_width,
+            self.image_height,
         )
         icon = index.data(Qt.DecorationRole)
         if isinstance(icon, QIcon):
@@ -284,11 +311,11 @@ class FilmstripDelegate(QStyledItemDelegate):
         if branches:
             height = 5 if selected else 3
             y = cell.bottom() - height
-            segment = max(1.0, self.IMAGE_WIDTH / len(branches))
+            segment = max(1.0, self.image_width / len(branches))
             for position, (color, _label) in enumerate(branches):
                 x = image.left() + position * segment
                 width = (
-                    self.IMAGE_WIDTH - position * segment
+                    self.image_width - position * segment
                     if position == len(branches) - 1
                     else segment
                 )
@@ -309,15 +336,28 @@ class FilmstripBranchStrip(QWidget):
         self._images: list[Path] = []
         self._branches: list[Branch] = []
         self._current = -1
+        self._collapsed = False
         self.setMouseTracking(True)
+
+    def set_collapsed(self, collapsed: bool) -> None:
+        self._collapsed = bool(collapsed)
+        self.setVisible(bool(self._branches) and not self._collapsed)
+        self.setFixedHeight(
+            0
+            if (not self._branches or self._collapsed)
+            else 4 + len(self._branches) * self.ROW_HEIGHT
+        )
+        self.update()
 
     def set_data(self, images, branches, current: Path | None) -> None:
         self._images = list(images)
         self._branches = list(branches)
         self._current = self._images.index(current) if current in self._images else -1
-        self.setVisible(bool(self._branches))
+        self.setVisible(bool(self._branches) and not self._collapsed)
         self.setFixedHeight(
-            0 if not self._branches else 4 + len(self._branches) * self.ROW_HEIGHT
+            0
+            if (not self._branches or self._collapsed)
+            else 4 + len(self._branches) * self.ROW_HEIGHT
         )
         self.update()
 
@@ -329,9 +369,10 @@ class FilmstripBranchStrip(QWidget):
         cell = self._list.visualItemRect(item)
         if cell.isNull():
             return None
+        delegate = self._list.itemDelegate()
         offset = self._list.x() + self._list.viewport().x() - self.x()
-        left = float(cell.left() + offset + FilmstripDelegate.IMAGE_INSET)
-        width = float(FilmstripDelegate.IMAGE_WIDTH)
+        left = float(cell.left() + offset + getattr(delegate, "image_inset", FilmstripDelegate.IMAGE_INSET))
+        width = float(getattr(delegate, "image_width", FilmstripDelegate.IMAGE_WIDTH))
         return left, left + width
 
     def paintEvent(self, event) -> None:  # noqa: N802
@@ -694,6 +735,14 @@ class Filmstrip(QWidget):
         self.branch_overview.setVisible(False)
         self.branch_overview.setMenu(QMenu(self.branch_overview))
         header.addWidget(self.branch_overview)
+        self.branch_toggle = QToolButton()
+        self.branch_toggle.setObjectName("BranchButton")
+        self.branch_toggle.setText("分支栏")
+        self.branch_toggle.setCheckable(True)
+        self.branch_toggle.setChecked(True)
+        self.branch_toggle.setToolTip("折叠/展开胶片下方的分支条")
+        self.branch_toggle.setVisible(False)
+        header.addWidget(self.branch_toggle)
         header.addStretch(1)
         self.count_label = QLabel("0 / 0")
         self.count_label.setObjectName("Faint")
@@ -715,7 +764,8 @@ class Filmstrip(QWidget):
         self.list.setSpacing(4)
         self.list.setIconSize(QSize(72, 86))
         self.list.setGridSize(QSize(84, 116))
-        self.list.setItemDelegate(FilmstripDelegate(self.list))
+        self._delegate = FilmstripDelegate(self.list)
+        self.list.setItemDelegate(self._delegate)
         self.list.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         root.addWidget(self.list, 1)
@@ -733,6 +783,8 @@ class Filmstrip(QWidget):
         self._series_key: tuple | None = None
         self._syncing = False
         self._branch_mode = False
+        self._compact = False
+        self._branch_collapsed = False
         self._thumb_cache: dict[tuple, QPixmap] = {}
         self._drag_anchor: int | None = None
         self._drag_active = False
@@ -744,6 +796,7 @@ class Filmstrip(QWidget):
         self.branch_button.toggled.connect(self._set_branch_mode)
         self.branch_apply.clicked.connect(self.branchRequested.emit)
         self.branch_strip.branchActivated.connect(self._on_branch_double_clicked)
+        self.branch_toggle.toggled.connect(self._set_branch_collapsed)
         self.set_series("", [], None, set(), set(), set())
 
     def _set_branch_mode(self, enabled: bool) -> None:
@@ -801,10 +854,39 @@ class Filmstrip(QWidget):
         self._update_branch_apply()
 
     def _sync_height(self) -> None:
-        strip_height = self.branch_strip.height() if self.branch_strip.isVisible() else 0
-        self.setFixedHeight(184 + strip_height)
+        strip_height = (
+            self.branch_strip.height() if not self.branch_strip.isHidden() else 0
+        )
+        base = 132 if self._compact else 184
+        self.setFixedHeight(base + strip_height)
+
+    def set_compact(self, compact: bool) -> None:
+        self._compact = bool(compact)
+        self._delegate.set_compact(self._compact)
+        if self._compact:
+            self.list.setSpacing(2)
+            self.list.setIconSize(QSize(56, 66))
+            self.list.setGridSize(QSize(66, 88))
+        else:
+            self.list.setSpacing(4)
+            self.list.setIconSize(QSize(72, 86))
+            self.list.setGridSize(QSize(84, 116))
+        self._sync_height()
+        self.update()
+
+    def _set_branch_collapsed(self, checked: bool) -> None:
+        self._branch_collapsed = not bool(checked)
+        self.branch_toggle.setText(
+            "展开分支" if self._branch_collapsed else "分支栏"
+        )
+        self.branch_strip.set_collapsed(self._branch_collapsed)
+        self._sync_height()
+
+    def set_branch_collapsed(self, collapsed: bool) -> None:
+        self.branch_toggle.setChecked(not bool(collapsed))
 
     def _update_branch_overview(self) -> None:
+        self.branch_toggle.setVisible(bool(self._branches))
         menu = self.branch_overview.menu()
         menu.clear()
         for branch in self._branches:

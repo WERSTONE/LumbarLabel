@@ -223,3 +223,127 @@ def test_ai_missing_draft_is_marked_and_accepted(tmp_path: Path, qapp):
         window.close()
         window.deleteLater()
         qapp.processEvents()
+
+
+def test_idle_mode_badge_hides_on_canvas_and_active_mode_shows(tmp_path: Path, qapp):
+    root, _image_path = _setup_subject(tmp_path)
+    window = _window(tmp_path)
+    try:
+        window.open_subject(root)
+        window.show()
+        qapp.processEvents()
+        assert window.controller is not None
+        assert not window.view.mode_badge.isVisible()
+        window.controller.mode = Mode.CONTOUR
+        window.controller._push()
+        qapp.processEvents()
+        assert window.view.mode_badge.isVisible()
+        assert "绘制椎体轮廓" in window.view.mode_badge.text()
+        window.controller.mode = Mode.IDLE
+        window.controller._push()
+        qapp.processEvents()
+        assert not window.view.mode_badge.isVisible()
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
+def test_label_density_and_display_filters_update_canvas_state(tmp_path: Path, qapp):
+    root, _image_path = _setup_subject(tmp_path)
+    window = _window(tmp_path)
+    try:
+        window.open_subject(root)
+        qapp.processEvents()
+        assert window.view.overlay.state.label_mode == "compact"
+        window._set_label_mode("full")
+        assert window.view.overlay.state.label_mode == "full"
+        assert window.label_actions["full"].isChecked()
+        window._set_label_mode("off")
+        assert window.view.overlay.state.label_mode == "off"
+        window._set_display_filter("draft")
+        assert window.view.overlay.state.display_filter == "draft"
+        assert window.filter_actions["draft"].isChecked()
+        window.only_selected_action.setChecked(True)
+        assert window.view.overlay.state.only_selected is True
+        window._set_display_filter("confirmed")
+        assert window.view.overlay.state.display_filter == "confirmed"
+        window._set_label_mode("compact")
+        window._set_display_filter("all")
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
+def test_measurement_template_is_distinct_from_active_template(tmp_path: Path, qapp):
+    from lumbarlabel.core.models import Template
+
+    root, image_path = _setup_subject(tmp_path)
+    session = Session(root)
+    session.open_image(image_path, 160, 120)
+    template = Template.build(
+        "L3", [[20, 20], [45, 20], [45, 45], [20, 45]], [0, 1], "high_dose/f1.jpg", sign=-1
+    )
+    session.save_template(template)
+    measurement = session.frame.vertebrae["L3"]
+    measurement.template_version = 2
+    measurement.template_source = "high_dose/f2.jpg"
+    session.save_frame()
+    window = _window(tmp_path)
+    try:
+        window.open_subject(root)
+        window.show()
+        qapp.processEvents()
+        item = _tree_item(window, "L3")
+        assert item is not None
+        assert item.text(3) == "v2≠"
+        assert "测量模板：v2" in item.toolTip(3)
+        assert "活动模板：v1" in item.toolTip(3)
+        assert "不一致" in item.toolTip(3)
+        window.controller.select_measurement("L3")
+        qapp.processEvents()
+        label = window.measurement_template_label.text()
+        assert "L3 测量模板：v2" in label
+        assert "f2.jpg" in label
+        assert "活动模板 v1 不同" in label
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
+def test_filmstrip_compact_and_branch_collapse_reduce_height(tmp_path: Path, qapp):
+    from lumbarlabel.core.series import Branch
+    from lumbarlabel.ui.widgets import Filmstrip
+
+    p1 = tmp_path / "f0001.jpg"
+    p2 = tmp_path / "f0002.jpg"
+    _write_image(p1)
+    _write_image(p2)
+    strip = Filmstrip()
+    try:
+        branch = Branch(
+            action="flexion", phase="outbound", start="f0001", end="f0002"
+        )
+        strip.set_series(
+            "low_dose", [p1, p2], p1, set(), set(), set(), branches=[branch]
+        )
+        assert not strip.branch_toggle.isHidden()
+        full_with_branch = strip.height()
+        assert full_with_branch > 184
+        strip.branch_toggle.setChecked(False)
+        assert strip.branch_strip.isHidden()
+        assert strip.height() == 184
+        strip.set_compact(True)
+        assert strip.height() == 132
+        assert strip.list.iconSize().width() < 72
+        strip.branch_toggle.setChecked(True)
+        assert not strip.branch_strip.isHidden()
+        assert strip.height() > 132
+        strip.set_compact(False)
+        assert strip.height() > 184
+    finally:
+        strip.close()
+        strip.deleteLater()
+        qapp.processEvents()

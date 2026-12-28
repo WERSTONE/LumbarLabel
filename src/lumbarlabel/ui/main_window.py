@@ -80,6 +80,16 @@ class MainWindow(QMainWindow):
             "true",
             "1",
         )
+        self.label_mode = str(self.settings.value("label_mode", "compact") or "compact")
+        if self.label_mode not in ("full", "compact", "off"):
+            self.label_mode = "compact"
+        self.display_filter = str(self.settings.value("display_filter", "all") or "all")
+        if self.display_filter not in ("all", "draft", "confirmed"):
+            self.display_filter = "all"
+        self.only_selected = False
+        self.compact_filmstrip = str(
+            self.settings.value("filmstrip_compact", "false")
+        ).lower() in ("true", "1")
 
         self.session: Session | None = None
         self.controller: Controller | None = None
@@ -307,9 +317,40 @@ class MainWindow(QMainWindow):
         view_menu.addAction("原始比例 1:1", lambda: self.view.reset_zoom())
         view_menu.addSeparator()
         view_menu.addAction("显示/隐藏标注", self.toggle_overlay)
+        self.label_actions = {}
+        label_menu = view_menu.addMenu("轮廓标签")
+        for mode, label in (
+            ("full", "完整读数"),
+            ("compact", "仅编号/选中完整（默认）"),
+            ("off", "隐藏标签"),
+        ):
+            action = label_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(mode == self.label_mode)
+            action.triggered.connect(
+                lambda _checked=False, value=mode: self._set_label_mode(value)
+            )
+            self.label_actions[mode] = action
+        self.only_selected_action = view_menu.addAction("隐藏未选中标注")
+        self.only_selected_action.setCheckable(True)
+        self.only_selected_action.toggled.connect(self._set_only_selected)
+        filter_menu = view_menu.addMenu("显示筛选")
+        self.filter_actions = {}
+        for mode, label in (("all", "全部"), ("draft", "仅草稿"), ("confirmed", "仅已确认")):
+            action = filter_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(mode == self.display_filter)
+            action.triggered.connect(
+                lambda _checked=False, value=mode: self._set_display_filter(value)
+            )
+            self.filter_actions[mode] = action
         view_menu.addAction("反色", self.toggle_invert)
         view_menu.addAction("十字参考线", self.toggle_crosshair)
         view_menu.addAction("胶片条", lambda: self.tb_film.toggle())
+        self.compact_film_action = view_menu.addAction("紧凑胶片")
+        self.compact_film_action.setCheckable(True)
+        self.compact_film_action.setChecked(self.compact_filmstrip)
+        self.compact_film_action.toggled.connect(self._set_compact_filmstrip)
         view_menu.addAction("可疑帧检查…", self.check_suspicious)
         self.onion_action = view_menu.addAction("洋葱皮")
         self.onion_action.setCheckable(True)
@@ -495,7 +536,7 @@ class MainWindow(QMainWindow):
         layout.setSpacing(8)
 
         # template card -----------------------------------------------------
-        template_card = Card("椎体模板")
+        template_card = Card("活动模板")
         self.vertebra_chip = QLabel("L3")
         self.vertebra_chip.setObjectName("Chip")
         template_card.add_header_widget(self.vertebra_chip)
@@ -576,7 +617,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(template_card)
 
         # measurement card --------------------------------------------------
-        measurement_card = Card("当前帧")
+        measurement_card = Card("当前帧测量")
         measurement_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.measurement_chip = QLabel("0 个")
         self.measurement_chip.setObjectName("Chip")
@@ -589,8 +630,8 @@ class MainWindow(QMainWindow):
         self.btn_accept_ai.setVisible(False)
         measurement_card.add_header_widget(self.btn_accept_ai)
         self.measurement_tree = QTreeWidget()
-        self.measurement_tree.setColumnCount(3)
-        self.measurement_tree.setHeaderLabels(["椎体", "角度", "缩放"])
+        self.measurement_tree.setColumnCount(4)
+        self.measurement_tree.setHeaderLabels(["椎体", "角度", "缩放", "模板"])
         self.measurement_tree.setRootIsDecorated(False)
         self.measurement_tree.setAlternatingRowColors(True)
         self.measurement_tree.setUniformRowHeights(True)
@@ -599,12 +640,20 @@ class MainWindow(QMainWindow):
         self.measurement_tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         mheader = self.measurement_tree.header()
         mheader.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        mheader.setSectionResizeMode(1, QHeaderView.Stretch)
-        mheader.setSectionResizeMode(2, QHeaderView.Stretch)
+        mheader.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        mheader.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        mheader.setSectionResizeMode(3, QHeaderView.Stretch)
         measurement_card.body.addWidget(self.measurement_tree, 1)
         self.frame_summary = QLabel("")
         self.frame_summary.setObjectName("Faint")
         self.frame_summary.setWordWrap(True)
+        self.measurement_template_label = QLabel("—")
+        self.measurement_template_label.setObjectName("Faint")
+        self.measurement_template_label.setWordWrap(True)
+        self.measurement_template_label.setToolTip(
+            "当前选中椎体的测量模板版本/来源与状态；上方模板卡是活动模板"
+        )
+        measurement_card.body.addWidget(self.measurement_template_label)
         measurement_card.body.addWidget(self.frame_summary)
         row = QHBoxLayout()
         row.setSpacing(6)
@@ -834,6 +883,52 @@ class MainWindow(QMainWindow):
     def toggle_crosshair(self) -> None:
         self.tb_crosshair.setChecked(not self.tb_crosshair.isChecked())
 
+    def _set_label_mode(self, mode: str) -> None:
+        if mode not in ("full", "compact", "off"):
+            mode = "compact"
+        self.label_mode = mode
+        for key, action in getattr(self, "label_actions", {}).items():
+            action.blockSignals(True)
+            action.setChecked(key == mode)
+            action.blockSignals(False)
+        self.view.set_label_mode(mode)
+        self.settings.setValue("label_mode", mode)
+        self.show_message(
+            {"full": "轮廓标签：完整读数", "compact": "轮廓标签：仅编号（选中椎体显示完整读数）", "off": "轮廓标签：隐藏"}[mode]
+        )
+
+    def _set_display_filter(self, mode: str) -> None:
+        if mode not in ("all", "draft", "confirmed"):
+            mode = "all"
+        self.display_filter = mode
+        for key, action in getattr(self, "filter_actions", {}).items():
+            action.blockSignals(True)
+            action.setChecked(key == mode)
+            action.blockSignals(False)
+        self.view.set_display_filter(mode)
+        self.settings.setValue("display_filter", mode)
+        self.show_message(
+            {"all": "显示全部标注", "draft": "仅显示草稿标注", "confirmed": "仅显示已确认标注"}[mode]
+        )
+        if self.controller is not None:
+            self.controller._push()
+
+    def _set_only_selected(self, enabled: bool) -> None:
+        self.only_selected = bool(enabled)
+        self.view.set_only_selected(self.only_selected)
+        if self.controller is not None:
+            self.controller._push()
+
+    def _set_compact_filmstrip(self, enabled: bool) -> None:
+        self.compact_filmstrip = bool(enabled)
+        if hasattr(self, "compact_film_action"):
+            self.compact_film_action.blockSignals(True)
+            self.compact_film_action.setChecked(self.compact_filmstrip)
+            self.compact_film_action.blockSignals(False)
+        self.filmstrip.set_compact(self.compact_filmstrip)
+        self.settings.setValue("filmstrip_compact", "true" if self.compact_filmstrip else "false")
+        self._position_toast()
+
     def _set_anterior_side(self, left: bool) -> None:
         self.anterior_side = "left" if left else "right"
         self.settings.setValue("anterior_side", self.anterior_side)
@@ -922,7 +1017,10 @@ class MainWindow(QMainWindow):
         if mode.value == self._mode_key:
             return
         self._mode_key = mode.value
-        self.view.set_mode_badge(text, color)
+        # Keep the idle "browse" hint out of the image canvas; the toolbar and
+        # status bar already communicate the idle state. Active modes still
+        # show a compact badge above the image.
+        self.view.set_mode_badge(text, color, visible=mode.value != "idle")
 
     def update_readout(self, preview, measurement=None) -> None:
         if preview is not None:
@@ -1692,10 +1790,38 @@ class MainWindow(QMainWindow):
                 direction_missing = measurement.direction_status != "measured"
                 angle_text = "方向缺失" if direction_missing else f"{measurement.angle_deg:+.1f}°"
                 display_level = f"{level}·AI" if is_ai else level
-                item = QTreeWidgetItem([display_level, angle_text, f"×{lam:.3f}"])
+                tpl_version = int(measurement.template_version)
+                tpl_source = measurement.template_source or ""
+                item = QTreeWidgetItem(
+                    [display_level, angle_text, f"×{lam:.3f}", f"v{tpl_version}"]
+                )
                 item.setData(0, Qt.UserRole, level)
                 item.setTextAlignment(1, Qt.AlignCenter)
                 item.setTextAlignment(2, Qt.AlignCenter)
+                item.setTextAlignment(3, Qt.AlignCenter)
+                active_tpl = self.session.template(level)
+                active_differs = bool(
+                    active_tpl is not None
+                    and (
+                        int(active_tpl.version) != tpl_version
+                        or active_tpl.source_image != tpl_source
+                    )
+                )
+                state_label = "已确认" if not is_draft else ("AI草稿" if is_ai else "草稿")
+                tpl_tip = (
+                    f"测量模板：v{tpl_version} · {Path(tpl_source).name if tpl_source else '未知来源'}"
+                    f" · {state_label}"
+                )
+                if active_tpl is not None:
+                    tpl_tip += (
+                        f"\n活动模板：v{active_tpl.version} · "
+                        f"{Path(active_tpl.source_image).name}"
+                    )
+                if active_differs:
+                    tpl_tip += "\n注意：测量模板与活动模板不一致"
+                    item.setForeground(3, QColor(COLORS["orange"]))
+                    item.setText(3, f"v{tpl_version}≠")
+                item.setToolTip(3, tpl_tip)
                 if is_draft:
                     if is_ai:
                         item.setToolTip(0, "AI 草稿（由 MCP/LLM 生成，待人工确认）")
@@ -1723,7 +1849,7 @@ class MainWindow(QMainWindow):
                     ai_draft_count += 1
                 reason = reason_labels.get(record.reason, record.reason)
                 display_level = f"{level}·AI" if missing_ai else level
-                item = QTreeWidgetItem([display_level, "缺失", reason])
+                item = QTreeWidgetItem([display_level, "缺失", reason, ""])
                 item.setData(0, Qt.UserRole, level)
                 item.setData(1, Qt.UserRole, "missing")
                 if missing_draft:
@@ -1734,7 +1860,7 @@ class MainWindow(QMainWindow):
                 elif missing_ai:
                     item.setToolTip(0, "AI 缺失记录（已确认）")
                 item.setToolTip(1, record.note or reason)
-                for column in range(3):
+                for column in range(4):
                     item.setForeground(column, QColor(COLORS["muted"]))
                 if missing_draft:
                     item.setForeground(0, QColor(COLORS["yellow"]))
@@ -1775,6 +1901,50 @@ class MainWindow(QMainWindow):
         has_template = self.session.template(vertebra) is not None
         selected_measurement = frame.vertebrae.get(self.controller.selected)
         selected_missing = frame.missing.get(self.controller.selected)
+        if selected_measurement is not None:
+            level = selected_measurement.vertebra
+            tpl_ver = int(selected_measurement.template_version)
+            tpl_src = selected_measurement.template_source or ""
+            is_draft = selected_measurement.review_state != "confirmed"
+            is_ai = str(selected_measurement.source).lower().startswith("llm")
+            state = "已确认" if not is_draft else ("AI草稿" if is_ai else "草稿")
+            active_tpl = self.session.template(level)
+            mismatch = bool(
+                active_tpl is not None
+                and (
+                    int(active_tpl.version) != tpl_ver
+                    or active_tpl.source_image != tpl_src
+                )
+            )
+            text = (
+                f"{level} 测量模板：v{tpl_ver} · "
+                f"{Path(tpl_src).name if tpl_src else '未知来源'} · {state}"
+            )
+            if mismatch and active_tpl is not None:
+                text += f"（活动模板 v{active_tpl.version} 不同）"
+                self.measurement_template_label.setStyleSheet(
+                    f"color:{COLORS['orange']}; font-size:10px;"
+                )
+            else:
+                self.measurement_template_label.setStyleSheet(
+                    f"color:{COLORS['muted']}; font-size:10px;"
+                )
+            self.measurement_template_label.setText(text)
+        elif selected_missing is not None:
+            state = "已确认" if selected_missing.review_state == "confirmed" else "草稿"
+            self.measurement_template_label.setText(
+                f"{selected_missing.vertebra} 缺失记录：{selected_missing.reason} · {state}"
+            )
+            self.measurement_template_label.setStyleSheet(
+                f"color:{COLORS['muted']}; font-size:10px;"
+            )
+        else:
+            self.measurement_template_label.setText(
+                "选中椎体无测量；上方卡片显示当前活动模板"
+            )
+            self.measurement_template_label.setStyleSheet(
+                f"color:{COLORS['faint']}; font-size:10px;"
+            )
         has_measurement = selected_measurement is not None
         has_draft = (
             (has_measurement and selected_measurement.review_state != "confirmed")
@@ -2211,6 +2381,10 @@ class MainWindow(QMainWindow):
         self.tb_crosshair.setChecked(crosshair)
         self.tb_crosshair.blockSignals(False)
         self.view.set_crosshair(crosshair)
+        self.view.set_label_mode(self.label_mode)
+        self.view.set_display_filter(self.display_filter)
+        self.view.set_only_selected(self.only_selected)
+        self.filmstrip.set_compact(self.compact_filmstrip)
         self._position_toast()
 
     def _save_state(self) -> None:
@@ -2218,6 +2392,11 @@ class MainWindow(QMainWindow):
         self.settings.setValue("splitter", self.splitter.sizes())
         self.settings.setValue("filmstrip", "true" if self.tb_film.isChecked() else "false")
         self.settings.setValue("crosshair", "true" if self.tb_crosshair.isChecked() else "false")
+        self.settings.setValue("label_mode", self.label_mode)
+        self.settings.setValue("display_filter", self.display_filter)
+        self.settings.setValue(
+            "filmstrip_compact", "true" if self.compact_filmstrip else "false"
+        )
 
     def _show_help(self) -> None:
         QMessageBox.information(

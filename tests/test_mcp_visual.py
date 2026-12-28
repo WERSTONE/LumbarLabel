@@ -894,3 +894,55 @@ def test_render_landmarks_draws_markers_and_metadata(tmp_path: Path):
 
     names = {tool.name for tool in mcp_server.server._tool_manager.list_tools()}
     assert "render_landmarks" in names
+
+
+def test_single_save_draft_accepts_quad_and_endplate_points(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    _save_template(root)
+    quad = [[60, 40], [160, 40], [160, 160], [60, 160]]
+    saved_quad = mcp_ops.save_draft(
+        str(root),
+        "low_dose",
+        "f0001",
+        "L3",
+        quad=quad,
+        template_version=1,
+    )
+    assert saved_quad["input_mode"] == "quad"
+    assert saved_quad["cx"] == pytest.approx(110.0)
+    assert saved_quad["cy"] == pytest.approx(100.0)
+    assert saved_quad["lam"] == pytest.approx(2.0)
+    assert saved_quad["review_state"] == "draft"
+
+    saved_ep = mcp_ops.save_draft(
+        str(root),
+        "low_dose",
+        "f0002",
+        "L3",
+        endplate_points=[[60, 40], [160, 40]],
+        template_version=1,
+    )
+    assert saved_ep["input_mode"] == "endplate_points"
+    assert saved_ep["review_state"] == "draft"
+    # Endpoint mode resolves a positive lam and finite transform.
+    assert saved_ep["lam"] > 0
+    assert math.isfinite(saved_ep["cx"]) and math.isfinite(saved_ep["cy"])
+
+    with pytest.raises(ValueError, match="only one"):
+        mcp_ops.save_draft(
+            str(root),
+            "low_dose",
+            "f0001",
+            "L3",
+            quad=quad,
+            endplate_points=[[60, 40], [160, 40]],
+        )
+    with pytest.raises(ValueError, match="not both"):
+        mcp_ops.save_draft(
+            str(root),
+            "low_dose",
+            "f0001",
+            "L3",
+            quad=quad,
+            cx=110.0,
+        )

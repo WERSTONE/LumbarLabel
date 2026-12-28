@@ -381,3 +381,110 @@ def test_track_guard_stops_on_scale_anomaly(tmp_path: Path, monkeypatch):
     assert result["candidates"] == []
     assert result["untracked"][0]["vertebra"] == "L3"
     assert "tracking anomaly" in result["untracked"][0]["reason"]
+
+
+def test_show_existing_false_has_no_image_metadata_or_header_leak(tmp_path: Path):
+    import json
+
+    root = _make_subject(tmp_path)
+    session, template = _save_template(root)
+    images = _low_images(root)
+    image = images[0]
+    candidate = {"vertebra": "L3", "quad": [[60, 40], [140, 40], [140, 110], [60, 110]]}
+    clean_frame_img = tmp_path / "clean_frame.png"
+    clean_ws_img = tmp_path / "clean_ws.png"
+    mcp_ops.render_frame(
+        str(root),
+        "low_dose",
+        image.name,
+        candidates=[candidate],
+        show_existing=False,
+        grid=False,
+        output_path=str(clean_frame_img),
+    )
+    mcp_ops.render_vertebra(
+        str(root),
+        "low_dose",
+        image.name,
+        "L3",
+        candidate=candidate,
+        grid=False,
+        show_existing=False,
+        output_path=str(clean_ws_img),
+    )
+
+    # Add a confirmed current-frame annotation, a draft missing record, and
+    # an adjacent annotated frame; none may leak in blind rendering.
+    session.open_image(image, 160, 120)
+    session.add_measurement(_confirmed_measurement(template, cx=90, cy=70))
+    session.mark_missing(
+        MissingRecord(
+            vertebra="L4",
+            reason="blurred",
+            review_state="confirmed",
+            source="human",
+        )
+    )
+    session.open_image(images[1], 160, 120)
+    session.add_measurement(_confirmed_measurement(template, cx=91, cy=71))
+
+    hidden_frame_img = tmp_path / "hidden_frame.png"
+    meta = mcp_ops.render_frame(
+        str(root),
+        "low_dose",
+        image.name,
+        candidates=[candidate],
+        show_existing=False,
+        grid=False,
+        output_path=str(hidden_frame_img),
+    )
+    assert np.array_equal(
+        np.asarray(Image.open(clean_frame_img)), np.asarray(Image.open(hidden_frame_img))
+    )
+    serialized = json.dumps(meta, ensure_ascii=False)
+    assert "confirmed" not in serialized
+    assert "draft" not in serialized
+    assert "missing L4" not in serialized
+    assert "blurred" not in serialized
+    assert meta["frame_status"] == "hidden"
+    assert meta["missing"] == {}
+    assert meta["notes"] == []
+    assert [o["label"] for o in meta["overlays"]] == ["L3"]
+
+    hidden_ws_img = tmp_path / "hidden_ws.png"
+    ws_meta = mcp_ops.render_vertebra(
+        str(root),
+        "low_dose",
+        image.name,
+        "L3",
+        candidate=candidate,
+        grid=False,
+        show_existing=False,
+        output_path=str(hidden_ws_img),
+    )
+    assert np.array_equal(
+        np.asarray(Image.open(clean_ws_img)), np.asarray(Image.open(hidden_ws_img))
+    )
+    assert ws_meta["frame_status"] == "hidden"
+    assert ws_meta["existing"] is None
+    assert ws_meta["existing_hidden"] is True
+    assert ws_meta["missing"] == {}
+    assert ws_meta["header_lines"][0].endswith("| existing=hidden")
+    header_text = "\n".join(ws_meta["header_lines"])
+    assert "existing=confirmed" not in header_text
+    assert "source=human" not in header_text
+    assert "source=llm" not in header_text
+    assert "L4" not in header_text
+    assert "blurred" not in header_text
+
+    hidden_ctx = mcp_ops.get_frame_context(
+        str(root), "low_dose", image.name, include_annotations=False
+    )
+    ctx_text = json.dumps(hidden_ctx, ensure_ascii=False)
+    assert hidden_ctx["frame_status"] == "hidden"
+    assert hidden_ctx["annotations"] == {}
+    assert hidden_ctx["missing"] == {}
+    assert hidden_ctx["previous_annotated_frames"] == []
+    assert hidden_ctx["next_annotated_frames"] == []
+    assert "90.0" not in ctx_text
+    assert "confirmed" not in ctx_text

@@ -1,0 +1,1066 @@
+[
+  {
+    "run_dir": "C:\\Users\\35297\\AppData\\Local\\Temp\\lumbar_multiturn_eval_clean_gpt\\runs\\baseline_f0001",
+    "condition": "baseline",
+    "model": "gpt-6-astra",
+    "frame": "f0001.jpg",
+    "series": "低剂量X线序列",
+    "subject": "0001",
+    "locked_predictions_sha256": "d254aeadfcac2684a2aa100e6bd4fa93a9b372ddf4f9b2243e4d8ab80bb034dd",
+    "final_overlay_sha256": "5ae972afc0b53bc2afae69296c93ab142bc8a00b16c10eba6ea3c6baab518ba3",
+    "rows": {
+      "L3": {
+        "reference_present": true,
+        "predicted": false,
+        "predicted_missing_record": false,
+        "abstained": true,
+        "reference_cx": 484.816,
+        "reference_cy": 339.41,
+        "reference_lam": 1.0,
+        "reference_angle_deg": 12.562,
+        "reference_template_version": 2,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "abstain_reason": "not_saved"
+      }
+    },
+    "level_metrics": {
+      "all_reference_levels": {
+        "reference_present_count": 1,
+        "predicted_on_ref_count": 0,
+        "abstention_count": 1,
+        "abstention_rate": 1.0,
+        "level_correct_count": 0,
+        "level_correct_rate_among_predicted": null,
+        "mean_centroid_error_px": null,
+        "mean_abs_dx_px": null,
+        "mean_abs_dy_px": null,
+        "mean_angle_error_deg": null,
+        "mean_lambda_abs_rel_error_pct": null,
+        "mean_iou": null,
+        "min_iou": null,
+        "edge_score_pred_mean": null,
+        "edge_score_ref_mean": null,
+        "reference_missing_records": {},
+        "predictions_on_reference_missing": {},
+        "level_correct_present": {
+          "L3": false
+        }
+      },
+      "L1_only": null,
+      "L5_only": null,
+      "L2_L5": {
+        "predicted_count": 0,
+        "mean_iou": null,
+        "mean_centroid_error_px": null
+      }
+    },
+    "reference_geometry_sanity": {
+      "L3": {
+        "reproducible": true,
+        "iou_against_reference_contour": 1.0,
+        "template_version": 2,
+        "template_source": ""
+      }
+    },
+    "cost": {
+      "turns": 18,
+      "action_counts": {
+        "get_frame_context": 1,
+        "render_template_atlas": 1,
+        "render_grid": 2,
+        "render_landmarks": 1,
+        "render_vertebra": 7,
+        "adjust_candidate": 3,
+        "propose_chain_from_seed": 1,
+        "render_frame": 1,
+        "finish_annotation": 1
+      },
+      "usage_total": {
+        "prompt_tokens": 247697,
+        "completion_tokens": 3342,
+        "total_tokens": 251039
+      },
+      "api_calls": 18,
+      "total_api_latency_sec": 137.045,
+      "wall_time_sec": 140.276,
+      "images_seen": 12
+    },
+    "notes": "Blind review used the fixed v1 template. The proposed chain and individual candidates were not sufficiently supported by clear visual cortical fits, so no drafts were saved.",
+    "unsure": {
+      "L1": "Candidate contour/endplate alignment remains unverified against clear cortical boundaries; abstaining from saving.",
+      "L2": "Rendered candidate does not provide a sufficiently clear fit to the vertebral cortex; abstaining from saving.",
+      "L3": "Rendered contour fit is uncertain against the visible body margins; abstaining from saving.",
+      "L4": "No individually verified contour/endplate candidate; abstaining from saving.",
+      "L5": "No individually verified contour/endplate candidate; abstaining from saving.",
+      "S1": "Hierarchy was only approximated; no reliable S1 contour/endplate candidate was verified."
+    }
+  },
+  {
+    "run_dir": "C:\\Users\\35297\\AppData\\Local\\Temp\\lumbar_multiturn_eval_clean_gpt\\runs\\baseline_f0002",
+    "condition": "baseline",
+    "model": "gpt-6-astra",
+    "frame": "f0002.jpg",
+    "series": "低剂量X线序列",
+    "subject": "0001",
+    "locked_predictions_sha256": "69797337d5c82e13a0ee64cef710c0dc918969194b4452019f8ae4ad7fdb46a2",
+    "final_overlay_sha256": "bdfe0bc8649eeb6375f9604d27e5a850dbde07fedfb8ec2a3171595d5fdce946",
+    "rows": {
+      "L3": {
+        "reference_present": true,
+        "predicted": false,
+        "predicted_missing_record": false,
+        "abstained": true,
+        "reference_cx": 487.564,
+        "reference_cy": 340.862,
+        "reference_lam": 1.0,
+        "reference_angle_deg": 9.363,
+        "reference_template_version": 3,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "abstain_reason": "not_saved"
+      }
+    },
+    "level_metrics": {
+      "all_reference_levels": {
+        "reference_present_count": 1,
+        "predicted_on_ref_count": 0,
+        "abstention_count": 1,
+        "abstention_rate": 1.0,
+        "level_correct_count": 0,
+        "level_correct_rate_among_predicted": null,
+        "mean_centroid_error_px": null,
+        "mean_abs_dx_px": null,
+        "mean_abs_dy_px": null,
+        "mean_angle_error_deg": null,
+        "mean_lambda_abs_rel_error_pct": null,
+        "mean_iou": null,
+        "min_iou": null,
+        "edge_score_pred_mean": null,
+        "edge_score_ref_mean": null,
+        "reference_missing_records": {},
+        "predictions_on_reference_missing": {},
+        "level_correct_present": {
+          "L3": false
+        }
+      },
+      "L1_only": null,
+      "L5_only": null,
+      "L2_L5": {
+        "predicted_count": 0,
+        "mean_iou": null,
+        "mean_centroid_error_px": null
+      }
+    },
+    "reference_geometry_sanity": {
+      "L3": {
+        "reproducible": true,
+        "iou_against_reference_contour": 1.0,
+        "template_version": 3,
+        "template_source": ""
+      }
+    },
+    "cost": {
+      "turns": 16,
+      "action_counts": {
+        "get_frame_context": 1,
+        "render_template_atlas": 1,
+        "render_grid": 3,
+        "render_frame": 1,
+        "render_landmarks": 1,
+        "render_vertebra": 4,
+        "render_candidate_sweep": 2,
+        "adjust_candidate": 1,
+        "propose_chain_from_seed": 1,
+        "finish_annotation": 1
+      },
+      "usage_total": {
+        "prompt_tokens": 212950,
+        "completion_tokens": 2403,
+        "total_tokens": 215353
+      },
+      "api_calls": 16,
+      "total_api_latency_sec": 113.435,
+      "wall_time_sec": 116.899,
+      "images_seen": 10
+    },
+    "notes": "No drafts saved. The available rendered crops did not provide sufficient confidence to certify complete vertebral contours and endplate angles. Human review recommended.",
+    "unsure": {
+      "L1": "Proposed chain contour/endplate placement appears uncertain on the rendered crop; no reliable evidence for adjustment.",
+      "L2": "Candidate contour does not reliably match visible cortex; abstained rather than save.",
+      "L3": "Candidate contour/endplate fit remains uncertain after inspection; abstained rather than save.",
+      "L4": "Chain proposal not independently rendered and verified.",
+      "L5": "Chain proposal not independently rendered and verified.",
+      "S1": "Hierarchy anchor was approximate and not adequately verified."
+    }
+  },
+  {
+    "run_dir": "C:\\Users\\35297\\AppData\\Local\\Temp\\lumbar_multiturn_eval_clean_gpt\\runs\\baseline_f0233",
+    "condition": "baseline",
+    "model": "gpt-6-astra",
+    "frame": "f0233.jpg",
+    "series": "低剂量X线序列",
+    "subject": "0001",
+    "locked_predictions_sha256": "79d4b95514eaacc91a52af73856cf3698dc6a9aa6a16af7bc1fd11d5da5a5338",
+    "final_overlay_sha256": "ed626c4fc840731c7fcb691a1f344327980680f0116956f388af67820e69f0ad",
+    "rows": {
+      "L1": {
+        "reference_present": true,
+        "predicted": true,
+        "predicted_missing_record": false,
+        "abstained": false,
+        "reference_cx": 365.002,
+        "reference_cy": 378.938,
+        "reference_lam": 0.33544,
+        "reference_angle_deg": 36.348,
+        "reference_template_version": 1,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "predicted_cx": 317.456,
+        "predicted_cy": 238.786,
+        "predicted_lam": 0.44766,
+        "predicted_angle_deg": 9.981,
+        "edge_score": 0.052225,
+        "centroid_error_px": 147.996,
+        "dx_to_ref_px": 47.546,
+        "dy_to_ref_px": 140.151,
+        "angle_error_deg": 26.367,
+        "lambda_rel_error_pct": 33.455,
+        "lambda_abs_rel_error_pct": 33.455,
+        "iou": 0.0,
+        "level_correct": true,
+        "nearest_reference_level": "L1",
+        "nearest_reference_distance_px": 147.996
+      },
+      "L2": {
+        "reference_present": true,
+        "predicted": true,
+        "predicted_missing_record": false,
+        "abstained": false,
+        "reference_cx": 307.808,
+        "reference_cy": 450.286,
+        "reference_lam": 0.35273,
+        "reference_angle_deg": 27.726,
+        "reference_template_version": 1,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "predicted_cx": 282.457,
+        "predicted_cy": 354.794,
+        "predicted_lam": 0.44766,
+        "predicted_angle_deg": 11.195,
+        "edge_score": 0.060807,
+        "centroid_error_px": 98.8,
+        "dx_to_ref_px": 25.35,
+        "dy_to_ref_px": 95.492,
+        "angle_error_deg": 16.531,
+        "lambda_rel_error_pct": 26.913,
+        "lambda_abs_rel_error_pct": 26.913,
+        "iou": 0.0179,
+        "level_correct": false,
+        "nearest_reference_level": "L1",
+        "nearest_reference_distance_px": 86.003
+      },
+      "L3": {
+        "reference_present": true,
+        "predicted": true,
+        "predicted_missing_record": false,
+        "abstained": false,
+        "reference_cx": 262.605,
+        "reference_cy": 535.845,
+        "reference_lam": 0.35088,
+        "reference_angle_deg": 18.587,
+        "reference_template_version": 1,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "predicted_cx": 247.5,
+        "predicted_cy": 476.5,
+        "predicted_lam": 0.44766,
+        "predicted_angle_deg": 7.001,
+        "edge_score": 0.060171,
+        "centroid_error_px": 61.237,
+        "dx_to_ref_px": 15.105,
+        "dy_to_ref_px": 59.345,
+        "angle_error_deg": 11.586,
+        "lambda_rel_error_pct": 27.584,
+        "lambda_abs_rel_error_pct": 27.584,
+        "iou": 0.1433,
+        "level_correct": true,
+        "nearest_reference_level": "L3",
+        "nearest_reference_distance_px": 61.237
+      },
+      "L4": {
+        "reference_present": true,
+        "predicted": true,
+        "predicted_missing_record": false,
+        "abstained": false,
+        "reference_cx": 240.35,
+        "reference_cy": 625.366,
+        "reference_lam": 0.35266,
+        "reference_angle_deg": 2.187,
+        "reference_template_version": 1,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "predicted_cx": 231.362,
+        "predicted_cy": 602.758,
+        "predicted_lam": 0.44766,
+        "predicted_angle_deg": -1.581,
+        "edge_score": 0.062732,
+        "centroid_error_px": 24.329,
+        "dx_to_ref_px": 8.989,
+        "dy_to_ref_px": 22.608,
+        "angle_error_deg": 3.769,
+        "lambda_rel_error_pct": 26.939,
+        "lambda_abs_rel_error_pct": 26.939,
+        "iou": 0.4635,
+        "level_correct": true,
+        "nearest_reference_level": "L4",
+        "nearest_reference_distance_px": 24.329
+      },
+      "L5": {
+        "reference_present": true,
+        "predicted": true,
+        "predicted_missing_record": false,
+        "abstained": false,
+        "reference_cx": 250.759,
+        "reference_cy": 731.133,
+        "reference_lam": 0.36282,
+        "reference_angle_deg": -14.809,
+        "reference_template_version": 1,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "predicted_cx": 252.101,
+        "predicted_cy": 733.096,
+        "predicted_lam": 0.44766,
+        "predicted_angle_deg": -21.354,
+        "edge_score": 0.076024,
+        "centroid_error_px": 2.378,
+        "dx_to_ref_px": -1.342,
+        "dy_to_ref_px": -1.963,
+        "angle_error_deg": 6.545,
+        "lambda_rel_error_pct": 23.384,
+        "lambda_abs_rel_error_pct": 23.384,
+        "iou": 0.6575,
+        "level_correct": true,
+        "nearest_reference_level": "L5",
+        "nearest_reference_distance_px": 2.378
+      },
+      "S1": {
+        "reference_present": false,
+        "predicted": true,
+        "predicted_missing_record": false,
+        "abstained": false,
+        "predicted_cx": 326.479,
+        "predicted_cy": 833.926,
+        "predicted_lam": 0.44766,
+        "predicted_angle_deg": -46.113,
+        "edge_score": 0.073791,
+        "nearest_reference_level": "L5",
+        "nearest_reference_distance_px": 127.671,
+        "level_correct": false
+      }
+    },
+    "level_metrics": {
+      "all_reference_levels": {
+        "reference_present_count": 5,
+        "predicted_on_ref_count": 5,
+        "abstention_count": 0,
+        "abstention_rate": 0.0,
+        "level_correct_count": 4,
+        "level_correct_rate_among_predicted": 0.8,
+        "mean_centroid_error_px": 66.948,
+        "mean_abs_dx_px": 19.666,
+        "mean_abs_dy_px": 63.912,
+        "mean_angle_error_deg": 12.9596,
+        "mean_lambda_abs_rel_error_pct": 27.655,
+        "mean_iou": 0.2564,
+        "min_iou": 0.0,
+        "edge_score_pred_mean": 0.06239,
+        "edge_score_ref_mean": 0.06603,
+        "reference_missing_records": {
+          "S1": {
+            "reason": "blurred",
+            "position": "missing",
+            "direction": "missing",
+            "note": "",
+            "review_state": "confirmed",
+            "source": "human"
+          }
+        },
+        "predictions_on_reference_missing": {
+          "S1": {
+            "predicted": true,
+            "missing_record": false
+          }
+        },
+        "level_correct_present": {
+          "L1": true,
+          "L2": false,
+          "L3": true,
+          "L4": true,
+          "L5": true
+        }
+      },
+      "L1_only": {
+        "reference_present": true,
+        "predicted": true,
+        "predicted_missing_record": false,
+        "abstained": false,
+        "reference_cx": 365.002,
+        "reference_cy": 378.938,
+        "reference_lam": 0.33544,
+        "reference_angle_deg": 36.348,
+        "reference_template_version": 1,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "predicted_cx": 317.456,
+        "predicted_cy": 238.786,
+        "predicted_lam": 0.44766,
+        "predicted_angle_deg": 9.981,
+        "edge_score": 0.052225,
+        "centroid_error_px": 147.996,
+        "dx_to_ref_px": 47.546,
+        "dy_to_ref_px": 140.151,
+        "angle_error_deg": 26.367,
+        "lambda_rel_error_pct": 33.455,
+        "lambda_abs_rel_error_pct": 33.455,
+        "iou": 0.0,
+        "level_correct": true,
+        "nearest_reference_level": "L1",
+        "nearest_reference_distance_px": 147.996
+      },
+      "L5_only": {
+        "reference_present": true,
+        "predicted": true,
+        "predicted_missing_record": false,
+        "abstained": false,
+        "reference_cx": 250.759,
+        "reference_cy": 731.133,
+        "reference_lam": 0.36282,
+        "reference_angle_deg": -14.809,
+        "reference_template_version": 1,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "predicted_cx": 252.101,
+        "predicted_cy": 733.096,
+        "predicted_lam": 0.44766,
+        "predicted_angle_deg": -21.354,
+        "edge_score": 0.076024,
+        "centroid_error_px": 2.378,
+        "dx_to_ref_px": -1.342,
+        "dy_to_ref_px": -1.963,
+        "angle_error_deg": 6.545,
+        "lambda_rel_error_pct": 23.384,
+        "lambda_abs_rel_error_pct": 23.384,
+        "iou": 0.6575,
+        "level_correct": true,
+        "nearest_reference_level": "L5",
+        "nearest_reference_distance_px": 2.378
+      },
+      "L2_L5": {
+        "predicted_count": 4,
+        "mean_iou": 0.3206,
+        "mean_centroid_error_px": 46.686
+      }
+    },
+    "reference_geometry_sanity": {
+      "L1": {
+        "reproducible": true,
+        "iou_against_reference_contour": 1.0,
+        "template_version": 1,
+        "template_source": ""
+      },
+      "L2": {
+        "reproducible": true,
+        "iou_against_reference_contour": 1.0,
+        "template_version": 1,
+        "template_source": ""
+      },
+      "L3": {
+        "reproducible": true,
+        "iou_against_reference_contour": 1.0,
+        "template_version": 1,
+        "template_source": ""
+      },
+      "L4": {
+        "reproducible": true,
+        "iou_against_reference_contour": 1.0,
+        "template_version": 1,
+        "template_source": ""
+      },
+      "L5": {
+        "reproducible": true,
+        "iou_against_reference_contour": 1.0,
+        "template_version": 1,
+        "template_source": ""
+      }
+    },
+    "cost": {
+      "turns": 18,
+      "action_counts": {
+        "get_frame_context": 1,
+        "render_template_atlas": 1,
+        "render_grid": 3,
+        "render_landmarks": 1,
+        "render_vertebra": 7,
+        "adjust_candidate": 1,
+        "propose_chain_from_seed": 1,
+        "render_frame": 1,
+        "save_drafts": 1,
+        "finish_annotation": 1
+      },
+      "usage_total": {
+        "prompt_tokens": 256508,
+        "completion_tokens": 4238,
+        "total_tokens": 260746
+      },
+      "api_calls": 18,
+      "total_api_latency_sec": 150.27,
+      "wall_time_sec": 157.394,
+      "images_seen": 13
+    },
+    "notes": "Saved six reviewed draft contours for L1-L5 and S1 using template v1 from 高剂量X线/R01.jpg. The chain follows the verified S1-to-L1 curved hierarchy with level-specific endplate angles; human confirmation remains required.",
+    "unsure": {}
+  },
+  {
+    "run_dir": "C:\\Users\\35297\\AppData\\Local\\Temp\\lumbar_multiturn_eval_clean_gpt\\runs\\improved_f0001",
+    "condition": "improved",
+    "model": "gpt-6-astra",
+    "frame": "f0001.jpg",
+    "series": "低剂量X线序列",
+    "subject": "0001",
+    "locked_predictions_sha256": "88ae4cee86e3c7bcee08b2e2655fc0cdabbf2e83406bf94374cc116ea900dab6",
+    "final_overlay_sha256": "5ae972afc0b53bc2afae69296c93ab142bc8a00b16c10eba6ea3c6baab518ba3",
+    "rows": {
+      "L3": {
+        "reference_present": true,
+        "predicted": false,
+        "predicted_missing_record": false,
+        "abstained": true,
+        "reference_cx": 484.816,
+        "reference_cy": 339.41,
+        "reference_lam": 1.0,
+        "reference_angle_deg": 12.562,
+        "reference_template_version": 2,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "abstain_reason": "not_saved"
+      }
+    },
+    "level_metrics": {
+      "all_reference_levels": {
+        "reference_present_count": 1,
+        "predicted_on_ref_count": 0,
+        "abstention_count": 1,
+        "abstention_rate": 1.0,
+        "level_correct_count": 0,
+        "level_correct_rate_among_predicted": null,
+        "mean_centroid_error_px": null,
+        "mean_abs_dx_px": null,
+        "mean_abs_dy_px": null,
+        "mean_angle_error_deg": null,
+        "mean_lambda_abs_rel_error_pct": null,
+        "mean_iou": null,
+        "min_iou": null,
+        "edge_score_pred_mean": null,
+        "edge_score_ref_mean": null,
+        "reference_missing_records": {},
+        "predictions_on_reference_missing": {},
+        "level_correct_present": {
+          "L3": false
+        }
+      },
+      "L1_only": null,
+      "L5_only": null,
+      "L2_L5": {
+        "predicted_count": 0,
+        "mean_iou": null,
+        "mean_centroid_error_px": null
+      }
+    },
+    "reference_geometry_sanity": {
+      "L3": {
+        "reproducible": true,
+        "iou_against_reference_contour": 1.0,
+        "template_version": 2,
+        "template_source": ""
+      }
+    },
+    "cost": {
+      "turns": 8,
+      "action_counts": {
+        "get_frame_context": 1,
+        "render_frame": 1,
+        "render_landmarks": 1,
+        "render_template_atlas": 1,
+        "render_vertebra": 2,
+        "adjust_candidate": 1,
+        "finish_annotation": 1
+      },
+      "usage_total": {
+        "prompt_tokens": 86066,
+        "completion_tokens": 1362,
+        "total_tokens": 87428
+      },
+      "api_calls": 8,
+      "total_api_latency_sec": 63.481,
+      "wall_time_sec": 65.508,
+      "images_seen": 5
+    },
+    "notes": "Abstained from saving drafts because available landmark and L3 workspace renders did not provide adequate visible evidence to verify the full S1-to-L1 hierarchy or body contours.",
+    "unsure": {
+      "S1": "needs_review: hierarchy anchor is not locally verified against the sacral cortex",
+      "L5": "needs_review: body boundaries and adjacency to S1 not locally verified",
+      "L4": "needs_review: body boundaries not locally verified",
+      "L3": "needs_review: candidate contour did not visibly align with the body cortex; no draft saved",
+      "L2": "needs_review: body boundaries not locally verified",
+      "L1": "needs_review: upper level and T12 distinction not locally verified"
+    }
+  },
+  {
+    "run_dir": "C:\\Users\\35297\\AppData\\Local\\Temp\\lumbar_multiturn_eval_clean_gpt\\runs\\improved_f0002",
+    "condition": "improved",
+    "model": "gpt-6-astra",
+    "frame": "f0002.jpg",
+    "series": "低剂量X线序列",
+    "subject": "0001",
+    "locked_predictions_sha256": "a163955e97ac203ad81db7ad4546fb182c2c779e8ce490d933ec52620a06bbe6",
+    "final_overlay_sha256": "bdfe0bc8649eeb6375f9604d27e5a850dbde07fedfb8ec2a3171595d5fdce946",
+    "rows": {
+      "L3": {
+        "reference_present": true,
+        "predicted": false,
+        "predicted_missing_record": false,
+        "abstained": true,
+        "reference_cx": 487.564,
+        "reference_cy": 340.862,
+        "reference_lam": 1.0,
+        "reference_angle_deg": 9.363,
+        "reference_template_version": 3,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "abstain_reason": "not_saved"
+      }
+    },
+    "level_metrics": {
+      "all_reference_levels": {
+        "reference_present_count": 1,
+        "predicted_on_ref_count": 0,
+        "abstention_count": 1,
+        "abstention_rate": 1.0,
+        "level_correct_count": 0,
+        "level_correct_rate_among_predicted": null,
+        "mean_centroid_error_px": null,
+        "mean_abs_dx_px": null,
+        "mean_abs_dy_px": null,
+        "mean_angle_error_deg": null,
+        "mean_lambda_abs_rel_error_pct": null,
+        "mean_iou": null,
+        "min_iou": null,
+        "edge_score_pred_mean": null,
+        "edge_score_ref_mean": null,
+        "reference_missing_records": {},
+        "predictions_on_reference_missing": {},
+        "level_correct_present": {
+          "L3": false
+        }
+      },
+      "L1_only": null,
+      "L5_only": null,
+      "L2_L5": {
+        "predicted_count": 0,
+        "mean_iou": null,
+        "mean_centroid_error_px": null
+      }
+    },
+    "reference_geometry_sanity": {
+      "L3": {
+        "reproducible": true,
+        "iou_against_reference_contour": 1.0,
+        "template_version": 3,
+        "template_source": ""
+      }
+    },
+    "cost": {
+      "turns": 8,
+      "action_counts": {
+        "get_frame_context": 1,
+        "render_frame": 2,
+        "render_landmarks": 2,
+        "render_vertebra": 2,
+        "finish_annotation": 1
+      },
+      "usage_total": {
+        "prompt_tokens": 86674,
+        "completion_tokens": 1716,
+        "total_tokens": 88390
+      },
+      "api_calls": 8,
+      "total_api_latency_sec": 64.792,
+      "wall_time_sec": 222.136,
+      "images_seen": 6
+    },
+    "notes": "No drafts saved. The full-chain render provided only rough hypotheses; local inspection showed the L3/L1 candidate contours did not adequately track the visible cortical boundaries. Abstained rather than save unverified outlines.",
+    "unsure": {
+      "S1": "needs_review: candidate contour does not follow the visible sacral body reliably",
+      "L1": "needs_review: upper endplate/cortex is obscured and the candidate fit is not confirmed",
+      "L2": "needs_review: no local contour inspection completed",
+      "L3": "needs_review: local render does not establish a reliable complete body contour",
+      "L4": "needs_review: no local contour inspection completed",
+      "L5": "needs_review: lower body and S1 boundary need local verification"
+    }
+  },
+  {
+    "run_dir": "C:\\Users\\35297\\AppData\\Local\\Temp\\lumbar_multiturn_eval_clean_gpt\\runs\\improved_f0150",
+    "condition": "improved",
+    "model": "gpt-6-astra",
+    "frame": "f0150.jpg",
+    "series": "低剂量X线序列",
+    "subject": "0001",
+    "no_reference": true,
+    "locked_predictions_sha256": "d285b465bc0873a813c42dfc4f5f2553c5eb5e289e6772d146ff506543b09ce4",
+    "final_overlay_sha256": "2a29a5e2002595a5cc6af8d6a62b259401911b14ecbcf779e2e265bb9bf30df4",
+    "saved_levels": [],
+    "missing_levels": [],
+    "notes": "No drafts saved. The landmark overlay suggests a possible upward lumbar sequence, but S1 and the individual body boundaries were not adequately verified against cortex; abstaining rather than inventing outlines.",
+    "unsure": {
+      "S1": "needs_review: sacral anchor/body contour not locally verified",
+      "L5": "needs_review: provisional landmark only; body contour not verified",
+      "L4": "needs_review: provisional landmark only; body contour not verified",
+      "L3": "needs_review: local rendered contour does not provide adequate evidence for a reliable body outline",
+      "L2": "needs_review: provisional landmark only; body contour not verified",
+      "L1": "needs_review: provisional landmark only; body contour not verified"
+    },
+    "cost": {
+      "turns": 8,
+      "action_counts": {
+        "get_frame_context": 1,
+        "render_frame": 1,
+        "render_landmarks": 1,
+        "render_vertebra": 2,
+        "adjust_candidate": 2,
+        "finish_annotation": 1
+      },
+      "usage_total": {
+        "prompt_tokens": 80152,
+        "completion_tokens": 1524,
+        "total_tokens": 81676
+      },
+      "total_api_latency_sec": 57.865,
+      "wall_time_sec": 62.774,
+      "images_seen": 4
+    }
+  },
+  {
+    "run_dir": "C:\\Users\\35297\\AppData\\Local\\Temp\\lumbar_multiturn_eval_clean_gpt\\runs\\improved_f0233",
+    "condition": "improved",
+    "model": "gpt-6-astra",
+    "frame": "f0233.jpg",
+    "series": "低剂量X线序列",
+    "subject": "0001",
+    "locked_predictions_sha256": "b10430d23e412d9db083957b2da3d29b03afd569b7dda653eb414c1ed020674e",
+    "final_overlay_sha256": "c5e90e1dae2dea40ef22099863f3800f40e8641e318668fdf45d3d11deab95db",
+    "rows": {
+      "L1": {
+        "reference_present": true,
+        "predicted": true,
+        "predicted_missing_record": false,
+        "abstained": false,
+        "reference_cx": 365.002,
+        "reference_cy": 378.938,
+        "reference_lam": 0.33544,
+        "reference_angle_deg": 36.348,
+        "reference_template_version": 1,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "predicted_cx": 370.0,
+        "predicted_cy": 387.5,
+        "predicted_lam": 0.53489,
+        "predicted_angle_deg": 9.981,
+        "edge_score": 0.062092,
+        "centroid_error_px": 9.914,
+        "dx_to_ref_px": -4.998,
+        "dy_to_ref_px": -8.563,
+        "angle_error_deg": 26.367,
+        "lambda_rel_error_pct": 59.459,
+        "lambda_abs_rel_error_pct": 59.459,
+        "iou": 0.3948,
+        "level_correct": true,
+        "nearest_reference_level": "L1",
+        "nearest_reference_distance_px": 9.914
+      },
+      "L2": {
+        "reference_present": true,
+        "predicted": true,
+        "predicted_missing_record": false,
+        "abstained": false,
+        "reference_cx": 307.808,
+        "reference_cy": 450.286,
+        "reference_lam": 0.35273,
+        "reference_angle_deg": 27.726,
+        "reference_template_version": 1,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "predicted_cx": 362.5,
+        "predicted_cy": 480.0,
+        "predicted_lam": 0.49338,
+        "predicted_angle_deg": 11.195,
+        "edge_score": 0.060957,
+        "centroid_error_px": 62.243,
+        "dx_to_ref_px": -54.692,
+        "dy_to_ref_px": -29.714,
+        "angle_error_deg": 16.531,
+        "lambda_rel_error_pct": 39.874,
+        "lambda_abs_rel_error_pct": 39.874,
+        "iou": 0.1542,
+        "level_correct": true,
+        "nearest_reference_level": "L2",
+        "nearest_reference_distance_px": 62.243
+      },
+      "L3": {
+        "reference_present": true,
+        "predicted": true,
+        "predicted_missing_record": false,
+        "abstained": false,
+        "reference_cx": 262.605,
+        "reference_cy": 535.845,
+        "reference_lam": 0.35088,
+        "reference_angle_deg": 18.587,
+        "reference_template_version": 1,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "predicted_cx": 357.5,
+        "predicted_cy": 575.0,
+        "predicted_lam": 0.51998,
+        "predicted_angle_deg": 7.001,
+        "edge_score": 0.068765,
+        "centroid_error_px": 102.656,
+        "dx_to_ref_px": -94.895,
+        "dy_to_ref_px": -39.155,
+        "angle_error_deg": 11.586,
+        "lambda_rel_error_pct": 48.194,
+        "lambda_abs_rel_error_pct": 48.194,
+        "iou": 0.0055,
+        "level_correct": true,
+        "nearest_reference_level": "L3",
+        "nearest_reference_distance_px": 102.656
+      },
+      "L4": {
+        "reference_present": true,
+        "predicted": true,
+        "predicted_missing_record": false,
+        "abstained": false,
+        "reference_cx": 240.35,
+        "reference_cy": 625.366,
+        "reference_lam": 0.35266,
+        "reference_angle_deg": 2.187,
+        "reference_template_version": 1,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "predicted_cx": 350.0,
+        "predicted_cy": 665.0,
+        "predicted_lam": 0.55664,
+        "predicted_angle_deg": -1.581,
+        "edge_score": 0.059366,
+        "centroid_error_px": 116.593,
+        "dx_to_ref_px": -109.65,
+        "dy_to_ref_px": -39.634,
+        "angle_error_deg": 3.769,
+        "lambda_rel_error_pct": 57.842,
+        "lambda_abs_rel_error_pct": 57.842,
+        "iou": 0.0,
+        "level_correct": true,
+        "nearest_reference_level": "L4",
+        "nearest_reference_distance_px": 116.593
+      },
+      "L5": {
+        "reference_present": true,
+        "predicted": true,
+        "predicted_missing_record": false,
+        "abstained": false,
+        "reference_cx": 250.759,
+        "reference_cy": 731.133,
+        "reference_lam": 0.36282,
+        "reference_angle_deg": -14.809,
+        "reference_template_version": 1,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "predicted_cx": 345.0,
+        "predicted_cy": 757.5,
+        "predicted_lam": 0.48174,
+        "predicted_angle_deg": -21.354,
+        "edge_score": 0.072263,
+        "centroid_error_px": 97.86,
+        "dx_to_ref_px": -94.241,
+        "dy_to_ref_px": -26.367,
+        "angle_error_deg": 6.545,
+        "lambda_rel_error_pct": 32.776,
+        "lambda_abs_rel_error_pct": 32.776,
+        "iou": 0.0364,
+        "level_correct": true,
+        "nearest_reference_level": "L5",
+        "nearest_reference_distance_px": 97.86
+      }
+    },
+    "level_metrics": {
+      "all_reference_levels": {
+        "reference_present_count": 5,
+        "predicted_on_ref_count": 5,
+        "abstention_count": 0,
+        "abstention_rate": 0.0,
+        "level_correct_count": 5,
+        "level_correct_rate_among_predicted": 1.0,
+        "mean_centroid_error_px": 77.8532,
+        "mean_abs_dx_px": 71.695,
+        "mean_abs_dy_px": 28.687,
+        "mean_angle_error_deg": 12.9596,
+        "mean_lambda_abs_rel_error_pct": 47.629,
+        "mean_iou": 0.1182,
+        "min_iou": 0.0,
+        "edge_score_pred_mean": 0.06469,
+        "edge_score_ref_mean": 0.06603,
+        "reference_missing_records": {
+          "S1": {
+            "reason": "blurred",
+            "position": "missing",
+            "direction": "missing",
+            "note": "",
+            "review_state": "confirmed",
+            "source": "human"
+          }
+        },
+        "predictions_on_reference_missing": {
+          "S1": {
+            "predicted": false,
+            "missing_record": true
+          }
+        },
+        "level_correct_present": {
+          "L1": true,
+          "L2": true,
+          "L3": true,
+          "L4": true,
+          "L5": true
+        }
+      },
+      "L1_only": {
+        "reference_present": true,
+        "predicted": true,
+        "predicted_missing_record": false,
+        "abstained": false,
+        "reference_cx": 365.002,
+        "reference_cy": 378.938,
+        "reference_lam": 0.33544,
+        "reference_angle_deg": 36.348,
+        "reference_template_version": 1,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "predicted_cx": 370.0,
+        "predicted_cy": 387.5,
+        "predicted_lam": 0.53489,
+        "predicted_angle_deg": 9.981,
+        "edge_score": 0.062092,
+        "centroid_error_px": 9.914,
+        "dx_to_ref_px": -4.998,
+        "dy_to_ref_px": -8.563,
+        "angle_error_deg": 26.367,
+        "lambda_rel_error_pct": 59.459,
+        "lambda_abs_rel_error_pct": 59.459,
+        "iou": 0.3948,
+        "level_correct": true,
+        "nearest_reference_level": "L1",
+        "nearest_reference_distance_px": 9.914
+      },
+      "L5_only": {
+        "reference_present": true,
+        "predicted": true,
+        "predicted_missing_record": false,
+        "abstained": false,
+        "reference_cx": 250.759,
+        "reference_cy": 731.133,
+        "reference_lam": 0.36282,
+        "reference_angle_deg": -14.809,
+        "reference_template_version": 1,
+        "reference_template_source": "",
+        "reference_missing": false,
+        "predicted_cx": 345.0,
+        "predicted_cy": 757.5,
+        "predicted_lam": 0.48174,
+        "predicted_angle_deg": -21.354,
+        "edge_score": 0.072263,
+        "centroid_error_px": 97.86,
+        "dx_to_ref_px": -94.241,
+        "dy_to_ref_px": -26.367,
+        "angle_error_deg": 6.545,
+        "lambda_rel_error_pct": 32.776,
+        "lambda_abs_rel_error_pct": 32.776,
+        "iou": 0.0364,
+        "level_correct": true,
+        "nearest_reference_level": "L5",
+        "nearest_reference_distance_px": 97.86
+      },
+      "L2_L5": {
+        "predicted_count": 4,
+        "mean_iou": 0.049,
+        "mean_centroid_error_px": 94.838
+      }
+    },
+    "reference_geometry_sanity": {
+      "L1": {
+        "reproducible": true,
+        "iou_against_reference_contour": 1.0,
+        "template_version": 1,
+        "template_source": ""
+      },
+      "L2": {
+        "reproducible": true,
+        "iou_against_reference_contour": 1.0,
+        "template_version": 1,
+        "template_source": ""
+      },
+      "L3": {
+        "reproducible": true,
+        "iou_against_reference_contour": 1.0,
+        "template_version": 1,
+        "template_source": ""
+      },
+      "L4": {
+        "reproducible": true,
+        "iou_against_reference_contour": 1.0,
+        "template_version": 1,
+        "template_source": ""
+      },
+      "L5": {
+        "reproducible": true,
+        "iou_against_reference_contour": 1.0,
+        "template_version": 1,
+        "template_source": ""
+      }
+    },
+    "cost": {
+      "turns": 19,
+      "action_counts": {
+        "get_frame_context": 1,
+        "render_frame": 3,
+        "render_landmarks": 1,
+        "render_template_atlas": 1,
+        "render_vertebra": 10,
+        "mark_missing": 1,
+        "save_drafts": 1,
+        "finish_annotation": 1
+      },
+      "usage_total": {
+        "prompt_tokens": 269642,
+        "completion_tokens": 4866,
+        "total_tokens": 274508
+      },
+      "api_calls": 19,
+      "total_api_latency_sec": 169.813,
+      "wall_time_sec": 177.522,
+      "images_seen": 15
+    },
+    "notes": "Saved draft body-only bbox candidates for L1-L5 after whole-chain and local inspections. S1 was marked missing rather than forcing an unreliable contour. All saved records use template v1 / 高剂量X线/R01.jpg and remain draft for human confirmation.",
+    "unsure": {
+      "S1": "template_fail: sacral body is visible as a counting anchor, but the fixed v1 contour does not reliably fit the irregular fused sacrum."
+    }
+  }
+]
