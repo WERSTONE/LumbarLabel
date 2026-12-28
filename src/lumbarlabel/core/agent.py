@@ -57,6 +57,10 @@ def _track_steps_per_frame(config: "AgentConfig") -> int:
 class ProviderError(RuntimeError):
     """Provider/network error with a user-safe message."""
 
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -284,7 +288,7 @@ def _http_json(
             message = f"模型服务返回 HTTP {exc.code}"
         if detail:
             message = f"{message}：{detail}"
-        raise ProviderError(message) from exc
+        raise ProviderError(message, status=exc.code) from exc
     except (urlerror.URLError, TimeoutError, OSError) as exc:
         reason = getattr(exc, "reason", exc)
         raise ProviderError(f"无法连接模型服务：{reason}") from exc
@@ -351,12 +355,25 @@ class OpenAICompatibleProvider:
             "tools": tools,
             "tool_choice": "auto",
         }
-        response = _http_json(
-            _chat_url(self.config.base_url),
-            payload=payload,
-            api_key=self.config.api_key,
-            timeout=timeout,
-        )
+        response: dict[str, Any] | None = None
+        last_error: ProviderError | None = None
+        for attempt in range(3):
+            try:
+                response = _http_json(
+                    _chat_url(self.config.base_url),
+                    payload=payload,
+                    api_key=self.config.api_key,
+                    timeout=timeout,
+                )
+                break
+            except ProviderError as exc:
+                last_error = exc
+                if attempt < 2 and exc.status in {429, 500, 502, 503, 504}:
+                    time.sleep(2.0 * (attempt + 1))
+                    continue
+                raise
+        if response is None:
+            raise last_error or ProviderError("模型服务未返回响应")
         choices = response.get("choices")
         if not isinstance(choices, list) or not choices:
             raise ProviderError("模型服务未返回 choices")
@@ -449,22 +466,36 @@ def _tool(
 
 _CANDIDATE_PROPS: dict[str, Any] = {
     "vertebra": {"type": "string", "enum": list(VERTEBRAE)},
-    "cx": {"type": "number"},
-    "cy": {"type": "number"},
-    "lam": {"type": "number"},
-    "phi_deg": {"type": "number"},
-    "endplate_angle_deg": {"type": "number"},
+    "cx": {"type": "number", "description": "standard mode only: target centroid x"},
+    "cy": {"type": "number", "description": "standard mode only: target centroid y"},
+    "lam": {"type": "number", "description": "standard mode only: linear scale vs template"},
+    "phi_deg": {
+        "type": "number",
+        "description": "standard mode only: rotation relative to template; never pass together with endplate_angle_deg",
+    },
+    "endplate_angle_deg": {
+        "type": "number",
+        "description": "alternative to phi_deg for bbox/quad; never pass together with phi_deg",
+    },
     "sign": {"type": "integer", "enum": [1, -1]},
     "template_version": {"type": "integer"},
     "template_source": {"type": "string"},
-    "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+    "bbox": {
+        "type": "array",
+        "items": {"type": "number"},
+        "minItems": 4,
+        "maxItems": 4,
+        "description": "bbox mode only [x0,y0,x1,y1]; do not mix with quad/endplate_points/cx/cy",
+    },
     "quad": {
         "type": "array",
         "items": {"type": "array", "items": {"type": "number"}},
+        "description": "quad mode only; do not mix with bbox/endplate_points/cx/cy",
     },
     "endplate_points": {
         "type": "array",
         "items": {"type": "array", "items": {"type": "number"}},
+        "description": "endplate_points mode only; do not mix with cx/cy/lam/phi_deg or bbox",
     },
 }
 
@@ -501,7 +532,15 @@ _TOOL_DEFS: dict[str, dict[str, Any]] = {
         "render_frame",
         "Render enhanced whole frame with optional grid and candidate overlays. Returns image + metadata.",
         {
-            "candidates": {},
+            "candidates": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": _CANDIDATE_PROPS,
+                    "required": ["vertebra"],
+                },
+                "description": "candidate objects; each item must include vertebra and one complete candidate mode",
+            },
             "show_existing": {"type": "boolean"},
             "grid": {"type": "boolean"},
             "enhance": {"type": "boolean"},
@@ -521,7 +560,7 @@ _TOOL_DEFS: dict[str, dict[str, Any]] = {
         "Render single-vertebra visual workbench (template + zoomed crop + candidate contour/grid). Returns image + metadata.",
         {
             "vertebra": {"type": "string", "enum": list(VERTEBRAE)},
-            "candidate": {"type": "object"},
+            "candidate": {"type": "object", "properties": _CANDIDATE_PROPS},
             "template_version": {"type": "integer"},
             "template_source": {"type": "string"},
             "zoom": {"type": "number"},
@@ -576,7 +615,7 @@ _TOOL_DEFS: dict[str, dict[str, Any]] = {
         "adjust_candidate",
         "Relatively adjust a standard candidate: cx+=dx, cy+=dy, lam*=scale_factor, phi_deg+=rotate_deg. No write.",
         {
-            "candidate": {"type": "object"},
+            "candidate": {"type": "object", "properties": _CANDIDATE_PROPS},
             "dx": {"type": "number"},
             "dy": {"type": "number"},
             "scale_factor": {"type": "number"},
@@ -589,7 +628,7 @@ _TOOL_DEFS: dict[str, dict[str, Any]] = {
         "Propose rough initial placements for all levels from one seed vertebra using template atlas geometry. No write.",
         {
             "vertebra": {"type": "string", "enum": list(VERTEBRAE)},
-            "candidate": {"type": "object"},
+            "candidate": {"type": "object", "properties": _CANDIDATE_PROPS},
             "cx": {"type": "number"},
             "cy": {"type": "number"},
             "lam": {"type": "number"},
@@ -628,7 +667,7 @@ _TOOL_DEFS: dict[str, dict[str, Any]] = {
     ),
     "save_draft": _tool(
         "save_draft",
-        "Save ONE candidate as a draft (review_state=draft, source=llm). Confirmed records are protected. Candidate modes: standard cx/cy/lam/phi_deg; bbox(+endplate_angle_deg); quad; endplate_points. Never mix modes.",
+        "Save ONE candidate as a draft (review_state=draft, source=llm). Confirmed records are protected. Candidate modes: standard cx/cy/lam/phi_deg; bbox(+endplate_angle_deg); quad; endplate_points. Never mix modes. Call at most once per vertebra per run; after success reply with a short final message.",
         dict(_CANDIDATE_PROPS),
         ["vertebra"],
     ),
@@ -651,7 +690,7 @@ _TOOL_DEFS: dict[str, dict[str, Any]] = {
     ),
     "mark_missing": _tool(
         "mark_missing",
-        "Mark one vertebra as missing/not visible as a draft. Use for out_of_view, occluded, blurred, endplate_not_visible, template_fail, other.",
+        "Mark one vertebra as missing/not visible as a draft. Use for out_of_view, occluded, blurred, endplate_not_visible, template_fail, other. Call at most once per vertebra; after success reply with a short final message.",
         {
             "vertebra": {"type": "string", "enum": list(VERTEBRAE)},
             "reason": {
@@ -669,6 +708,13 @@ _TOOL_DEFS: dict[str, dict[str, Any]] = {
         },
         ["vertebra"],
     ),
+}
+
+_REVIEW_TOOLS = {
+    "get_annotation_guide",
+    "get_frame_context",
+    "list_templates",
+    "get_qc_issues",
 }
 
 _READ_ONLY_TOOLS = {
@@ -925,7 +971,7 @@ class AgentToolbox:
             set(allowed_vertebrae) if allowed_vertebrae is not None else None
         )
         if self.task == "review":
-            self.allowed = set(_READ_ONLY_TOOLS) - {"track_from_previous"}
+            self.allowed = set(_REVIEW_TOOLS)
         else:
             self.allowed = set(_READ_ONLY_TOOLS) | set(_WRITE_TOOLS)
         if self.repeat:
@@ -937,6 +983,9 @@ class AgentToolbox:
         self.wrote = False
         self.latest_preview: bytes | None = None
         self._render_counter = 0
+        self._written_vertebrae: set[str] = set()
+        self._candidate_cache: dict[str, dict[str, Any]] = {}
+        self.last_write_summary = ""
 
     def tool_schemas(self) -> list[dict[str, Any]]:
         return [_TOOL_DEFS[name] for name in _TOOL_DEFS if name in self.allowed]
@@ -987,6 +1036,81 @@ class AgentToolbox:
             raise ValueError("tool arguments must be an object")
         handler_name = _DEFAULT_HANDLERS[name]
         return getattr(self, handler_name)(args)
+
+    def _remember_candidates(self, result: Any) -> None:
+        if not isinstance(result, dict):
+            return
+        items = result.get("candidates")
+        if not isinstance(items, list):
+            return
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            level = str(item.get("vertebra") or "")
+            if level not in VERTEBRAE:
+                continue
+            cached: dict[str, Any] = {"vertebra": level}
+            for key in (
+                "cx",
+                "cy",
+                "lam",
+                "phi_deg",
+                "sign",
+                "template_version",
+                "template_source",
+            ):
+                if item.get(key) is not None:
+                    cached[key] = item[key]
+            if all(key in cached for key in ("cx", "cy", "lam", "phi_deg")):
+                self._candidate_cache[level] = cached
+
+    @property
+    def write_complete(self) -> bool:
+        if self.task == "annotate_vertebra" and self.target_vertebra:
+            return self.target_vertebra in self._written_vertebrae
+        if self.allowed_write_vertebrae is not None:
+            return bool(self.allowed_write_vertebrae) and self.allowed_write_vertebrae.issubset(
+                self._written_vertebrae
+            )
+        return False
+
+    def _upsert_draft(self, entry: dict[str, Any]) -> None:
+        self.missing = [
+            item
+            for item in self.missing
+            if not (
+                item.get("frame") == entry.get("frame")
+                and item.get("vertebra") == entry.get("vertebra")
+            )
+        ]
+        self.drafts = [
+            item
+            for item in self.drafts
+            if not (
+                item.get("frame") == entry.get("frame")
+                and item.get("vertebra") == entry.get("vertebra")
+            )
+        ]
+        self.drafts.append(entry)
+
+    def _upsert_missing(self, entry: dict[str, Any]) -> None:
+        self.drafts = [
+            item
+            for item in self.drafts
+            if not (
+                item.get("frame") == entry.get("frame")
+                and item.get("vertebra") == entry.get("vertebra")
+            )
+        ]
+        self.missing = [
+            item
+            for item in self.missing
+            if not (
+                item.get("frame") == entry.get("frame")
+                and item.get("vertebra") == entry.get("vertebra")
+            )
+        ]
+        self.missing.append(entry)
 
     # -- read / render tools -------------------------------------------------
     def _tool_get_annotation_guide(self, args: dict[str, Any]):
@@ -1117,17 +1241,26 @@ class AgentToolbox:
         return self._image_result(meta, path)
 
     def _tool_render_vertebra(self, args: dict[str, Any]):
+        candidate_arg = (
+            args.get("candidate") if isinstance(args.get("candidate"), dict) else None
+        )
         vertebra = str(args.get("vertebra") or "")
+        if not vertebra and candidate_arg is not None:
+            vertebra = str(candidate_arg.get("vertebra") or "")
         if vertebra not in VERTEBRAE:
-            raise ValueError(f"unknown vertebra: {vertebra}")
+            raise ValueError(
+                f"unknown vertebra: {vertebra!r}; pass vertebra (L1..S1) or candidate.vertebra"
+            )
         path = self._render_path()
         show_existing = bool(args.get("show_existing", True)) and not self.repeat
+        if candidate_arg is None and vertebra in self._candidate_cache:
+            candidate_arg = dict(self._candidate_cache[vertebra])
         meta = mcp_ops.render_vertebra(
             self.subject_name,
             self.series_name,
             self.frame_name,
             vertebra,
-            candidate=args.get("candidate") if isinstance(args.get("candidate"), dict) else None,
+            candidate=candidate_arg,
             template_version=args.get("template_version"),
             template_source=args.get("template_source"),
             zoom=float(args.get("zoom", 3.0)),
@@ -1227,6 +1360,7 @@ class AgentToolbox:
             template_source=args.get("template_source"),
             data_root=self._frame_scoped_data_root(),
         )
+        self._remember_candidates(result)
         return result, []
 
     def _tool_propose_chain_from_seeds(self, args: dict[str, Any]):
@@ -1242,6 +1376,7 @@ class AgentToolbox:
             template_source=args.get("template_source"),
             data_root=self._frame_scoped_data_root(),
         )
+        self._remember_candidates(result)
         return result, []
 
     def _tool_track_from_previous(self, args: dict[str, Any]):
@@ -1262,6 +1397,7 @@ class AgentToolbox:
             data_root=self._frame_scoped_data_root(),
             max_lookback=_clamp_int(args.get("max_lookback"), 1, 60, 30),
         )
+        self._remember_candidates(result)
         return result, []
 
     # -- write tools ---------------------------------------------------------
@@ -1401,13 +1537,22 @@ class AgentToolbox:
         if len(raw_candidates) > 6:
             raise ValueError("at most 6 candidates per call")
         candidates = [self._clean_candidate(raw) for raw in raw_candidates]
+        for candidate in candidates:
+            vertebra = str(candidate["vertebra"])
+            if vertebra in self._written_vertebrae:
+                raise ValueError(
+                    f"{vertebra} was already saved or marked missing in this run; "
+                    "do not write the same vertebra twice"
+                )
         if self.repeat:
             result = self._save_candidates_repeat(candidates)
         else:
             result = self._save_candidates_primary(candidates)
+        saved_levels: list[str] = []
         for row in result.get("results", []):
+            level = str(row.get("vertebra"))
             entry = {
-                "vertebra": row.get("vertebra"),
+                "vertebra": level,
                 "frame": row.get("frame") or self.frame_name,
                 "series": row.get("series") or self.series_name,
                 "angle_deg": row.get("angle_deg"),
@@ -1421,7 +1566,10 @@ class AgentToolbox:
                 "edge_score": row.get("edge_score"),
                 "input_mode": row.get("input_mode"),
             }
-            self.drafts.append(entry)
+            self._upsert_draft(entry)
+            self._written_vertebrae.add(level)
+            saved_levels.append(level)
+        self.last_write_summary = f"已保存 {'、'.join(saved_levels)} 草稿"
         self.wrote = True
         return result
 
@@ -1450,6 +1598,11 @@ class AgentToolbox:
     def _tool_mark_missing(self, args: dict[str, Any]):
         vertebra = str(args.get("vertebra") or "")
         self._check_write_scope(vertebra)
+        if vertebra in self._written_vertebrae:
+            raise ValueError(
+                f"{vertebra} was already saved or marked missing in this run; "
+                "do not write the same vertebra twice"
+            )
         reason = str(args.get("reason") or "occluded")
         note = str(args.get("note") or "")[:240]
         if reason not in {
@@ -1507,7 +1660,7 @@ class AgentToolbox:
                 source="llm",
                 data_root=self._frame_scoped_data_root(),
             )
-        self.missing.append(
+        self._upsert_missing(
             {
                 "vertebra": result.get("vertebra", vertebra),
                 "frame": self.frame_name,
@@ -1517,6 +1670,8 @@ class AgentToolbox:
                 "source": result.get("source", "llm"),
             }
         )
+        self._written_vertebrae.add(vertebra)
+        self.last_write_summary = f"已标记 {vertebra} 缺失"
         self.wrote = True
         return result, []
 
@@ -1559,13 +1714,15 @@ COORDINATES AND CANDIDATE MODES
   C) quad: {vertebra, quad:[[x,y]x4]} ordered superior-anterior, superior-posterior, inferior-posterior, inferior-anterior
   D) endplate_points: {vertebra, endplate_points:[[x1,y1],[x2,y2]]} = two visible endpoints of the superior endplate
 - With multiple template variants, pass template_version and template_source explicitly. lam depends on the variant.
+- CRITICAL candidate rules: never pass both phi_deg and endplate_angle_deg; never mix bbox/quad/endplate_points with cx/cy/lam/phi_deg. For standard mode pass exactly {vertebra,cx,cy,lam,phi_deg} plus optional sign/template_version/template_source. After track_from_previous/propose_chain, copy one returned candidate object directly without inventing fields. Save or mark_missing at most once per level, then reply with one short sentence.
 
 ANATOMY AND WORKFLOW
 - Contour encloses the vertebral BODY only, not discs or posterior elements. Anchor from S1 upward to avoid T12/L1 off-by-one errors. Adjacent bodies follow a smooth lumbar curve.
 - Inspect the rendered images before every save. Use get_frame_context -> list_templates/render_template if needed -> render_frame (grid) -> render_vertebra per level with a candidate -> adjust_candidate (small dx/dy/scale/rotate) -> re-render same vertebra -> save_draft when the contour matches cortex and endplates, else mark_missing if evidence is insufficient.
 - edge_score is a weak diagnostic, never an acceptance gate. If two rounds show no visible improvement, stop and reconsider level/template/visibility.
 - Optional initializers: track_from_previous can propose initial candidates from the nearest annotated neighbor frames (read-only; unavailable in blind/repeat scope). propose_chain_from_seed(s) gives rough chain geometry. Always check trusted/low_confidence/untracked/warnings and visually verify before saving.
-- Batch tracking tasks: only write the listed pending vertebrae for the given frame. Start from track_from_previous, inspect the rendered overlay, fix candidates if needed, and save drafts or mark_missing. Never write other levels.
+- Batch tracking tasks: only write the listed pending vertebrae for the given frame. Start from track_from_previous (read-only), then pass one returned candidate object to render_vertebra(candidate=...) and save_draft. Never call render_vertebra with only a vertebra if there is no existing annotation and no candidate. Levels listed as untracked need independent visual placement or mark_missing. Never write other levels.
+- Review tasks should inspect context and rendered frames, not propose template chains. Keep final review to at most 5 concise Chinese bullets.
 - Call get_annotation_guide if you need the full anatomy teaching guide.
 
 FINAL RESPONSE
@@ -1588,9 +1745,11 @@ def _task_prompt(
         levels = "、".join(pending or [])
         return (
             f"Task: initialize drafts for frame {frame} ({scope}) by local tracking from neighboring annotated frames.\n"
-            f"Only these pending levels may be written: {levels}. Use track_from_previous first (read-only), inspect via render_frame/render_vertebra, "
-            "correct candidates where needed, then save_draft/save_drafts; use mark_missing for genuinely out-of-view/occluded/unclear levels. "
-            "Never write other levels or confirmed records. Final response: one short Chinese sentence."
+            f"Only these pending levels may be written: {levels}. Steps: (1) call track_from_previous; "
+            "(2) render_frame(candidates=<returned candidates list, each item keeps its vertebra field>) once as an overview, and only call render_vertebra for a specific low_confidence/uncertain level; "
+            "(3) if the overview looks acceptable, call save_drafts with the returned candidate objects (copy their fields, do not invent extra fields); "
+            "use mark_missing for genuinely out-of-view/occluded/unclear levels. Never write other levels or confirmed records. "
+            "After a successful write, stop and reply with one short Chinese sentence."
         )
     if job.task == "annotate_vertebra":
         target = job.vertebra or "target vertebra"
@@ -1609,8 +1768,8 @@ def _task_prompt(
         )
     return (
         f"Task: review the current frame annotations, missing records and QC risks ({scope}), read-only.{blind}\n"
-        "Use read-only tools to inspect the frame and renders. Do not write. Return at most 5 concise Chinese bullets "
-        "identifying concrete issues and the human action needed; if nothing stands out, say 未发现明显异常。"
+        "Call get_frame_context and get_qc_issues once each, then stop calling tools and give the final answer. Do not write. "
+        "Return at most 5 concise Chinese bullets identifying concrete issues and the human action needed; if nothing stands out, say 未发现明显异常。"
     )
 
 
@@ -1702,6 +1861,8 @@ class AgentManager:
         target_frames: list[str] = []
         frame_count = 1
         max_steps = config.max_steps
+        if task == "review":
+            max_steps = min(config.max_steps, 4)
         if task == "track_frames":
             if repeat_id:
                 raise ValueError("盲标副本内不支持批量跟踪")
@@ -1828,6 +1989,7 @@ class AgentManager:
         tools = toolbox.tool_schemas()
         final_message = ""
         exhausted = False
+        failed_signatures: dict[str, int] = {}
         steps = max(2, int(max_steps))
         for _step in range(1, steps + 1):
             if job.cancel_event.is_set():
@@ -1904,6 +2066,18 @@ class AgentManager:
                     job.update_event(event_seq, status="error", detail=message)
                     if "confirmed" in message.lower() or "已确认" in message:
                         job.add_warning(f"已确认记录未覆盖：{message}")
+                    signature = f"{name}:{json.dumps(args, ensure_ascii=False, sort_keys=True)}"
+                    failed_signatures[signature] = failed_signatures.get(signature, 0) + 1
+                    if failed_signatures[signature] >= 3:
+                        prefix = f"{frame_label}：" if frame_label else ""
+                        job.add_warning(
+                            prefix + f"模型重复调用无效工具 {name}，已停止该任务"
+                        )
+                        return (
+                            f"工具调用失败：{message}",
+                            "completed",
+                            exhausted,
+                        )
                     messages.append(
                         {
                             "role": "tool",
@@ -1945,6 +2119,12 @@ class AgentManager:
                             }
                         )
                     messages.append({"role": "user", "content": parts})
+            if toolbox.write_complete:
+                return (
+                    toolbox.last_write_summary or "已完成写入",
+                    "completed",
+                    exhausted,
+                )
         else:
             exhausted = True
             final_message = final_message or "已达到最大步骤上限"
@@ -1983,16 +2163,32 @@ class AgentManager:
                         data_root=str(self.data_root),
                         include_annotations=True,
                     )
+                    raw_templates = context.get("templates") or {}
+                    if isinstance(raw_templates, dict):
+                        template_levels = {
+                            level
+                            for level, variants in raw_templates.items()
+                            if isinstance(variants, list) and variants
+                        }
+                    elif isinstance(raw_templates, list):
+                        template_levels = {
+                            str(item.get("vertebra"))
+                            for item in raw_templates
+                            if isinstance(item, dict) and item.get("vertebra")
+                        }
+                    else:
+                        template_levels = set()
                     pending = [
                         level
                         for level in VERTEBRAE
                         if level in context.get("unrecorded", [])
+                        and level in template_levels
                     ]
                     if not pending:
                         job.add_event(
                             "status",
                             f"跳过 {frame_name}",
-                            detail="已有记录",
+                            detail="无待标注模板/已记录",
                             status="done",
                         )
                         frame_summaries.append(

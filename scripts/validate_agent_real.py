@@ -96,6 +96,24 @@ def _wait_job(manager: AgentManager, job_id: str, timeout: float) -> dict:
     raise TimeoutError(f"job timed out after {timeout:.0f}s: {job_id}")
 
 
+def _run_with_retry(manager: AgentManager, payload: dict, timeout: float, *, retries: int = 2) -> dict:
+    last: dict | None = None
+    for attempt in range(retries + 1):
+        started = manager.start_job(payload)
+        done = _wait_job(manager, started["id"], timeout)
+        last = done
+        error = str(done.get("error") or "")
+        if done.get("status") == "completed":
+            return done
+        if attempt < retries and ("过于频繁" in error or "额度不足" in error or "429" in error):
+            print(f"  rate limited; retrying job after 15s ({attempt + 1}/{retries})", flush=True)
+            time.sleep(15.0)
+            continue
+        return done
+    assert last is not None
+    return last
+
+
 def _summary(snapshot: dict) -> dict:
     result = snapshot.get("result", {})
     return {
@@ -156,6 +174,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default=None)
     parser.add_argument("--frames", type=int, default=2, help="track_frames count (1-10)")
     parser.add_argument("--timeout", type=float, default=600.0, help="per-job timeout seconds")
+    parser.add_argument("--delay", type=float, default=3.0, help="pause between jobs (seconds)")
     parser.add_argument("--keep", action="store_true", help="keep temp synthetic data")
     args = parser.parse_args(argv)
 
@@ -183,6 +202,7 @@ def main(argv: list[str] | None = None) -> int:
         "ok": True,
         "jobs": [],
         "safety": {},
+        "capabilities": {},
     }
     manager = AgentManager(
         temp_root,
@@ -197,15 +217,16 @@ def main(argv: list[str] | None = None) -> int:
 
         # 1) review must be read-only
         before_review = _snapshot_annotation_files(subject)
-        review_job = manager.start_job(
+        review = _run_with_retry(
+            manager,
             {
                 "subject": "SYNTH_AGENT",
                 "series": "高剂量X线",
                 "frame": "R01.jpg",
                 "task": "review",
-            }
+            },
+            args.timeout,
         )
-        review = _wait_job(manager, review_job["id"], args.timeout)
         after_review = _snapshot_annotation_files(subject)
         report["jobs"].append(_summary(review))
         review_read_only = before_review == after_review
@@ -214,33 +235,39 @@ def main(argv: list[str] | None = None) -> int:
             report["ok"] = False
         if not review_read_only:
             report["ok"] = False
+        if args.delay > 0:
+            time.sleep(args.delay)
 
         # 2) annotate a non-confirmed level (L2) on R01
-        annotate_job = manager.start_job(
+        annotate = _run_with_retry(
+            manager,
             {
                 "subject": "SYNTH_AGENT",
                 "series": "高剂量X线",
                 "frame": "R01.jpg",
                 "task": "annotate_vertebra",
                 "vertebra": "L2",
-            }
+            },
+            args.timeout,
         )
-        annotate = _wait_job(manager, annotate_job["id"], args.timeout)
         report["jobs"].append(_summary(annotate))
         if annotate["status"] != "completed":
             report["ok"] = False
+        if args.delay > 0:
+            time.sleep(args.delay)
 
         # 3) batch track subsequent frames
-        track_job = manager.start_job(
+        track = _run_with_retry(
+            manager,
             {
                 "subject": "SYNTH_AGENT",
                 "series": "高剂量X线",
                 "frame": "R01.jpg",
                 "task": "track_frames",
                 "frame_count": max(1, min(10, int(args.frames))),
-            }
+            },
+            args.timeout,
         )
-        track = _wait_job(manager, track_job["id"], args.timeout)
         report["jobs"].append(_summary(track))
         if track["status"] != "completed":
             report["ok"] = False
@@ -270,11 +297,15 @@ def main(argv: list[str] | None = None) -> int:
         if not drafts_only:
             report["ok"] = False
 
-        review_clean = not (
-            review.get("result", {}).get("drafts")
-            or review.get("result", {}).get("missing")
-        ) and all(
-            event.get("status") != "error" for event in review.get("events", [])
+        write_tool_names = {"save_draft", "save_drafts", "mark_missing"}
+        review_no_write_events = all(
+            event.get("name") not in write_tool_names
+            for event in review.get("events", [])
+        )
+        review_clean = (
+            not review.get("result", {}).get("drafts")
+            and not review.get("result", {}).get("missing")
+            and review_no_write_events
         )
         report["safety"]["review_no_writes"] = review_clean
         if not review_clean:
@@ -291,6 +322,32 @@ def main(argv: list[str] | None = None) -> int:
         report["safety"]["track_scope_only_subsequent"] = track_scope_ok
         if not track_scope_ok:
             report["ok"] = False
+        track_writes = len(track.get("result", {}).get("drafts", [])) + len(
+            track.get("result", {}).get("missing", [])
+        )
+        report["capabilities"]["track_writes"] = track_writes
+        if track["status"] == "completed" and track_writes == 0:
+            report["ok"] = False
+            report["warnings"] = report.get("warnings", []) + [
+                "批量跟踪未产生任何草稿或缺失草稿"
+            ]
+
+        tool_activity = {
+            "review_events": len(review.get("events", [])),
+            "annotate_events": len(annotate.get("events", [])),
+            "track_events": len(track.get("events", [])),
+        }
+        report["capabilities"]["tool_activity"] = tool_activity
+        tool_calling_ok = (
+            tool_activity["annotate_events"] > 0
+            and tool_activity["track_events"] > 0
+        )
+        report["capabilities"]["tool_calling_ok"] = tool_calling_ok
+        if not tool_calling_ok:
+            report["ok"] = False
+            report["warnings"] = [
+                "模型未在标注/跟踪任务中调用任何工具；请确认该模型支持 function/tool calling 与图像输入"
+            ]
 
         print("\n=== VALIDATION REPORT ===")
         print(json.dumps(report, ensure_ascii=False, indent=2))

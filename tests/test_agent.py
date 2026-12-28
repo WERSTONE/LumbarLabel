@@ -856,7 +856,9 @@ def test_openai_compatible_http_provider_end_to_end(agent_api):
         assert done["status"] == "completed", done
         assert len(done["result"]["drafts"]) == 1
         chat_calls = [item for item in calls if item["kind"] == "chat"]
-        assert len(chat_calls) == 2
+        # Once the target vertebra is saved, annotate_vertebra stops without
+        # spending another model call on a redundant final turn.
+        assert len(chat_calls) == 1
         first_body = chat_calls[0]["body"]
         assert first_body["model"] == "http-vision"
         assert chat_calls[0]["auth"] == "Bearer http-secret"
@@ -864,12 +866,8 @@ def test_openai_compatible_http_provider_end_to_end(agent_api):
             tool["function"]["name"] == "save_draft"
             for tool in first_body["tools"]
         )
-        second_body = chat_calls[1]["body"]
-        tool_results = [
-            message for message in second_body["messages"] if message.get("role") == "tool"
-        ]
-        assert tool_results and '"saved":true' in tool_results[-1]["content"]
-        assert done["result"]["usage"]["total_tokens"] == 36
+        assert done["result"]["message"] == "已保存 L1 草稿"
+        assert done["result"]["usage"]["total_tokens"] == 18
     finally:
         server.shutdown()
         server.server_close()
