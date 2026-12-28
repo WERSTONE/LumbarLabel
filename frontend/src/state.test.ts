@@ -7,7 +7,9 @@ import {
   formatQcValue,
   repeatScopeSuffix,
   nextRepeatId,
+  imageDisplayOptions,
   normalizeBranches,
+  normalizeHistory,
   normalizeRepeatIds,
   parseTemplateSource,
   qcKindLabel,
@@ -357,6 +359,64 @@ describe('phase 2 helpers', () => {
     const plain = normalizeContext(makeContext());
     expect(plain.active_repeat).toBeNull();
     expect(plain.repeat_ids).toEqual([]);
+  });
+
+  it('normalizes history metadata from context responses', () => {
+    const context = normalizeContext(
+      makeContext({
+        history: {
+          can_undo: true,
+          can_redo: false,
+          undo_label: '保存 L2',
+          redo_label: null,
+          undo_count: 2,
+          redo_count: 0,
+        },
+      }),
+    );
+    expect(context.history).toEqual({
+      can_undo: true,
+      can_redo: false,
+      undo_label: '保存 L2',
+      redo_label: null,
+      undo_count: 2,
+      redo_count: 0,
+    });
+    expect(normalizeHistory(null)).toEqual({});
+    expect(normalizeHistory({ can_undo: 'yes', undo_count: 'x' })).toMatchObject({
+      can_undo: false,
+      can_redo: false,
+      undo_count: 0,
+      redo_count: 0,
+    });
+  });
+
+  it('maps image processing presets to backend query options', () => {
+    expect(imageDisplayOptions('enhanced')).toEqual({
+      enhance: true,
+      denoise: false,
+      temporal_window: 0,
+    });
+    expect(imageDisplayOptions('denoised')).toEqual({
+      enhance: true,
+      denoise: true,
+      temporal_window: 0,
+    });
+    expect(imageDisplayOptions('temporal3')).toEqual({
+      enhance: true,
+      denoise: false,
+      temporal_window: 3,
+    });
+    expect(imageDisplayOptions('temporal8')).toEqual({
+      enhance: true,
+      denoise: false,
+      temporal_window: 8,
+    });
+    expect(imageDisplayOptions('plain')).toEqual({
+      enhance: false,
+      denoise: false,
+      temporal_window: 0,
+    });
   });
 
   it('formats QC values by issue kind', () => {

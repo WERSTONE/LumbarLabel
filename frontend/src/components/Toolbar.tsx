@@ -1,5 +1,10 @@
 import { VERTEBRAE, type Vertebra } from '../api/types';
-import type { LabelMode, TemplateDraft } from '../state';
+import {
+  IMAGE_MODE_OPTIONS,
+  type ImageMode,
+  type LabelMode,
+  type TemplateDraft,
+} from '../state';
 import { Dropdown } from './Dropdown';
 import { Icon } from './Icons';
 
@@ -32,10 +37,12 @@ interface ToolbarProps {
   overlay: boolean;
   crosshair: boolean;
   labelMode: LabelMode;
+  imageMode: ImageMode;
   onToggleInvert: () => void;
   onToggleOverlay: () => void;
   onToggleCrosshair: () => void;
   onLabelModeChange: (mode: LabelMode) => void;
+  onImageModeChange: (mode: ImageMode) => void;
   zoom: number;
   onZoomIn: () => void;
   onZoomOut: () => void;
@@ -82,10 +89,12 @@ export function Toolbar({
   overlay,
   crosshair,
   labelMode,
+  imageMode,
   onToggleInvert,
   onToggleOverlay,
   onToggleCrosshair,
   onLabelModeChange,
+  onImageModeChange,
   zoom,
   onZoomIn,
   onZoomOut,
@@ -242,6 +251,16 @@ export function Toolbar({
           size="sm"
           title="轮廓标签密度"
           leadingIcon="tag"
+        />
+        <Dropdown
+          value={imageMode}
+          options={IMAGE_MODE_OPTIONS}
+          onChange={(value) => onImageModeChange(value as ImageMode)}
+          ariaLabel="图像处理模式"
+          className="toolbar-dropdown image-mode-dropdown"
+          size="sm"
+          title="低剂量图像处理：增强/去噪/时域平均"
+          leadingIcon="contrast"
         />
       </div>
 

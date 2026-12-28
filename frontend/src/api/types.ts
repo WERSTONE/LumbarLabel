@@ -154,6 +154,26 @@ export interface FrameDetail {
   missing?: Record<string, MissingRecord>;
 }
 
+export interface HistoryState {
+  can_undo?: boolean;
+  can_redo?: boolean;
+  undo_label?: string | null;
+  redo_label?: string | null;
+  undo_count?: number;
+  redo_count?: number;
+}
+
+export interface HistoryResponse extends HistoryState {
+  subject: string;
+}
+
+export interface HistoryMutationResponse {
+  ok: boolean;
+  subject: string;
+  action: string;
+  history: HistoryState;
+}
+
 export interface ContextResponse {
   subject: string;
   series: string;
@@ -175,6 +195,7 @@ export interface ContextResponse {
   series_meta?: {
     branches?: BranchInfo[];
   } & Record<string, unknown>;
+  history?: HistoryState;
 }
 
 export interface SaveMeasurementRequest {
@@ -212,6 +233,7 @@ export interface DeleteRequest {
   frame: string;
   vertebra: string;
   repeat?: string;
+  overwrite_confirmed?: boolean;
 }
 
 export interface MissingRequest {
@@ -363,6 +385,19 @@ export interface RepeatsResponse {
   series: string;
   frame: string;
   repeat_ids: string[];
+}
+
+export interface RepeatDeleteRequest {
+  subject: string;
+  repeat: string;
+}
+
+export interface RepeatDeleteResponse {
+  ok: boolean;
+  subject: string;
+  repeat: string;
+  deleted: number;
+  history?: HistoryState;
 }
 
 export interface RepeatCompareRequest {

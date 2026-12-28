@@ -21,6 +21,8 @@ interface FilmstripProps {
   context: ContextResponse | null;
   branches?: BranchRecord[];
   activeRepeat?: string | null;
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
   onSelectFrame: (name: string) => void;
   onManageBranches?: () => void;
 }
@@ -140,6 +142,8 @@ export function Filmstrip({
   context,
   branches: branchesProp,
   activeRepeat,
+  collapsed = false,
+  onToggleCollapsed,
   onSelectFrame,
   onManageBranches,
 }: FilmstripProps) {
@@ -221,7 +225,10 @@ export function Filmstrip({
   const lanes = Math.min(branchSpans.length, 4);
 
   return (
-    <section className="filmstrip" aria-label="帧胶片">
+    <section
+      className={`filmstrip ${collapsed ? 'is-collapsed' : ''}`}
+      aria-label="帧胶片"
+    >
       <div className="film-header">
         <span className="section-label">帧序列</span>
         <span className="film-series" title={series}>
@@ -270,6 +277,18 @@ export function Filmstrip({
             <span>分支</span>
           </button>
         ) : null}
+        {onToggleCollapsed ? (
+          <button
+            type="button"
+            className="film-collapse-btn"
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? '展开帧胶片' : '收起帧胶片'}
+            title={collapsed ? '展开帧胶片' : '收起帧胶片（给画布更多空间）'}
+            onClick={onToggleCollapsed}
+          >
+            <Icon name="chevronDown" size={13} />
+          </button>
+        ) : null}
         <span
           className="film-count"
           title={`已确认 ${confirmed} / ${frames.length}`}
@@ -289,6 +308,7 @@ export function Filmstrip({
         </span>
       </div>
 
+      {collapsed ? null : (
       <div className="film-scroll" ref={scrollRef}>
         <div className="film-track" style={{ width: trackWidth }}>
           <div className="film-cells">
@@ -348,6 +368,7 @@ export function Filmstrip({
           ) : null}
         </div>
       </div>
+      )}
     </section>
   );
 }

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 from collections import OrderedDict
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hmac
 import io
@@ -29,6 +30,7 @@ import tempfile
 import threading
 import traceback
 from typing import Any
+import uuid
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 import zipfile
 
@@ -50,6 +52,7 @@ from ..core.qc import scan_subject_qc
 from ..core.repeatability import aggregate_repeatability, compare_frames
 from ..core.series import ACTIONS, PHASES, Branch
 from ..core.session import Session
+from ..core.store import scan_subject
 
 logger = logging.getLogger("lumbarlabel.api")
 
@@ -137,6 +140,29 @@ class ApiError(Exception):
         self.detail = str(detail) if detail else self.message
 
 
+@dataclass(frozen=True)
+class _FileSnapshot:
+    path: Path
+    existed: bool
+    data: bytes
+
+
+@dataclass
+class _HistoryEntry:
+    label: str
+    before: list[_FileSnapshot]
+    after: list[_FileSnapshot]
+
+
+class _HistoryState:
+    def __init__(self) -> None:
+        self.undo: list[_HistoryEntry] = []
+        self.redo: list[_HistoryEntry] = []
+
+
+HISTORY_LIMIT = 30
+
+
 class ApiState:
     """Shared server configuration and small in-memory image cache."""
 
@@ -154,7 +180,14 @@ class ApiState:
         # detected by Session's frame file signature check.
         self.mutation_lock = threading.Lock()
         self._cache_lock = threading.Lock()
+        self._history_lock = threading.Lock()
+        self._histories: dict[str, _HistoryState] = {}
         self._image_cache: OrderedDict[tuple[Any, ...], bytes] = OrderedDict()
+
+    def history_for(self, root: Path) -> _HistoryState:
+        key = str(Path(root).resolve())
+        with self._history_lock:
+            return self._histories.setdefault(key, _HistoryState())
 
     def cache_get(self, key: tuple[Any, ...]) -> bytes | None:
         with self._cache_lock:
@@ -639,6 +672,203 @@ def _save_frame_transactionally(
         raise
 
 
+# ---------------------------------------------------------------------------
+# In-memory undo/redo history (per subject, latest N mutations)
+# ---------------------------------------------------------------------------
+def _frame_history_paths(
+    session: Session, image_path: Path, repeat: str | None
+) -> list[Path]:
+    if repeat is not None:
+        return [session.store.repeat_path(image_path, repeat)]
+    return [session.store.frame_path(image_path)]
+
+
+def _capture_history_files(paths: list[Path]) -> list[_FileSnapshot]:
+    snapshots: list[_FileSnapshot] = []
+    seen: set[str] = set()
+    for raw_path in paths:
+        path = Path(raw_path)
+        key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            data = path.read_bytes()
+            snapshots.append(_FileSnapshot(path=path, existed=True, data=data))
+        except FileNotFoundError:
+            snapshots.append(_FileSnapshot(path=path, existed=False, data=b""))
+        except OSError as exc:
+            raise ApiError(
+                500,
+                "failed to capture undo snapshot",
+                f"{path}: {exc}",
+            ) from exc
+    return snapshots
+
+
+def _restore_history_files(snapshots: list[_FileSnapshot]) -> None:
+    for snapshot in snapshots:
+        path = snapshot.path
+        try:
+            if snapshot.existed:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                temp = path.with_name(f".{path.name}.restore-{uuid.uuid4().hex}")
+                try:
+                    temp.write_bytes(snapshot.data)
+                    os.replace(temp, path)
+                finally:
+                    try:
+                        temp.unlink()
+                    except FileNotFoundError:
+                        pass
+            else:
+                path.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise ApiError(
+                500,
+                "failed to restore history snapshot",
+                f"{path}: {exc}",
+            ) from exc
+
+
+def _snapshots_match(
+    first: list[_FileSnapshot], second: list[_FileSnapshot]
+) -> bool:
+    return len(first) == len(second) and all(
+        left.path == right.path
+        and left.existed == right.existed
+        and left.data == right.data
+        for left, right in zip(first, second)
+    )
+
+
+def _record_history(
+    state: ApiState,
+    root: Path,
+    label: str,
+    before: list[_FileSnapshot],
+) -> bool:
+    after = _capture_history_files([snapshot.path for snapshot in before])
+    if _snapshots_match(before, after):
+        return False
+    entry = _HistoryEntry(label=label, before=before, after=after)
+    history = state.history_for(root)
+    with state._history_lock:
+        history.undo.append(entry)
+        if len(history.undo) > HISTORY_LIMIT:
+            del history.undo[: len(history.undo) - HISTORY_LIMIT]
+        history.redo.clear()
+    return True
+
+
+def _history_state_payload(history: _HistoryState) -> dict[str, Any]:
+    return {
+        "can_undo": bool(history.undo),
+        "can_redo": bool(history.redo),
+        "undo_label": history.undo[-1].label if history.undo else None,
+        "redo_label": history.redo[-1].label if history.redo else None,
+        "undo_count": len(history.undo),
+        "redo_count": len(history.redo),
+    }
+
+
+def _history_summary(state: ApiState, root: Path) -> dict[str, Any]:
+    history = state.history_for(root)
+    with state._history_lock:
+        return _history_state_payload(history)
+
+
+def _history_get_payload(
+    state: ApiState, query: dict[str, list[str]]
+) -> dict[str, Any]:
+    subject = _query_value(query, "subject", required=True)
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    return {
+        "subject": root.name,
+        **_history_summary(state, root),
+    }
+
+
+def _history_step_payload(
+    state: ApiState, body: dict[str, Any], direction: str
+) -> dict[str, Any]:
+    subject = _body_required_str(body, "subject")
+    with state.mutation_lock:
+        root = mcp_ops.resolve_subject(subject, state.data_root)
+        history = state.history_for(root)
+        with state._history_lock:
+            source = history.undo if direction == "undo" else history.redo
+            target = history.redo if direction == "undo" else history.undo
+            if not source:
+                raise ApiError(
+                    409,
+                    f"nothing to {direction}",
+                    f"{direction} stack is empty",
+                )
+            entry = source[-1]
+        # Restore outside the narrow stack read, still under mutation_lock.
+        snapshots = entry.before if direction == "undo" else entry.after
+        _restore_history_files(snapshots)
+        with state._history_lock:
+            source.pop()
+            target.append(entry)
+            summary = _history_state_payload(history)
+        return {
+            "ok": True,
+            "subject": root.name,
+            "action": entry.label,
+            "history": summary,
+        }
+
+
+def _repeat_history_paths(root: Path, repeat: str) -> list[Path]:
+    session = Session(root)
+    paths: list[Path] = []
+    for series in scan_subject(root):
+        for image in series.images:
+            if repeat in session.store.list_repeats(image):
+                paths.append(session.store.repeat_path(image, repeat))
+    return paths
+
+
+def _delete_repeat_payload(
+    state: ApiState, body: dict[str, Any]
+) -> dict[str, Any]:
+    subject = _body_required_str(body, "subject")
+    repeat = _parse_repeat(body.get("repeat"), "field 'repeat'")
+    if not repeat:
+        raise ApiError(
+            400,
+            "field 'repeat' is required",
+            "repeat must not be empty",
+        )
+    with state.mutation_lock:
+        root = mcp_ops.resolve_subject(subject, state.data_root)
+        paths = _repeat_history_paths(root, repeat)
+        if not paths:
+            raise ApiError(
+                404,
+                f"repeat not found: {repeat}",
+                "no blind repeat files exist for this subject",
+            )
+        before = _capture_history_files(paths)
+        for path in paths:
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                continue
+        _record_history(state, root, f"删除盲标 {repeat}", before)
+        return {
+            "ok": True,
+            "subject": root.name,
+            "repeat": repeat,
+            "deleted": len(paths),
+            "history": _history_summary(state, root),
+        }
+
+
 def _health_payload(state: ApiState) -> dict[str, Any]:
     return {
         "ok": True,
@@ -740,6 +970,7 @@ def _context_payload(state: ApiState, query: dict[str, list[str]]) -> dict[str, 
             {**branch.to_dict(), "label": branch.label}
             for branch in active_branches
         ],
+        "history": _history_summary(state, root),
     }
 
 
@@ -1007,6 +1238,9 @@ def _save_measurement_payload(
         root, entry, image_path, session, annotation, _dims = (
             _load_frame_session(state, subject, series, frame, repeat=repeat)
         )
+        history_before = _capture_history_files(
+            _frame_history_paths(session, image_path, repeat)
+        )
         if review_state == "draft" and not overwrite_confirmed:
             conflict = mcp_ops._conflict_for(annotation, vertebra)
             if conflict:
@@ -1040,6 +1274,7 @@ def _save_measurement_payload(
             guidance.edge_score(gray, measurement.contour)
         )
         session.add_measurement(measurement)
+        _record_history(state, root, f"保存 {vertebra}", history_before)
         detail = _frame_detail(session.frame, session.store, image_path)
         return {
             "ok": True,
@@ -1082,6 +1317,9 @@ def _confirm_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
         root, entry, image_path, session, annotation, _dims = (
             _load_frame_session(state, subject, series, frame, repeat=repeat)
         )
+        history_before = _capture_history_files(
+            _frame_history_paths(session, image_path, repeat)
+        )
         if targets is None:
             confirmed_targets = list(annotation.vertebrae.keys()) + [
                 level
@@ -1112,6 +1350,7 @@ def _confirm_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
                         record.review_state = "confirmed"
 
             _save_frame_transactionally(session, annotation, mutate)
+            _record_history(state, root, "确认标注", history_before)
         detail = _frame_detail(session.frame, session.store, image_path)
         return {
             "ok": True,
@@ -1131,9 +1370,28 @@ def _delete_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
     frame = _body_required_str(body, "frame")
     vertebra = _require_vertebra(body)
     repeat = _parse_repeat(body.get("repeat"), "field 'repeat'")
+    overwrite_confirmed = _body_bool(
+        body, "overwrite_confirmed", default=False
+    )
     with state.mutation_lock:
         root, entry, image_path, session, annotation, _dims = (
             _load_frame_session(state, subject, series, frame, repeat=repeat)
+        )
+        measurement = annotation.vertebrae.get(vertebra)
+        record = annotation.missing.get(vertebra)
+        confirmed_kinds = [
+            kind
+            for kind, item in (("measurement", measurement), ("missing", record))
+            if item is not None and item.review_state == "confirmed"
+        ]
+        if confirmed_kinds and not overwrite_confirmed:
+            raise ApiError(
+                409,
+                f"refusing to delete confirmed annotation: {vertebra} {confirmed_kinds[0]}",
+                "pass overwrite_confirmed=true to delete explicitly",
+            )
+        history_before = _capture_history_files(
+            _frame_history_paths(session, image_path, repeat)
         )
         existed = vertebra in annotation.vertebrae or vertebra in annotation.missing
         if existed:
@@ -1142,6 +1400,7 @@ def _delete_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
                 annotation.missing.pop(vertebra, None)
 
             _save_frame_transactionally(session, annotation, mutate)
+            _record_history(state, root, f"删除 {vertebra}", history_before)
         detail = _frame_detail(session.frame, session.store, image_path)
         return {
             "ok": True,
@@ -1198,8 +1457,10 @@ def _select_template_payload(state: ApiState, body: dict[str, Any]) -> dict[str,
             f"source={template_source!r} version={template_version!r}; "
             f"available={available}",
         )
+    history_before = _capture_history_files([session.store.templates_path])
     if not session.select_template(vertebra, template_source, int(match.version)):
         raise ApiError(500, "failed to select template variant")
+    _record_history(state, root, f"切换 {vertebra} 模板", history_before)
     return {
         "ok": True,
         "subject": root.name,
@@ -1259,6 +1520,9 @@ def _mark_missing_payload(
     with state.mutation_lock:
         root, entry, image_path, session, annotation, _dims = (
             _load_frame_session(state, subject, series, frame, repeat=repeat)
+        )
+        history_before = _capture_history_files(
+            _frame_history_paths(session, image_path, repeat)
         )
         existing_measurement = annotation.vertebrae.get(vertebra)
         if position_raw is None or position_raw == "":
@@ -1324,6 +1588,7 @@ def _mark_missing_payload(
             _save_frame_transactionally(
                 session, annotation, mutate_visibility
             )
+            _record_history(state, root, f"设置 {vertebra} 可见性", history_before)
             synthetic = {
                 **MissingRecord(
                     vertebra=vertebra,
@@ -1366,6 +1631,7 @@ def _mark_missing_payload(
             source=str(source),
         )
         session.mark_missing(record)
+        _record_history(state, root, f"标记 {vertebra} 缺失", history_before)
         detail = _frame_detail(session.frame, session.store, image_path)
         return {
             "ok": True,
@@ -1393,6 +1659,9 @@ def _clear_missing_payload(
         root, entry, image_path, session, annotation, _dims = (
             _load_frame_session(state, subject, series, frame, repeat=repeat)
         )
+        history_before = _capture_history_files(
+            _frame_history_paths(session, image_path, repeat)
+        )
         measurement = annotation.vertebrae.get(vertebra)
         record = annotation.missing.get(vertebra)
         needs_measurement_clear = measurement is not None and (
@@ -1414,6 +1683,7 @@ def _clear_missing_payload(
                     annotation.vertebrae[vertebra] = measurement
 
             _save_frame_transactionally(session, annotation, mutate_clear)
+            _record_history(state, root, f"清除 {vertebra} 缺失", history_before)
         detail = _frame_detail(session.frame, session.store, image_path)
         return {
             "ok": True,
@@ -1479,7 +1749,9 @@ def _save_template_payload(
             raise ApiError(
                 400, f"failed to build template: {exc}", str(exc)
             ) from exc
+        history_before = _capture_history_files([session.store.templates_path])
         saved = session.save_template(template)
+        _record_history(state, root, f"保存 {vertebra} 模板", history_before)
         summary = _template_summary_payload(saved, active=True)
         return {
             "ok": True,
@@ -1543,7 +1815,11 @@ def _delete_template_payload(
                 f"{vertebra}: template variant not found",
                 f"source_image={source_image!r}; available={available}",
             )
+        history_before = _capture_history_files([session.store.templates_path])
         session.delete_template(vertebra, match.source_image)
+        _record_history(
+            state, root, f"删除 {vertebra} 模板", history_before
+        )
         return {
             "ok": True,
             "subject": root.name,
@@ -1582,6 +1858,12 @@ def _batch_apply_payload(
         target_images = entry.images[
             current_index + 1 : current_index + 1 + count
         ]
+        history_paths: list[Path] = []
+        for image in target_images:
+            history_paths.extend(
+                _frame_history_paths(session, image, repeat)
+            )
+        history_before = _capture_history_files(history_paths)
 
         def load_target_frame(
             image: Path,
@@ -1692,6 +1974,9 @@ def _batch_apply_payload(
                 if not write_draft(pimage, pframe, placement):
                     break
 
+        _record_history(
+            state, root, f"批量应用 {vertebra}", history_before
+        )
         detail = _frame_detail(annotation, session.store, image_path)
         return {
             "ok": True,
@@ -1722,6 +2007,9 @@ def _carry_payload(
     with state.mutation_lock:
         root, entry, image_path, session, annotation, (width, height) = (
             _load_frame_session(state, subject, series, frame, repeat=repeat)
+        )
+        history_before = _capture_history_files(
+            _frame_history_paths(session, image_path, repeat)
         )
         current_index = entry.images.index(image_path)
         copies: dict[str, Measurement] = {}
@@ -1759,6 +2047,7 @@ def _carry_payload(
                 annotation.vertebrae.update(copies)
 
             _save_frame_transactionally(session, annotation, mutate_carry)
+            _record_history(state, root, "沿用上一帧", history_before)
         detail = _frame_detail(session.frame, session.store, image_path)
         return {
             "ok": True,
@@ -1874,7 +2163,16 @@ def _save_branch_payload(
             meta.branches.append(branch)
             saved_index = len(meta.branches) - 1
             created = True
+        history_before = _capture_history_files(
+            [session.store.series_meta_path]
+        )
         session.save_series_meta(meta)
+        _record_history(
+            state,
+            root,
+            "更新动作分支" if not created else "新建动作分支",
+            history_before,
+        )
         return {
             "ok": True,
             "subject": root.name,
@@ -1905,7 +2203,11 @@ def _delete_branch_payload(
                 f"branches: {len(meta.branches)}",
             )
         removed = meta.branches.pop(index)
+        history_before = _capture_history_files(
+            [session.store.series_meta_path]
+        )
         session.save_series_meta(meta)
+        _record_history(state, root, "删除动作分支", history_before)
         return {
             "ok": True,
             "subject": root.name,
@@ -2341,6 +2643,9 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/repeats/aggregate":
             self._send_json(200, _repeat_aggregate_payload(state, query))
             return
+        if path == "/api/history":
+            self._send_json(200, _history_get_payload(state, query))
+            return
         raise ApiError(404, "not found", f"unknown API endpoint: {path}")
 
     def _handle_api_post(self, path: str, body: dict[str, Any]) -> None:
@@ -2384,6 +2689,15 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/branches/delete":
             self._send_json(200, _delete_branch_payload(state, body))
+            return
+        if path == "/api/repeats/delete":
+            self._send_json(200, _delete_repeat_payload(state, body))
+            return
+        if path == "/api/history/undo":
+            self._send_json(200, _history_step_payload(state, body, "undo"))
+            return
+        if path == "/api/history/redo":
+            self._send_json(200, _history_step_payload(state, body, "redo"))
             return
         raise ApiError(404, "not found", f"unknown API endpoint: {path}")
 

@@ -11,12 +11,14 @@ import {
   createTemplate,
   deleteBranch,
   deleteMeasurement,
+  deleteRepeat,
   deleteTemplate,
   downloadExport,
   errorMessage,
   exportUrl,
   fetchBranches,
   fetchContext,
+  fetchHistory,
   getApiBase,
   getApiConfigError,
   getApiToken,
@@ -28,9 +30,11 @@ import {
   fetchRepeats,
   fetchSubjects,
   markMissing,
+  redoHistory,
   saveBranch,
   saveMeasurement,
   trySelectTemplate,
+  undoHistory,
 } from './client';
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -309,6 +313,41 @@ describe('phase 2 API surface', () => {
     expect((fetchMock.mock.calls[7] as unknown as [string])[0]).toContain('/api/repeats/compare?');
     await fetchRepeatAggregate('0001');
     expect((fetchMock.mock.calls[8] as unknown as [string])[0]).toContain('/api/repeats/aggregate?subject=0001');
+
+    await deleteRepeat({ subject: '0001', repeat: 'R2' });
+    expect((fetchMock.mock.calls[9] as unknown as [string])[0]).toBe('/api/repeats/delete');
+    const [, repeatDeleteInit] = fetchMock.mock.calls[9] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(repeatDeleteInit.body))).toEqual({
+      subject: '0001',
+      repeat: 'R2',
+    });
+  });
+
+  it('builds history endpoints and forwards delete overwrite flag', async () => {
+    const fetchMock = vi.fn(async () => mockResponse({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    await fetchHistory('0001');
+    expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe(
+      '/api/history?subject=0001',
+    );
+    await undoHistory('0001');
+    expect((fetchMock.mock.calls[1] as unknown as [string])[0]).toBe('/api/history/undo');
+    const [, undoInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(undoInit.body))).toEqual({ subject: '0001' });
+    await redoHistory('0001');
+    expect((fetchMock.mock.calls[2] as unknown as [string])[0]).toBe('/api/history/redo');
+    await deleteMeasurement({
+      subject: '0001',
+      series: 'low',
+      frame: 'f1.jpg',
+      vertebra: 'L3',
+      overwrite_confirmed: true,
+    });
+    const [, deleteInit] = fetchMock.mock.calls[3] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(deleteInit.body))).toMatchObject({
+      vertebra: 'L3',
+      overwrite_confirmed: true,
+    });
   });
 
   it('builds export download URLs and parses filename', async () => {

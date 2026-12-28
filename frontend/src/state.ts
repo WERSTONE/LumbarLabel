@@ -7,6 +7,7 @@ import {
   type FrameDetail,
   type FrameInfo,
   type FrameStatus,
+  type HistoryState,
   type Measurement,
   type MissingRecord,
   type Point,
@@ -20,6 +21,47 @@ import { arcIndices, polygonArea, polygonCentroid } from './geometry';
 export interface TemplateChoice {
   source_image: string;
   version: number;
+}
+
+export type ImageMode = 'enhanced' | 'denoised' | 'temporal3' | 'temporal8' | 'plain';
+
+export const IMAGE_MODE_OPTIONS: Array<{ value: ImageMode; label: string }> = [
+  { value: 'enhanced', label: '增强显示' },
+  { value: 'denoised', label: '去噪增强' },
+  { value: 'temporal3', label: '时域 3 帧' },
+  { value: 'temporal8', label: '时域 8 帧' },
+  { value: 'plain', label: '原图显示' },
+];
+
+export function imageDisplayOptions(mode: ImageMode): {
+  enhance: boolean;
+  denoise: boolean;
+  temporal_window: number;
+} {
+  switch (mode) {
+    case 'denoised':
+      return { enhance: true, denoise: true, temporal_window: 0 };
+    case 'temporal3':
+      return { enhance: true, denoise: false, temporal_window: 3 };
+    case 'temporal8':
+      return { enhance: true, denoise: false, temporal_window: 8 };
+    case 'plain':
+      return { enhance: false, denoise: false, temporal_window: 0 };
+    default:
+      return { enhance: true, denoise: false, temporal_window: 0 };
+  }
+}
+
+export function normalizeHistory(raw: unknown): HistoryState {
+  if (!isRecord(raw)) return {};
+  return {
+    can_undo: raw.can_undo === true,
+    can_redo: raw.can_redo === true,
+    undo_label: typeof raw.undo_label === 'string' ? raw.undo_label : null,
+    redo_label: typeof raw.redo_label === 'string' ? raw.redo_label : null,
+    undo_count: Number.isFinite(Number(raw.undo_count)) ? Number(raw.undo_count) : 0,
+    redo_count: Number.isFinite(Number(raw.redo_count)) ? Number(raw.redo_count) : 0,
+  };
 }
 
 export const MISSING_REASONS: Array<{ label: string; value: string }> = [
@@ -297,6 +339,7 @@ export function normalizeContext(raw: ContextResponse): ContextResponse {
     active_repeat: activeRepeat,
     repeat_ids: repeatIds,
     frame_detail: detail,
+    history: normalizeHistory(raw.history),
   };
 }
 

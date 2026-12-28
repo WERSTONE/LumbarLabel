@@ -668,17 +668,32 @@ def test_save_confirm_delete_missing_and_confirmed_protection(api):
     assert missing_conflict.status == 409
     assert set(missing_conflict.json()) >= {"error", "detail"}
 
-    deleted_missing = api.client.post(
+    # Deleting confirmed records requires an explicit overwrite flag.
+    delete_missing_conflict = api.client.post(
         "/api/measurements/delete",
         {**base, "vertebra": "L4"},
+    )
+    assert delete_missing_conflict.status == 409
+    assert "confirmed" in delete_missing_conflict.json()["error"]
+
+    deleted_missing = api.client.post(
+        "/api/measurements/delete",
+        {**base, "vertebra": "L4", "overwrite_confirmed": True},
     )
     assert deleted_missing.status == 200
     assert "L4" not in deleted_missing.json()["frame"]["missing"]
     assert deleted_missing.json()["frame_status"] == "partial"
 
-    deleted = api.client.post(
+    delete_conflict = api.client.post(
         "/api/measurements/delete",
         {**base, "vertebra": "L2"},
+    )
+    assert delete_conflict.status == 409
+    assert "confirmed" in delete_conflict.json()["error"]
+
+    deleted = api.client.post(
+        "/api/measurements/delete",
+        {**base, "vertebra": "L2", "overwrite_confirmed": True},
     )
     assert deleted.status == 200
     deleted_data = deleted.json()
@@ -1668,7 +1683,7 @@ def test_repeats_isolation_context_compare_and_aggregate(api):
 
     repeat_delete_missing = api.client.post(
         "/api/measurements/delete",
-        {**base, "vertebra": "L4", "repeat": "R2"},
+        {**base, "vertebra": "L4", "repeat": "R2", "overwrite_confirmed": True},
     )
     assert repeat_delete_missing.status == 200
     assert "L4" not in repeat_delete_missing.json()["frame"]["missing"]
@@ -2155,3 +2170,249 @@ def test_repeat_carry_isolation(api):
     assert again.json()["copied"] == []
     assert again.json()["created"] == 0
     assert again.json()["skipped"] == 1
+
+
+def test_history_undo_redo_frame_mutations_and_batch(api):
+    base = {"subject": "0001", "series": "低剂量X线序列"}
+    initial = api.client.get("/api/history", {"subject": "0001"})
+    assert initial.status == 200
+    assert initial.json()["can_undo"] is False
+    assert initial.json()["can_redo"] is False
+
+    empty_undo = api.client.post("/api/history/undo", {"subject": "0001"})
+    assert empty_undo.status == 409
+
+    saved = api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "transform": {"cx": 80.0, "cy": 60.0, "lam": 0.5, "phi_deg": 0.0},
+            "review_state": "draft",
+        },
+    )
+    assert saved.status == 200
+    ctx = api.client.get("/api/context", {**base, "frame": "f0001.jpg"}).json()
+    assert ctx["history"]["can_undo"] is True
+    assert ctx["history"]["undo_label"] == "保存 L2"
+
+    undone = api.client.post("/api/history/undo", {"subject": "0001"})
+    assert undone.status == 200
+    assert undone.json()["action"] == "保存 L2"
+    assert undone.json()["history"]["can_redo"] is True
+    ctx_after_undo = api.client.get(
+        "/api/context", {**base, "frame": "f0001.jpg"}
+    ).json()
+    assert ctx_after_undo["frame_detail"]["vertebrae"] == {}
+    assert ctx_after_undo["frame_status"] == "none"
+    frame_file = api.subject / ".anno" / "frames" / "低剂量X线序列__f0001.json"
+    assert not frame_file.exists()
+
+    redone = api.client.post("/api/history/redo", {"subject": "0001"})
+    assert redone.status == 200
+    assert redone.json()["action"] == "保存 L2"
+    ctx_after_redo = api.client.get(
+        "/api/context", {**base, "frame": "f0001.jpg"}
+    ).json()
+    assert "L2" in ctx_after_redo["frame_detail"]["vertebrae"]
+    assert ctx_after_redo["frame_status"] == "draft"
+
+    # Batch apply touches multiple frame files; undo/redo restores them all.
+    batch = api.client.post(
+        "/api/measurements/batch_apply",
+        {**base, "frame": "f0001.jpg", "vertebra": "L2", "count": 2},
+    )
+    assert batch.status == 200
+    assert batch.json()["created"] == 2
+    f2 = api.client.get("/api/context", {**base, "frame": "f0002.jpg"}).json()
+    f3 = api.client.get("/api/context", {**base, "frame": "f0003.jpg"}).json()
+    assert "L2" in f2["frame_detail"]["vertebrae"]
+    assert "L2" in f3["frame_detail"]["vertebrae"]
+
+    undo_batch = api.client.post("/api/history/undo", {"subject": "0001"})
+    assert undo_batch.status == 200
+    assert undo_batch.json()["action"] == "批量应用 L2"
+    f2_after = api.client.get("/api/context", {**base, "frame": "f0002.jpg"}).json()
+    f3_after = api.client.get("/api/context", {**base, "frame": "f0003.jpg"}).json()
+    assert f2_after["frame_detail"]["vertebrae"] == {}
+    assert f3_after["frame_detail"]["vertebrae"] == {}
+
+    redo_batch = api.client.post("/api/history/redo", {"subject": "0001"})
+    assert redo_batch.status == 200
+    f2_redo = api.client.get("/api/context", {**base, "frame": "f0002.jpg"}).json()
+    assert "L2" in f2_redo["frame_detail"]["vertebrae"]
+
+    # Undo a confirmed deletion restores the confirmed record.
+    confirm = api.client.post("/api/measurements/confirm", {**base, "frame": "f0001.jpg"})
+    assert confirm.status == 200
+    deleted = api.client.post(
+        "/api/measurements/delete",
+        {**base, "frame": "f0001.jpg", "vertebra": "L2", "overwrite_confirmed": True},
+    )
+    assert deleted.status == 200
+    assert deleted.json()["frame"]["vertebrae"] == {}
+    undo_delete = api.client.post("/api/history/undo", {"subject": "0001"})
+    assert undo_delete.status == 200
+    restored = api.client.get(
+        "/api/context", {**base, "frame": "f0001.jpg"}
+    ).json()
+    assert restored["frame_detail"]["vertebrae"]["L2"]["review_state"] == "confirmed"
+
+
+def test_history_undo_template_branch_and_repeat_delete(api):
+    # Template creation and selection undo/redo.
+    contour = [[20, 20], [70, 20], [70, 80], [20, 80]]
+    created = api.client.post(
+        "/api/templates",
+        {
+            "subject": "0001",
+            "series": "高剂量X线",
+            "frame": "R01.jpg",
+            "vertebra": "L1",
+            "contour": contour,
+            "arc_indices": [0, 1],
+            "sign": 1,
+        },
+    )
+    assert created.status == 200
+    undo_template = api.client.post("/api/history/undo", {"subject": "0001"})
+    assert undo_template.status == 200
+    assert undo_template.json()["action"] == "保存 L1 模板"
+    ctx = api.client.get(
+        "/api/context",
+        {"subject": "0001", "series": "高剂量X线", "frame": "R01.jpg"},
+    ).json()
+    assert ctx["templates"]["L1"] == []
+    redo_template = api.client.post("/api/history/redo", {"subject": "0001"})
+    assert redo_template.status == 200
+    ctx = api.client.get(
+        "/api/context",
+        {"subject": "0001", "series": "高剂量X线", "frame": "R01.jpg"},
+    ).json()
+    assert len(ctx["templates"]["L1"]) == 1
+
+    selected = api.client.post(
+        "/api/templates/select",
+        {
+            "subject": "0001",
+            "vertebra": "L3",
+            "template_version": 1,
+            "template_source": "高剂量X线/R01.jpg",
+        },
+    )
+    assert selected.status == 200
+    undo_select = api.client.post("/api/history/undo", {"subject": "0001"})
+    assert undo_select.status == 200
+    session = Session(api.subject)
+    assert session.template("L3").version == 2
+    redo_select = api.client.post("/api/history/redo", {"subject": "0001"})
+    assert redo_select.status == 200
+    assert Session(api.subject).template("L3").version == 1
+    # Restore the fixture's active template for the remaining checks.
+    assert api.client.post(
+        "/api/history/undo", {"subject": "0001"}
+    ).status == 200
+
+    # Branch save/delete undo/redo.
+    branch = api.client.post(
+        "/api/branches",
+        {
+            "subject": "0001",
+            "series": "低剂量X线序列",
+            "action": "flexion",
+            "phase": "outbound",
+            "start": "f0001",
+            "end": "f0002",
+        },
+    )
+    assert branch.status == 200
+    branches = api.client.get(
+        "/api/branches",
+        {"subject": "0001", "series": "低剂量X线序列"},
+    ).json()
+    assert len(branches["branches"]) == 1
+    undo_branch = api.client.post("/api/history/undo", {"subject": "0001"})
+    assert undo_branch.status == 200
+    branches_after = api.client.get(
+        "/api/branches",
+        {"subject": "0001", "series": "低剂量X线序列"},
+    ).json()
+    assert branches_after["branches"] == []
+    redo_branch = api.client.post("/api/history/redo", {"subject": "0001"})
+    assert redo_branch.status == 200
+    branches_redo = api.client.get(
+        "/api/branches",
+        {"subject": "0001", "series": "低剂量X线序列"},
+    ).json()
+    assert len(branches_redo["branches"]) == 1
+
+    # Blind repeat deletion across frames can be undone/redone.
+    for frame in ("f0001.jpg", "f0002.jpg"):
+        assert api.client.post(
+            "/api/measurements/save",
+            {
+                "subject": "0001",
+                "series": "低剂量X线序列",
+                "frame": frame,
+                "vertebra": "L2",
+                "transform": {"cx": 60.0, "cy": 60.0, "lam": 0.5, "phi_deg": 0.0},
+                "review_state": "draft",
+                "repeat": "R2",
+            },
+        ).status == 200
+    deleted = api.client.post(
+        "/api/repeats/delete", {"subject": "0001", "repeat": "R2"}
+    )
+    assert deleted.status == 200
+    assert deleted.json()["deleted"] == 2
+    repeats_after = api.client.get(
+        "/api/repeats",
+        {"subject": "0001", "series": "低剂量X线序列", "frame": "f0001.jpg"},
+    ).json()
+    assert repeats_after["repeat_ids"] == []
+    undo_repeat = api.client.post("/api/history/undo", {"subject": "0001"})
+    assert undo_repeat.status == 200
+    assert undo_repeat.json()["action"] == "删除盲标 R2"
+    repeats_restored = api.client.get(
+        "/api/repeats",
+        {"subject": "0001", "series": "低剂量X线序列", "frame": "f0001.jpg"},
+    ).json()
+    assert repeats_restored["repeat_ids"] == ["R2"]
+    redo_repeat = api.client.post("/api/history/redo", {"subject": "0001"})
+    assert redo_repeat.status == 200
+    repeats_redone = api.client.get(
+        "/api/repeats",
+        {"subject": "0001", "series": "低剂量X线序列", "frame": "f0002.jpg"},
+    ).json()
+    assert repeats_redone["repeat_ids"] == []
+
+
+def test_history_new_mutation_clears_redo(api):
+    base = {"subject": "0001", "series": "低剂量X线序列", "frame": "f0001.jpg"}
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "vertebra": "L2",
+            "transform": {"cx": 60.0, "cy": 60.0, "lam": 0.5, "phi_deg": 0.0},
+        },
+    ).status == 200
+    assert api.client.post("/api/history/undo", {"subject": "0001"}).status == 200
+    history = api.client.get("/api/history", {"subject": "0001"}).json()
+    assert history["can_redo"] is True
+
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **base,
+            "vertebra": "L3",
+            "transform": {"cx": 70.0, "cy": 70.0, "lam": 0.6, "phi_deg": 0.0},
+            "template_version": 2,
+            "template_source": "高剂量X线/R02.jpg",
+        },
+    ).status == 200
+    history_after = api.client.get("/api/history", {"subject": "0001"}).json()
+    assert history_after["can_undo"] is True
+    assert history_after["can_redo"] is False
+    assert api.client.post("/api/history/redo", {"subject": "0001"}).status == 409

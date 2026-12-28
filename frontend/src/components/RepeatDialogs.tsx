@@ -18,6 +18,7 @@ interface RepeatsDialogProps {
   onSwitch: (repeat: string | null) => void;
   onStart: (repeatId: string) => Promise<string | null>;
   onRefresh: () => Promise<string[]>;
+  onDelete: (repeatId: string) => Promise<string | null>;
   onOpenCompare: (repeatId: string) => void;
   onOpenAggregate: () => void;
 }
@@ -30,12 +31,17 @@ export function RepeatsDialog({
   onSwitch,
   onStart,
   onRefresh,
+  onDelete,
   onOpenCompare,
   onOpenAggregate,
 }: RepeatsDialogProps) {
   const [newId, setNewId] = useState(() => nextRepeatId([...repeatIds, ...(activeRepeat ? [activeRepeat] : [])]));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState(activeRepeat ?? '');
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     void onRefresh();
@@ -53,6 +59,12 @@ export function RepeatsDialog({
   ];
   const compareTarget = activeRepeat ?? allIds[0] ?? null;
 
+  useEffect(() => {
+    if (deleteTarget && allIds.includes(deleteTarget)) return;
+    setDeleteTarget(activeRepeat && allIds.includes(activeRepeat) ? activeRepeat : allIds[0] ?? '');
+    setConfirmingDelete(false);
+  }, [activeRepeat, allIds, deleteTarget]);
+
   const handleStart = async () => {
     if (busy) return;
     setBusy(true);
@@ -64,6 +76,21 @@ export function RepeatsDialog({
       return;
     }
     onClose();
+  };
+
+  const handleDelete = async () => {
+    if (deleting || !deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    const result = await onDelete(deleteTarget);
+    if (result) {
+      setDeleteError(result);
+      setDeleting(false);
+      return;
+    }
+    await onRefresh();
+    setDeleting(false);
+    setConfirmingDelete(false);
   };
 
   return (
@@ -133,6 +160,64 @@ export function RepeatsDialog({
         {error ? (
           <div className="dialog-error" role="alert">
             {error}
+          </div>
+        ) : null}
+
+        {allIds.length > 0 ? (
+          <div className="repeat-delete-zone">
+            <div className="repeat-delete-head">
+              <span className="field-label">删除盲标副本</span>
+              <span className="muted-inline">删除该副本在对象内所有帧的记录</span>
+            </div>
+            <div className="repeat-delete-row">
+              <Dropdown
+                value={deleteTarget}
+                options={allIds.map((id) => ({ value: id, label: id }))}
+                onChange={(value) => {
+                  setDeleteTarget(value);
+                  setConfirmingDelete(false);
+                  setDeleteError(null);
+                }}
+                ariaLabel="选择要删除的盲标副本"
+                className="repeat-delete-select"
+                disabled={busy || deleting}
+              />
+              {confirmingDelete ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    disabled={deleting}
+                    onClick={() => void handleDelete()}
+                  >
+                    {deleting ? '删除中…' : '确认删除'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={deleting}
+                    onClick={() => setConfirmingDelete(false)}
+                  >
+                    取消
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger-ghost"
+                  disabled={busy || deleting || !deleteTarget}
+                  onClick={() => setConfirmingDelete(true)}
+                >
+                  <Icon name="trash" size={13} />
+                  删除…
+                </button>
+              )}
+            </div>
+            {deleteError ? (
+              <div className="dialog-error" role="alert">
+                {deleteError}
+              </div>
+            ) : null}
           </div>
         ) : null}
 

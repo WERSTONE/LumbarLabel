@@ -277,9 +277,14 @@ textarea:focus-visible,
   border: 1px solid transparent;
 }
 
-.titlebar-help:hover {
+.titlebar-help:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.08);
   color: var(--text);
+}
+
+.titlebar-help:disabled {
+  opacity: 0.32;
+  cursor: default;
 }
 
 .titlebar-status {
@@ -592,7 +597,11 @@ textarea:focus-visible,
 }
 
 .dropdown.toolbar-dropdown {
-  width: 122px;
+  width: 112px;
+}
+
+.dropdown.toolbar-dropdown.image-mode-dropdown {
+  width: 102px;
 }
 
 .dropdown.toolbar-dropdown .dropdown-trigger {
@@ -2862,6 +2871,39 @@ kbd {
   color: var(--text);
 }
 
+.film-collapse-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex: none;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.film-collapse-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text);
+}
+
+.film-collapse-btn svg {
+  transition: transform 0.16s ease;
+}
+
+.filmstrip.is-collapsed .film-collapse-btn svg {
+  transform: rotate(180deg);
+}
+
+.filmstrip.is-collapsed .film-header {
+  padding-bottom: 1px;
+}
+
 .field-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3193,6 +3235,39 @@ kbd {
 
 .repeat-start-btn {
   height: 30px;
+  flex: none;
+}
+
+.repeat-delete-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  background: rgba(255, 69, 58, 0.04);
+  border: 1px solid rgba(255, 69, 58, 0.16);
+}
+
+.repeat-delete-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.repeat-delete-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.repeat-delete-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.repeat-delete-row .btn {
   flex: none;
 }
 

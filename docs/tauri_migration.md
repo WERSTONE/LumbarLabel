@@ -60,6 +60,7 @@ applicable.
 | `/api/repeats?subject=&series=&frame=` | Repeat IDs for frame |
 | `/api/repeats/compare?subject=&series=&frame=&repeat=` | Frame comparison primary vs repeat |
 | `/api/repeats/aggregate?subject=` | Subject repeatability aggregate |
+| `/api/history?subject=` | Undo/redo availability and labels for the subject (sidecar session history) |
 
 ### POST
 
@@ -68,7 +69,7 @@ applicable.
 | `/api/resolve` | Resolve candidate (`cx/cy/lam/phi_deg`, `bbox`, `quad`, or `endplate_points`) to full contour metadata; same semantics as MCP. |
 | `/api/measurements/save` | Save measurement (`review_state` default `draft`, `source` default `web`); 409 on confirmed conflict unless `overwrite_confirmed: true`. |
 | `/api/measurements/confirm` | Confirm listed `vertebrae` (or all current records) and save. |
-| `/api/measurements/delete` | Delete measurement/missing for a vertebra. |
+| `/api/measurements/delete` | Delete measurement/missing for a vertebra; 409 on confirmed record unless `overwrite_confirmed: true`. |
 | `/api/measurements/batch_apply` | Apply/carry next `count` frames with anchor interpolation; skips existing records. |
 | `/api/measurements/carry` | Copy missing vertebrae from previous frame as drafts. |
 | `/api/missing` | Save/update `MissingRecord` (full or direction-only; `position`/`direction`, `reason`, `note`, `review_state`). |
@@ -78,6 +79,8 @@ applicable.
 | `/api/templates/select` | Activate template variant for subject (`template_version`, `template_source`). |
 | `/api/branches` | Create/update branch (`action`, `phase`, `start`, `end`, optional `index`). |
 | `/api/branches/delete` | Delete branch by `index`. |
+| `/api/repeats/delete` | Delete all files of a blind repeat ID across the subject. |
+| `/api/history/undo` / `/api/history/redo` | Restore the previous/next file snapshot for the subject; returns `action` and updated history summary. |
 
 ## Conventions and safety
 
@@ -89,7 +92,11 @@ applicable.
   superior-anterior, superior-posterior, inferior-posterior, inferior-anterior), or
   `endplate_points` (superior endplate endpoints). Multiple variants require explicit
   `template_version` + `template_source`.
-- Confirmed annotations are protected; `overwrite_confirmed: true` is required to overwrite. MCP
-  writes are always `source="llm"` + `review_state="draft"`; only human/Web confirm promotes them.
-  Blind mode hides annotations client-side (`include_annotations=false`, `show_existing=false` on
-  MCP); the API still returns data to the UI.
+- Confirmed annotations are protected; `overwrite_confirmed: true` is required to overwrite or
+  delete them. MCP writes are always `source="llm"` + `review_state="draft"`; only human/Web
+  confirm promotes them. Blind mode hides annotations client-side
+  (`include_annotations=false`, `show_existing=false` on MCP); the API still returns data to the UI.
+- `context` includes a `history` summary (`can_undo/can_redo`, labels). The sidecar keeps up to 30
+  undo entries per subject in memory, snapshotting affected frame/template/branch/repeat files
+  before and after successful mutations. History is process-local and does not include writes made
+  by external MCP clients.

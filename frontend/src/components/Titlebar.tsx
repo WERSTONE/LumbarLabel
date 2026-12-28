@@ -8,6 +8,12 @@ interface TitlebarProps {
   contextText: string;
   status?: FrameStatus | null;
   repeatActive?: string | null;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  undoLabel?: string | null;
+  redoLabel?: string | null;
+  onUndo?: () => void;
+  onRedo?: () => void;
   onOpenShortcuts?: () => void;
   onOpenRepeats?: () => void;
   onOpenQc?: () => void;
@@ -23,6 +29,12 @@ export function Titlebar({
   contextText,
   status,
   repeatActive,
+  canUndo = false,
+  canRedo = false,
+  undoLabel,
+  redoLabel,
+  onUndo,
+  onRedo,
   onOpenShortcuts,
   onOpenRepeats,
   onOpenQc,
@@ -119,6 +131,40 @@ export function Titlebar({
       </div>
 
       <div className="titlebar-right">
+        {onUndo ? (
+          <button
+            type="button"
+            className="icon-btn titlebar-help"
+            data-no-drag
+            disabled={!canUndo}
+            aria-label="撤销"
+            title={
+              canUndo && undoLabel
+                ? `撤销：${undoLabel}（Ctrl+Z）`
+                : '撤销（Ctrl+Z）'
+            }
+            onClick={onUndo}
+          >
+            <Icon name="undo" size={15} />
+          </button>
+        ) : null}
+        {onRedo ? (
+          <button
+            type="button"
+            className="icon-btn titlebar-help"
+            data-no-drag
+            disabled={!canRedo}
+            aria-label="重做"
+            title={
+              canRedo && redoLabel
+                ? `重做：${redoLabel}（Ctrl+Shift+Z）`
+                : '重做（Ctrl+Shift+Z / Ctrl+Y）'
+            }
+            onClick={onRedo}
+          >
+            <Icon name="redo" size={15} />
+          </button>
+        ) : null}
         {onOpenRepeats ? (
           <button
             type="button"

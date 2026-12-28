@@ -24,6 +24,8 @@ export type IconName =
   | 'refresh'
   | 'alert'
   | 'rotate'
+  | 'undo'
+  | 'redo'
   | 'tag'
   | 'download'
   | 'polygon'
@@ -131,6 +133,18 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M8 2.2 14 13H2L8 2.2Z" />
       <path d="M8 6.2v3.3" />
       <circle cx="8" cy="11.3" r="0.7" fill="currentColor" stroke="none" />
+    </>
+  ),
+  undo: (
+    <>
+      <path d="M5.6 4.4 2.8 7.2l2.8 2.8" />
+      <path d="M3.1 7.2h5.2a4.1 4.1 0 0 1 4.1 4.1v1.2" />
+    </>
+  ),
+  redo: (
+    <>
+      <path d="M10.4 4.4 13.2 7.2l-2.8 2.8" />
+      <path d="M12.9 7.2H7.7A4.1 4.1 0 0 0 3.6 11.3v1.2" />
     </>
   ),
   rotate: (

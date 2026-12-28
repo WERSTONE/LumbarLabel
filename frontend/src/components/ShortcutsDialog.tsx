@@ -51,6 +51,8 @@ const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
       ['Delete / Backspace', '删除选中的标注或缺失'],
       ['M', '标记 / 修改当前椎体缺失'],
       ['Ctrl/⌘ + S', '保存当前候选为草稿'],
+      ['Ctrl/⌘ + Z', '撤销上次修改（模板轮廓编辑时删除最后顶点）'],
+      ['Ctrl/⌘ + Shift + Z / Ctrl + Y', '重做上次撤销'],
       ['F1', '打开 / 关闭快捷键帮助'],
     ],
   },

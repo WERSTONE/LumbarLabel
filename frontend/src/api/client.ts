@@ -13,6 +13,8 @@ import type {
   ExportFormat,
   FramesResponse,
   HealthResponse,
+  HistoryMutationResponse,
+  HistoryResponse,
   ImageRequest,
   MissingClearRequest,
   MissingRequest,
@@ -20,6 +22,8 @@ import type {
   RepeatAggregateResponse,
   RepeatCompareRequest,
   RepeatCompareResponse,
+  RepeatDeleteRequest,
+  RepeatDeleteResponse,
   RepeatsResponse,
   SaveMeasurementRequest,
   SaveMeasurementResponse,
@@ -409,6 +413,23 @@ export function fetchRepeatCompare(body: RepeatCompareRequest): Promise<RepeatCo
 export function fetchRepeatAggregate(subject: string): Promise<RepeatAggregateResponse> {
   const search = new URLSearchParams({ subject });
   return request<RepeatAggregateResponse>(`/repeats/aggregate?${search.toString()}`);
+}
+
+export function deleteRepeat(body: RepeatDeleteRequest): Promise<RepeatDeleteResponse> {
+  return request<RepeatDeleteResponse>('/repeats/delete', jsonInit('POST', body));
+}
+
+export function fetchHistory(subject: string): Promise<HistoryResponse> {
+  const search = new URLSearchParams({ subject });
+  return request<HistoryResponse>(`/history?${search.toString()}`);
+}
+
+export function undoHistory(subject: string): Promise<HistoryMutationResponse> {
+  return request<HistoryMutationResponse>('/history/undo', jsonInit('POST', { subject }));
+}
+
+export function redoHistory(subject: string): Promise<HistoryMutationResponse> {
+  return request<HistoryMutationResponse>('/history/redo', jsonInit('POST', { subject }));
 }
 
 export function exportUrl(subject: string, format: ExportFormat): string {

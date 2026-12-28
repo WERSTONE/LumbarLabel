@@ -63,6 +63,24 @@ export default function App() {
   const sidebarRef = useRef<SidebarHandle>(null);
   const [zoom, setZoom] = useState(1);
   const [dialog, setDialog] = useState<DialogState>(null);
+  const [filmstripCollapsed, setFilmstripCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem('lumbarlabel.filmstripCollapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'lumbarlabel.filmstripCollapsed',
+        filmstripCollapsed ? '1' : '0',
+      );
+    } catch {
+      // Storage can be unavailable in restricted webviews; collapse still works.
+    }
+  }, [filmstripCollapsed]);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -188,14 +206,30 @@ export default function App() {
           canvasRef.current?.actualSize();
           return;
         }
-        if (
-          lower === 'z' &&
-          !shift &&
-          s.templateDraft &&
-          s.templateDraft.stage === 'contour'
-        ) {
-          event.preventDefault();
-          s.popDraftPoint();
+        if (lower === 'z') {
+          if (shift) {
+            if (!isTypingTarget(event.target)) {
+              event.preventDefault();
+              void s.redo();
+            }
+            return;
+          }
+          if (s.templateDraft && s.templateDraft.stage === 'contour') {
+            event.preventDefault();
+            s.popDraftPoint();
+            return;
+          }
+          if (!isTypingTarget(event.target)) {
+            event.preventDefault();
+            void s.undo();
+          }
+          return;
+        }
+        if (lower === 'y') {
+          if (!isTypingTarget(event.target)) {
+            event.preventDefault();
+            void s.redo();
+          }
           return;
         }
         return;
@@ -595,6 +629,12 @@ export default function App() {
         contextText={contextText}
         status={frameStatus}
         repeatActive={state.activeRepeat}
+        canUndo={Boolean(state.history.can_undo) && !workflowLocked}
+        canRedo={Boolean(state.history.can_redo) && !workflowLocked}
+        undoLabel={state.history.undo_label}
+        redoLabel={state.history.redo_label}
+        onUndo={() => void state.undo()}
+        onRedo={() => void state.redo()}
         onOpenShortcuts={() => setDialog({ type: 'shortcuts' })}
         onOpenRepeats={() => setDialog({ type: 'repeats' })}
         onOpenQc={() => setDialog({ type: 'qc' })}
@@ -629,10 +669,12 @@ export default function App() {
         overlay={state.overlay}
         crosshair={state.crosshair}
         labelMode={state.labelMode}
+        imageMode={state.imageMode}
         onToggleInvert={state.toggleInvert}
         onToggleOverlay={state.toggleOverlay}
         onToggleCrosshair={state.toggleCrosshair}
         onLabelModeChange={state.setLabelMode}
+        onImageModeChange={state.setImageMode}
         zoom={zoom}
         onZoomIn={() => canvasRef.current?.zoomBy(1.18)}
         onZoomOut={() => canvasRef.current?.zoomBy(1 / 1.18)}
@@ -674,6 +716,7 @@ export default function App() {
             invert={state.invert}
             crosshair={state.crosshair}
             labelMode={state.labelMode}
+            imageMode={state.imageMode}
             candidate={state.candidate}
             templateDraft={templateDraft}
             activeRepeat={state.activeRepeat}
@@ -753,6 +796,8 @@ export default function App() {
           context={state.context}
           branches={state.branches}
           activeRepeat={state.activeRepeat}
+          collapsed={filmstripCollapsed}
+          onToggleCollapsed={() => setFilmstripCollapsed((value) => !value)}
           onSelectFrame={state.selectFrame}
           onManageBranches={requestBranches}
         />
@@ -775,9 +820,14 @@ export default function App() {
         <ConfirmDialog
           title={`删除 ${dialogVertebra} 标注？`}
           message={
-            dialogMissing && !dialogMeasurement
-              ? `将清除 ${dialogVertebra} 在当前帧的缺失记录，并立即保存。`
-              : `将删除 ${dialogVertebra} 在当前帧的标注，并立即保存。`
+            dialogMissing?.review_state === 'confirmed' ||
+            dialogMeasurement?.review_state === 'confirmed'
+              ? dialogMissing && !dialogMeasurement
+                ? `将清除 ${dialogVertebra} 已确认的缺失记录，并立即保存；可用撤销恢复。`
+                : `将删除 ${dialogVertebra} 已确认的标注，并立即保存；可用撤销恢复。`
+              : dialogMissing && !dialogMeasurement
+                ? `将清除 ${dialogVertebra} 在当前帧的缺失记录，并立即保存。`
+                : `将删除 ${dialogVertebra} 在当前帧的标注，并立即保存。`
           }
           confirmLabel="删除"
           danger
@@ -876,6 +926,7 @@ export default function App() {
           onSwitch={state.selectRepeat}
           onStart={state.startRepeat}
           onRefresh={state.refreshRepeatIds}
+          onDelete={state.deleteRepeat}
           onOpenCompare={(repeat) => setDialog({ type: 'repeatCompare', repeat })}
           onOpenAggregate={() => setDialog({ type: 'repeatAggregate' })}
         />

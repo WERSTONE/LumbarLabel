@@ -8,12 +8,14 @@ import {
   createTemplate,
   deleteBranch as deleteBranchApi,
   deleteMeasurement,
+  deleteRepeat as deleteRepeatApi,
   deleteTemplate as deleteTemplateApi,
   downloadExport,
   errorMessage,
   fetchBranches,
   fetchContext,
   fetchFrames,
+  fetchHistory,
   fetchQc,
   fetchRepeatAggregate,
   fetchRepeatCompare,
@@ -21,9 +23,11 @@ import {
   fetchSeries,
   fetchSubjects,
   markMissing,
+  redoHistory,
   saveBranch as saveBranchApi,
   saveMeasurement,
   trySelectTemplate,
+  undoHistory,
 } from '../api/client';
 import {
   VERTEBRAE,
@@ -32,6 +36,7 @@ import {
   type ExportFormat,
   type FrameInfo,
   type FrameStatus,
+  type HistoryState,
   type Measurement,
   type MissingRecord,
   type Point,
@@ -50,6 +55,7 @@ import {
   frameStats,
   normalizeBranches,
   normalizeContext,
+  normalizeHistory,
   normalizeRepeatIds,
   normalizeSourcePath,
   parseTemplateSource,
@@ -59,6 +65,7 @@ import {
   updateFrameStatus,
   variantLabel,
   type Candidate,
+  type ImageMode,
   type LabelMode,
   type TemplateChoice,
   type TemplateDraft,
@@ -184,6 +191,8 @@ export function useAppState() {
   const [overlay, setOverlay] = useState(true);
   const [crosshair, setCrosshair] = useState(false);
   const [labelMode, setLabelMode] = useState<LabelMode>('compact');
+  const [imageMode, setImageMode] = useState<ImageMode>('enhanced');
+  const [history, setHistory] = useState<HistoryState>({});
   const [templateChoices, setTemplateChoices] = useState<
     Partial<Record<Vertebra, TemplateChoice>>
   >({});
@@ -287,6 +296,10 @@ export function useAppState() {
     setBranches(normalizeBranches(raw));
   }, []);
 
+  const applyHistory = useCallback((raw: unknown) => {
+    setHistory(normalizeHistory(raw));
+  }, []);
+
   const setSelection = useCallback((value: Vertebra | null) => {
     selectedRef.current = value;
     setSelected(value);
@@ -332,6 +345,7 @@ export function useAppState() {
         }
         setRepeatIdsBoth(normalizedRepeatIds);
         applyBranches(normalized.branches ?? []);
+        applyHistory(normalized.history);
         if (!repeat) {
           setFrames((previous) =>
             updateFrameStatus(previous, frameName, normalized.frame_status),
@@ -358,7 +372,7 @@ export function useAppState() {
         return null;
       }
     },
-    [applyBranches, setRepeatIdsBoth],
+    [applyBranches, applyHistory, setRepeatIdsBoth],
   );
 
   const clearOpenFrame = useCallback(() => {
@@ -431,6 +445,7 @@ export function useAppState() {
       setFramesError(null);
       setTemplateChoices({});
       templateChoicesRef.current = {};
+      applyHistory({});
       setFramesLoading(true);
       try {
         const response = await fetchSeries(name);
@@ -451,7 +466,7 @@ export function useAppState() {
         setFramesError(errorMessage(error));
       }
     },
-    [applyCandidate, clearOpenFrame, loadFramesFor],
+    [applyCandidate, applyHistory, clearOpenFrame, loadFramesFor],
   );
 
   const initialize = useCallback(async (): Promise<void> => {
@@ -1622,12 +1637,15 @@ export function useAppState() {
       return;
     }
     try {
+      const frameDetail = contextRef.current?.frame_detail;
+      const existing = frameDetail?.vertebrae?.[level] ?? frameDetail?.missing?.[level];
       await deleteMeasurement({
         subject: subjectName,
         series: seriesName,
         frame: frameName,
         vertebra: level,
         repeat: activeRepeatRef.current ?? undefined,
+        overwrite_confirmed: existing?.review_state === 'confirmed' ? true : undefined,
       });
       setSelection(null);
       const reloaded = await loadContextFor(subjectName, seriesName, frameName, {
@@ -1791,6 +1809,7 @@ export function useAppState() {
       if (repeat && !currentRepeatIds.includes(repeat)) currentRepeatIds.push(repeat);
       setRepeatIdsBoth(currentRepeatIds);
       applyBranches(normalized.branches ?? []);
+      applyHistory(normalized.history);
       setContextLoading(false);
       setImageNonce((value) => value + 1);
       const currentSelected = selectedRef.current;
@@ -1819,7 +1838,138 @@ export function useAppState() {
       setContextError(message);
       showToast(`重新载入失败：${message}`, 'error');
     }
-  }, [applyBranches, applyCandidate, initialize, loadContextFor, setSelection, setRepeatIdsBoth, showToast]);
+  }, [applyBranches, applyCandidate, applyHistory, initialize, loadContextFor, setSelection, setRepeatIdsBoth, showToast]);
+
+  const historyStep = useCallback(
+    async (direction: 'undo' | 'redo'): Promise<void> => {
+      if (busyRef.current) return;
+      if (candidateRef.current || templateDraftRef.current) {
+        showToast('请先完成或取消当前操作，再撤销/重做', 'error');
+        return;
+      }
+      const subjectName = subjectRef.current;
+      if (!subjectName) return;
+      if (!beginBusy(direction)) return;
+      try {
+        const response =
+          direction === 'undo'
+            ? await undoHistory(subjectName)
+            : await redoHistory(subjectName);
+        applyHistory(response.history);
+        templateChoicesRef.current = {};
+        setTemplateChoices({});
+        const seriesName = seriesRef.current;
+        const frameName = frameRef.current;
+        if (seriesName) {
+          try {
+            const framesResponse = await fetchFrames({
+              subject: subjectName,
+              series: seriesName,
+              offset: 0,
+              limit: 5000,
+            });
+            const list = normalizeFrameList(framesResponse.frames);
+            framesRef.current = list;
+            setFrames(list);
+          } catch {
+            // Keep the existing frame list; context reload still reports the frame.
+          }
+        }
+        if (seriesName && frameName) {
+          await loadContextFor(subjectName, seriesName, frameName, {
+            preserveSelection: true,
+          });
+        }
+        showToast(
+          `${direction === 'undo' ? '已撤销' : '已重做'}：${response.action}`,
+          'success',
+        );
+      } catch (error) {
+        const message = errorMessage(error);
+        showToast(
+          `${direction === 'undo' ? '撤销' : '重做'}失败：${message}`,
+          'error',
+        );
+      } finally {
+        endBusy();
+      }
+    },
+    [
+      applyHistory,
+      beginBusy,
+      endBusy,
+      loadContextFor,
+      showToast,
+    ],
+  );
+
+  const undo = useCallback(() => historyStep('undo'), [historyStep]);
+  const redo = useCallback(() => historyStep('redo'), [historyStep]);
+
+  const deleteRepeatCopy = useCallback(
+    async (repeatId: string): Promise<string | null> => {
+      if (candidateRef.current || templateDraftRef.current) {
+        return '请先完成或取消当前操作，再删除盲标副本。';
+      }
+      if (busyRef.current) return '正在处理其他操作，请稍候。';
+      const subjectName = subjectRef.current;
+      if (!subjectName) return '没有当前对象。';
+      if (!beginBusy('repeat-delete')) return '正在处理其他操作，请稍候。';
+      try {
+        const response = await deleteRepeatApi({
+          subject: subjectName,
+          repeat: repeatId,
+        });
+        const wasActive = activeRepeatRef.current === repeatId;
+        if (wasActive) {
+          setRepeatState(null);
+        }
+        const seriesName = seriesRef.current;
+        const frameName = frameRef.current;
+        if (seriesName && frameName) {
+          await loadContextFor(subjectName, seriesName, frameName, {
+            repeat: wasActive ? null : activeRepeatRef.current,
+            preserveSelection: true,
+          });
+        }
+        setRepeatIdsBoth(
+          repeatIdsRef.current.filter((item) => item !== repeatId),
+        );
+        applyHistory(response.history);
+        showToast(
+          `已删除盲标副本 ${repeatId}（${response.deleted} 帧）`,
+          'success',
+        );
+        return null;
+      } catch (error) {
+        const message = errorMessage(error);
+        showToast(`删除盲标副本失败：${message}`, 'error');
+        return message;
+      } finally {
+        endBusy();
+      }
+    },
+    [
+      applyHistory,
+      beginBusy,
+      endBusy,
+      loadContextFor,
+      setRepeatIdsBoth,
+      setRepeatState,
+      showToast,
+    ],
+  );
+
+  const refreshHistory = useCallback(async (): Promise<void> => {
+    const subjectName = subjectRef.current;
+    if (!subjectName) return;
+    try {
+      const response = await fetchHistory(subjectName);
+      if (subjectRef.current === subjectName) applyHistory(response);
+    } catch {
+      // History refresh is best-effort; mutations still work without it.
+    }
+  }, [applyHistory]);
 
   // ------------------------------------------------------------------
   // Phase 2 actions: repeats, batch/carry, branches, QC, export
@@ -2127,6 +2277,7 @@ export function useAppState() {
           index: input.index,
         });
         applyBranches(response.branches);
+        await refreshHistory();
         showToast(input.index !== undefined ? '动作分支已更新' : '动作分支已新建', 'success');
         return null;
       } catch (error) {
@@ -2137,7 +2288,7 @@ export function useAppState() {
         endBusy();
       }
     },
-    [applyBranches, beginBusy, endBusy, showToast],
+    [applyBranches, beginBusy, endBusy, refreshHistory, showToast],
   );
 
   const deleteBranch = useCallback(
@@ -2159,6 +2310,7 @@ export function useAppState() {
           index,
         });
         applyBranches(response.branches);
+        await refreshHistory();
         showToast('动作分支已删除', 'success');
         return null;
       } catch (error) {
@@ -2169,7 +2321,7 @@ export function useAppState() {
         endBusy();
       }
     },
-    [applyBranches, beginBusy, endBusy, showToast],
+    [applyBranches, beginBusy, endBusy, refreshHistory, showToast],
   );
 
   const runQc = useCallback(
@@ -2335,6 +2487,8 @@ export function useAppState() {
     overlay,
     crosshair,
     labelMode,
+    imageMode,
+    history,
     toast,
     busy,
     imageNonce,
@@ -2393,6 +2547,9 @@ export function useAppState() {
     getRepeatAggregate,
     batchApply,
     carryPrevious,
+    deleteRepeat: deleteRepeatCopy,
+    undo,
+    redo,
     refreshBranches,
     saveBranch,
     deleteBranch,
@@ -2404,6 +2561,7 @@ export function useAppState() {
     toggleOverlay,
     toggleCrosshair,
     setLabelMode,
+    setImageMode,
     showToast,
     dismissToast,
   };

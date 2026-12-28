@@ -26,7 +26,13 @@ import {
   transformTemplateGeometry,
   wrapDeg,
 } from '../geometry';
-import type { Candidate, LabelMode, TemplateDraft } from '../state';
+import {
+  imageDisplayOptions,
+  type Candidate,
+  type ImageMode,
+  type LabelMode,
+  type TemplateDraft,
+} from '../state';
 import { Icon } from './Icons';
 
 const FONT_STACK =
@@ -80,6 +86,7 @@ interface CanvasProps {
   invert: boolean;
   crosshair: boolean;
   labelMode: LabelMode;
+  imageMode: ImageMode;
   candidate: Candidate | null;
   templateDraft: TemplateDraft | null;
   activeRepeat: string | null;
@@ -253,6 +260,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     invert,
     crosshair,
     labelMode,
+    imageMode,
     candidate,
     templateDraft,
     activeRepeat,
@@ -452,20 +460,23 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       setImageError('图像载入失败，请检查 API 或图像文件是否存在。');
       scheduleDraw();
     };
+    const display = imageDisplayOptions(imageMode);
     img.src = buildImageUrl({
       subject,
       series,
       frame,
       mode: 'display',
       invert,
-      enhance: true,
+      enhance: display.enhance,
+      denoise: display.denoise,
+      temporal_window: display.temporal_window,
       nonce: imageNonce || undefined,
       repeat: activeRepeat ?? undefined,
     });
     return () => {
       cancelled = true;
     };
-  }, [subject, series, frame, invert, activeRepeat, imageNonce, loadNonce, fitViewport, scheduleDraw]);
+  }, [subject, series, frame, invert, imageMode, activeRepeat, imageNonce, loadNonce, fitViewport, scheduleDraw]);
 
   // Track container size and keep fit mode in sync on resize.
   useEffect(() => {
