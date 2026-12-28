@@ -594,6 +594,32 @@ _TOOL_DEFS: dict[str, dict[str, Any]] = {
         },
         ["vertebra"],
     ),
+    "propose_chain_from_seeds": _tool(
+        "propose_chain_from_seeds",
+        "Propose rough placements from >=2 seed candidate objects using similarity fit. Read-only, blind-safe; always verify visually.",
+        {
+            "seeds": {
+                "type": "array",
+                "items": {"type": "object"},
+                "minItems": 2,
+                "maxItems": 6,
+            },
+            "template_version": {"type": "integer"},
+            "template_source": {"type": "string"},
+        },
+        ["seeds"],
+    ),
+    "track_from_previous": _tool(
+        "track_from_previous",
+        "Propose initial candidates for this frame by local similarity tracking from the nearest annotated neighbor frames. Read-only, never writes; unavailable in blind/repeat scope. Check trusted/low_confidence/untracked and re-render before saving.",
+        {
+            "vertebrae": {
+                "type": "array",
+                "items": {"type": "string", "enum": list(VERTEBRAE)},
+            },
+            "max_lookback": {"type": "integer", "minimum": 1, "maximum": 60},
+        },
+    ),
     "save_draft": _tool(
         "save_draft",
         "Save ONE candidate as a draft (review_state=draft, source=llm). Confirmed records are protected. Candidate modes: standard cx/cy/lam/phi_deg; bbox(+endplate_angle_deg); quad; endplate_points. Never mix modes.",
@@ -651,6 +677,8 @@ _READ_ONLY_TOOLS = {
     "render_landmarks",
     "adjust_candidate",
     "propose_chain_from_seed",
+    "propose_chain_from_seeds",
+    "track_from_previous",
 }
 _WRITE_TOOLS = {"save_draft", "save_drafts", "mark_missing"}
 
@@ -666,6 +694,8 @@ _TOOL_TITLES = {
     "render_landmarks": "校验层级点位",
     "adjust_candidate": "调整候选",
     "propose_chain_from_seed": "生成链式初值",
+    "propose_chain_from_seeds": "生成链式初值",
+    "track_from_previous": "跟踪上一帧初值",
     "save_draft": "保存草稿",
     "save_drafts": "保存草稿",
     "mark_missing": "标记缺失",
@@ -713,6 +743,9 @@ def _tool_event_detail(name: str, args: dict[str, Any]) -> str:
         return str(cand.get("vertebra") or "")
     if name == "propose_chain_from_seed":
         return str(args.get("vertebra") or "")
+    if name == "track_from_previous":
+        levels = args.get("vertebrae")
+        return "、".join(str(level) for level in levels) if isinstance(levels, list) else ""
     return ""
 
 
@@ -776,6 +809,22 @@ class AgentJob:
             if len(self.events) > 120:
                 del self.events[: len(self.events) - 120]
             return event
+
+    def update_event(
+        self,
+        seq: int,
+        *,
+        status: str | None = None,
+        detail: str | None = None,
+    ) -> None:
+        with self.lock:
+            for event in reversed(self.events):
+                if event.get("seq") == seq:
+                    if status is not None:
+                        event["status"] = status
+                    if detail is not None:
+                        event["detail"] = detail
+                    break
 
     def add_warning(self, message: str) -> None:
         text = str(message).strip()
@@ -858,15 +907,13 @@ class AgentToolbox:
             self.width, self.height = image.size
         self.task = job.task
         self.target_vertebra = job.vertebra
-        self.repeat_blind = bool(self.repeat)
         if self.task == "review":
-            self.allowed = set(_READ_ONLY_TOOLS)
+            self.allowed = set(_READ_ONLY_TOOLS) - {"track_from_previous"}
         else:
             self.allowed = set(_READ_ONLY_TOOLS) | set(_WRITE_TOOLS)
-            if self.task == "annotate_vertebra" and self.target_vertebra:
-                # Candidate proposal tools stay available; writes are restricted
-                # in _check_write_scope.
-                pass
+        if self.repeat:
+            # track_from_previous reads primary neighbor annotations.
+            self.allowed.discard("track_from_previous")
         self.drafts: list[dict[str, Any]] = []
         self.missing: list[dict[str, Any]] = []
         self.history_before: dict[Path, bytes | None] = {}
@@ -1158,6 +1205,41 @@ class AgentToolbox:
         )
         return result, []
 
+    def _tool_propose_chain_from_seeds(self, args: dict[str, Any]):
+        seeds = args.get("seeds")
+        if not isinstance(seeds, list) or len(seeds) < 2:
+            raise ValueError("seeds must be a list of at least 2 candidates")
+        result = mcp_ops.propose_chain_from_seeds(
+            self.subject_name,
+            self.series_name,
+            self.frame_name,
+            seeds,
+            template_version=args.get("template_version"),
+            template_source=args.get("template_source"),
+            data_root=self._frame_scoped_data_root(),
+        )
+        return result, []
+
+    def _tool_track_from_previous(self, args: dict[str, Any]):
+        if self.repeat:
+            raise ValueError("track_from_previous is not available in blind/repeat scope")
+        vertebrae = args.get("vertebrae")
+        if vertebrae is not None:
+            if not isinstance(vertebrae, list) or any(
+                str(level) not in VERTEBRAE for level in vertebrae
+            ):
+                raise ValueError("vertebrae must be a list of L1..S1")
+            vertebrae = [str(level) for level in vertebrae]
+        result = mcp_ops.track_from_previous(
+            self.subject_name,
+            self.series_name,
+            self.frame_name,
+            vertebrae=vertebrae,
+            data_root=self._frame_scoped_data_root(),
+            max_lookback=_clamp_int(args.get("max_lookback"), 1, 60, 30),
+        )
+        return result, []
+
     # -- write tools ---------------------------------------------------------
     def _clean_candidate(self, raw: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(raw, dict):
@@ -1427,6 +1509,8 @@ _DEFAULT_HANDLERS: dict[str, str] = {
     "render_landmarks": "_tool_render_landmarks",
     "adjust_candidate": "_tool_adjust_candidate",
     "propose_chain_from_seed": "_tool_propose_chain_from_seed",
+    "propose_chain_from_seeds": "_tool_propose_chain_from_seeds",
+    "track_from_previous": "_tool_track_from_previous",
     "save_draft": "_tool_save_draft",
     "save_drafts": "_tool_save_drafts",
     "mark_missing": "_tool_mark_missing",
@@ -1456,6 +1540,7 @@ ANATOMY AND WORKFLOW
 - Contour encloses the vertebral BODY only, not discs or posterior elements. Anchor from S1 upward to avoid T12/L1 off-by-one errors. Adjacent bodies follow a smooth lumbar curve.
 - Inspect the rendered images before every save. Use get_frame_context -> list_templates/render_template if needed -> render_frame (grid) -> render_vertebra per level with a candidate -> adjust_candidate (small dx/dy/scale/rotate) -> re-render same vertebra -> save_draft when the contour matches cortex and endplates, else mark_missing if evidence is insufficient.
 - edge_score is a weak diagnostic, never an acceptance gate. If two rounds show no visible improvement, stop and reconsider level/template/visibility.
+- Optional initializers: track_from_previous can propose initial candidates from the nearest annotated neighbor frames (read-only; unavailable in blind/repeat scope). propose_chain_from_seed(s) gives rough chain geometry. Always check trusted/low_confidence/untracked/warnings and visually verify before saving.
 - Call get_annotation_guide if you need the full anatomy teaching guide.
 
 FINAL RESPONSE
@@ -1752,10 +1837,10 @@ class AgentManager:
                         detail="",
                         status="running",
                     )
+                    event_seq = int(event["seq"])
                     if not isinstance(args, dict):
                         message = "invalid tool arguments JSON"
-                        event["status"] = "error"
-                        event["detail"] = message
+                        job.update_event(event_seq, status="error", detail=message)
                         messages.append(
                             {
                                 "role": "tool",
@@ -1767,7 +1852,7 @@ class AgentManager:
                         continue
                     detail = _tool_event_detail(name, args)
                     if detail:
-                        event["detail"] = detail
+                        job.update_event(event_seq, detail=detail)
                     try:
                         if name in _WRITE_TOOLS:
                             with self.mutation_lock:
@@ -1777,8 +1862,7 @@ class AgentManager:
                             result, images = toolbox.execute(name, args)
                     except Exception as exc:  # tool errors go back to model
                         message = _safe_error(exc)
-                        event["status"] = "error"
-                        event["detail"] = message
+                        job.update_event(event_seq, status="error", detail=message)
                         if "confirmed" in message.lower() or "已确认" in message:
                             job.add_warning(f"已确认记录未覆盖：{message}")
                         messages.append(
@@ -1790,7 +1874,7 @@ class AgentManager:
                             }
                         )
                         continue
-                    event["status"] = "done"
+                    job.update_event(event_seq, status="done")
                     if toolbox.latest_preview:
                         job.set_preview(toolbox.latest_preview)
                         toolbox.latest_preview = None

@@ -587,3 +587,34 @@ def test_config_clear_key_and_token_auth(agent_api, monkeypatch):
     authorized = client.post("/api/agent/config?token=agent-token-123", {"enabled": False})
     assert authorized.status == 200
     assert authorized.json()["enabled"] is False
+
+
+def test_track_tool_is_read_only_and_blocked_in_repeat(agent_api):
+    client = agent_api["client"]
+    _configure(client)
+    primary_provider = FakeProvider(
+        [
+            _tool_call("t1", "track_from_previous", {"vertebrae": ["L1"]}),
+            _final("已检查跟踪初值。"),
+        ]
+    )
+    agent_api["state"].agent_manager.provider_factory = lambda cfg: primary_provider
+    primary_job = _start(client, "annotate_vertebra", vertebra="L1")
+    primary_done = _wait_job(client, primary_job["id"])
+    assert primary_done["status"] == "completed"
+    assert "track_from_previous" in primary_provider.tool_names[0]
+    assert all(event["status"] == "done" for event in primary_done["events"])
+    assert primary_done["result"]["drafts"] == []
+
+    repeat_provider = FakeProvider(
+        [
+            _tool_call("t2", "track_from_previous", {"vertebrae": ["L1"]}),
+            _final("盲标内未使用主标注。"),
+        ]
+    )
+    agent_api["state"].agent_manager.provider_factory = lambda cfg: repeat_provider
+    repeat_job = _start(client, "annotate_vertebra", vertebra="L1", repeat="R2")
+    repeat_done = _wait_job(client, repeat_job["id"])
+    assert repeat_done["status"] == "completed"
+    assert "track_from_previous" not in repeat_provider.tool_names[0]
+    assert any(event["status"] == "error" for event in repeat_done["events"])

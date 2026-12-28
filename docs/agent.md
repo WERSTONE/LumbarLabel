@@ -20,6 +20,8 @@
 | `annotate_frame` | 标注当前帧 | 可保存/标记当前帧各椎体草稿 |
 | `review` | 复核当前帧 | 只读检查当前帧标注、缺失和 QC，返回简短中文要点 |
 
+标注任务可选使用只读初值工具：`track_from_previous`（仅主标注/非盲标可用，repeat 作用域自动隐藏）和 `propose_chain_from_seed(s)`；`edge_score` 与跟踪置信度均不作为自动验收门槛，仍需视觉复核。
+
 ## 配置
 
 界面入口：标题栏设置齿轮（或 `Ctrl/⌘ + ,`）→ 助手 → Base URL / 模型 / API Key / 最大步骤 / 启用开关，可测试连接。
