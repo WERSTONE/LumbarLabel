@@ -18,7 +18,7 @@ COLORS = {
     "border_soft": "#18222d",
     "text": "#e7eef8",
     "muted": "#90a3ba",
-    "faint": "#5d7288",
+    "faint": "#6b8299",
     "accent": "#4f8cff",
     "accent_hover": "#6ba0ff",
     "accent_soft": "#16294a",
@@ -30,6 +30,15 @@ COLORS = {
     "red": "#fb7185",
     "purple": "#a78bfa",
 }
+
+# 4pt spacing grid shared by UI panels/widgets (SwiftUI-like rhythm).
+GRID_UNIT = 4
+GAP_XS = 4
+GAP_SM = 8
+GAP_MD = 12
+GAP_LG = 16
+RADIUS_CARD = 12
+RADIUS_CONTROL = 8
 
 
 def _register_fonts() -> None:
@@ -68,10 +77,10 @@ QLabel#Chip {
     padding: 2px 8px; color: @muted; font-size: 10px;
 }
 QLabel#Lambda {
-    color: @pink; font-size: 26px; font-weight: 700;
+    color: @pink; font-size: 24px; font-weight: 700;
 }
-QLabel#Metric { color: @text; font-size: 12px; }
-QLabel#MetricMuted { color: @muted; font-size: 11px; }
+QLabel#Metric { color: @text; font-size: 11px; font-weight: 600; }
+QLabel#MetricMuted { color: @muted; font-size: 10px; }
 QLabel#Toast {
     background: @bg_elev; border: 1px solid @border; border-radius: 8px;
     padding: 9px 16px; color: @text; font-size: 11px;
@@ -87,23 +96,34 @@ QLabel#ModeBadge {
 }
 
 QFrame#Card {
-    background: @bg_card;
-    border: 1px solid @border_soft;
-    border-radius: 10px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #151e29, stop:1 #121a23);
+    border: 1px solid @border;
+    border-radius: 12px;
 }
 QFrame#Separator { background: @border_soft; }
 QFrame#ZoomPanel {
-    background: rgba(14, 20, 27, 0.9);
+    background: rgba(14, 20, 27, 0.92);
     border: 1px solid @border;
-    border-radius: 9px;
+    border-radius: 12px;
 }
-QFrame#EmptyState { background: transparent; }
+QFrame#EmptyState {
+    background: rgba(19, 27, 37, 0.78);
+    border: 1px solid @border;
+    border-radius: 16px;
+}
+QFrame#EmptyIcon {
+    background: @bg_elev;
+    border: 1px solid @border;
+    border-radius: 16px;
+}
+QLabel#EmptyTitle { color: @text; font-size: 17px; font-weight: 600; }
+QLabel#EmptySubtitle { color: @muted; font-size: 11px; }
 
 QToolButton {
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 7px;
-    padding: 5px 8px;
+    border-radius: 8px;
+    padding: 4px 8px;
     color: @muted;
     font-size: 11px;
 }
@@ -118,6 +138,7 @@ QToolButton:disabled { color: @faint; }
 QToolButton#HeaderButton {
     padding: 6px 10px;
     border: 1px solid @border;
+    border-radius: 8px;
     background: @bg_card;
     color: @text;
     font-size: 11px;
@@ -136,7 +157,7 @@ QToolButton#Primary {
 QToolButton#Primary:hover { background: #3b7bff; }
 QToolButton#ZoomButton {
     padding: 0;
-    border-radius: 5px;
+    border-radius: 7px;
     color: @muted;
     font-size: 15px;
 }
@@ -144,8 +165,8 @@ QToolButton#ZoomButton:hover { background: @bg_hover; color: @text; }
 QToolButton#VertebraButton {
     background: @bg_deep;
     border: 1px solid @border_soft;
-    border-radius: 6px;
-    padding: 4px 6px;
+    border-radius: 7px;
+    padding: 2px 6px;
     color: @muted;
     font-size: 10px;
 }
@@ -165,8 +186,8 @@ QToolButton#IconButton:hover { background: @bg_hover; border-color: @border; }
 QPushButton {
     background: @bg_elev;
     border: 1px solid @border;
-    border-radius: 7px;
-    padding: 6px 10px;
+    border-radius: 8px;
+    padding: 5px 10px;
     color: @text;
     font-size: 11px;
 }
@@ -206,8 +227,8 @@ QDialog { background: @bg_card; }
 QComboBox {
     background: @bg_deep;
     border: 1px solid @border;
-    border-radius: 7px;
-    padding: 5px 8px;
+    border-radius: 8px;
+    padding: 4px 8px;
     color: @text;
     font-size: 11px;
     min-height: 20px;
@@ -224,12 +245,13 @@ QComboBox QAbstractItemView {
 QLineEdit {
     background: @bg_deep;
     border: 1px solid @border;
-    border-radius: 7px;
-    padding: 6px 8px;
+    border-radius: 8px;
+    padding: 6px 10px;
     color: @text;
     selection-background-color: #2f6fed;
     font-size: 11px;
 }
+QLineEdit:disabled { color: @faint; background: @bg_panel; }
 QLineEdit:focus { border-color: #2f6fed; }
 QLineEdit::placeholder { color: @faint; }
 
@@ -240,7 +262,7 @@ QTreeWidget, QListWidget {
     alternate-background-color: rgba(255, 255, 255, 0.02);
     font-size: 11px;
 }
-QTreeWidget::item { padding: 5px 4px; border-radius: 5px; }
+QTreeWidget::item { padding: 4px 6px; border-radius: 6px; }
 QTreeWidget::item:hover { background: @bg_hover; }
 QTreeWidget::item:selected { background: @accent_soft; color: #ffffff; }
 QTreeWidget::branch { background: transparent; }
@@ -249,7 +271,7 @@ QHeaderView::section {
     color: @faint;
     border: 0;
     border-bottom: 1px solid @border_soft;
-    padding: 4px;
+    padding: 4px 6px;
     font-size: 10px;
 }
 QListWidget#Filmstrip { background: transparent; }
@@ -270,7 +292,7 @@ QToolButton#BranchButton, QToolButton#BranchApply {
     background: @bg_card;
     color: @muted;
     border: 1px solid @border;
-    border-radius: 4px;
+    border-radius: 6px;
     padding: 2px 8px;
     font-size: 10px;
 }

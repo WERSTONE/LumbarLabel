@@ -347,3 +347,59 @@ def test_filmstrip_compact_and_branch_collapse_reduce_height(tmp_path: Path, qap
         strip.close()
         strip.deleteLater()
         qapp.processEvents()
+
+
+def test_empty_chrome_hides_right_panel_and_disables_search(tmp_path: Path, qapp):
+    root, _image_path = _setup_subject(tmp_path)
+    window = _window(tmp_path)
+    try:
+        window.show()
+        qapp.processEvents()
+        assert window.right_panel.isHidden()
+        assert not window.search.isEnabled()
+        assert not window.only_unannotated.isEnabled()
+        assert "0 帧" in window.subject_count.text()
+        window.open_subject(root)
+        qapp.processEvents()
+        assert not window.right_panel.isHidden()
+        assert window.search.isEnabled()
+        assert window.only_unannotated.isEnabled()
+        # Measurement card is now above the active-template card so the
+        # current-frame workflow stays visible at normal desktop heights.
+        assert window.measurement_card.y() < window.template_card.y()
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+
+
+def test_responsive_toolstrip_collapses_text_without_losing_controls(
+    tmp_path: Path, qapp
+):
+    root, _image_path = _setup_subject(tmp_path)
+    window = _window(tmp_path)
+    try:
+        window.open_subject(root)
+        window.show()
+        qapp.processEvents()
+        window._update_responsive_chrome(1600)
+        assert window.annotated_label.isVisible()
+        assert window.tb_overlay.toolButtonStyle() == Qt.ToolButtonTextBesideIcon
+        window._update_responsive_chrome(1120)
+        assert not window.annotated_label.isVisible()
+        assert window.tb_overlay.toolButtonStyle() == Qt.ToolButtonIconOnly
+        assert window.tb_fit.toolButtonStyle() == Qt.ToolButtonIconOnly
+        assert window.tb_film.text() == "胶片"
+        for button in (
+            window.tb_carry,
+            window.tb_next_unlabeled,
+            window.tb_fit,
+            window.tb_invert,
+            window.tb_overlay,
+            window.tb_crosshair,
+        ):
+            assert not button.isHidden()
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()

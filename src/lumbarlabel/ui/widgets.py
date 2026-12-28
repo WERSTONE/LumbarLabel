@@ -43,7 +43,7 @@ from ..core import geometry
 from ..core.models import Template
 from ..core.series import PHASE_LABELS, Branch
 from .icons import dot_icon
-from .theme import COLORS
+from .theme import COLORS, GAP_SM, GAP_XS, RADIUS_CARD
 
 
 class Card(QFrame):
@@ -53,10 +53,10 @@ class Card(QFrame):
         super().__init__(parent)
         self.setObjectName("Card")
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 9, 12, 10)
-        root.setSpacing(6)
+        root.setContentsMargins(12, 12, 12, 12)
+        root.setSpacing(GAP_SM)
         header = QHBoxLayout()
-        header.setSpacing(6)
+        header.setSpacing(GAP_SM)
         self.title_label = QLabel(title.upper())
         self.title_label.setObjectName("SectionTitle")
         header.addWidget(self.title_label)
@@ -64,7 +64,7 @@ class Card(QFrame):
         root.addLayout(header)
         self.header = header
         self.body = QVBoxLayout()
-        self.body.setSpacing(6)
+        self.body.setSpacing(GAP_SM)
         root.addLayout(self.body)
         self.root = root
 
@@ -85,7 +85,7 @@ class VertebraSelector(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         grid = QGridLayout(self)
         grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(4)
+        grid.setSpacing(GAP_XS)
         self._buttons: dict[str, QToolButton] = {}
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
@@ -95,7 +95,7 @@ class VertebraSelector(QWidget):
             button.setCheckable(True)
             button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
             button.setIconSize(QSize(8, 8))
-            button.setFixedHeight(30)
+            button.setFixedHeight(28)
             button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             button.clicked.connect(lambda _=False, name=level: self.changed.emit(name))
             grid.addWidget(button, index // 3, index % 3)
@@ -125,9 +125,9 @@ class TemplatePreview(QWidget):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setMinimumSize(112, 88)
+        self.setMinimumSize(112, 64)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.setFixedHeight(88)
+        self.setFixedHeight(64)
         self._template: Template | None = None
         self._draft = False
 
@@ -144,7 +144,7 @@ class TemplatePreview(QWidget):
         painter.setBrush(QColor("#0b1118"))
         painter.drawRoundedRect(rect, 8, 8)
 
-        inner = rect.adjusted(8, 8, -8, -8)
+        inner = rect.adjusted(8, 6, -8, -6)
         painter.setPen(QPen(QColor(255, 255, 255, 12), 1))
         for i in range(1, 4):
             x = inner.left() + inner.width() * i / 4
@@ -214,7 +214,7 @@ class TemplatePreview(QWidget):
         label = f"{template.vertebra} · v{template.version}"
         if self._draft:
             label += " · 未保存"
-        painter.drawText(rect.adjusted(9, 0, -9, -6), Qt.AlignLeft | Qt.AlignBottom, label)
+        painter.drawText(rect.adjusted(9, 0, -9, -4), Qt.AlignLeft | Qt.AlignBottom, label)
 
 
 class FilmstripDelegate(QStyledItemDelegate):
@@ -327,7 +327,7 @@ class FilmstripBranchStrip(QWidget):
     """Branch bars aligned to the visible filmstrip item positions."""
 
     branchActivated = Signal(int)
-    ROW_HEIGHT = 18
+    ROW_HEIGHT = 16
 
     def __init__(self, list_widget: QListWidget, parent=None) -> None:
         super().__init__(parent)
@@ -430,7 +430,7 @@ class FilmstripBranchStrip(QWidget):
                 suffix = " ▶" if raw_left > self.width() - 2 else ""
                 painter.setPen(QColor("#e5edf7"))
                 font = painter.font()
-                font.setPointSize(8)
+                font.setPixelSize(10)
                 painter.setFont(font)
                 painter.drawText(
                     QRectF(
@@ -457,7 +457,7 @@ class FilmstripBranchStrip(QWidget):
                 )
             painter.setPen(QColor("#e5edf7"))
             font = painter.font()
-            font.setPointSize(8)
+            font.setPixelSize(10)
             painter.setFont(font)
             label = f"{branch.label} {branch.start}–{branch.end}"
             if raw_left < 0:
@@ -703,11 +703,11 @@ class Filmstrip(QWidget):
         super().__init__(parent)
         self.setFixedHeight(184)
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 6, 14, 8)
-        root.setSpacing(4)
+        root.setContentsMargins(12, 8, 12, 8)
+        root.setSpacing(GAP_XS)
 
         header = QHBoxLayout()
-        header.setSpacing(8)
+        header.setSpacing(GAP_SM)
         self.series_label = QLabel("帧序列")
         self.series_label.setObjectName("SectionTitle")
         header.addWidget(self.series_label)
@@ -749,7 +749,7 @@ class Filmstrip(QWidget):
         header.addWidget(self.count_label)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
-        self.progress.setFixedWidth(90)
+        self.progress.setFixedWidth(72)
         self.progress.setRange(0, 1)
         header.addWidget(self.progress)
         root.addLayout(header)

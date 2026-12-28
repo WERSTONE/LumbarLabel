@@ -110,6 +110,8 @@ class MainWindow(QMainWindow):
         self._connect()
         self._restore_state()
         self._set_actions_enabled(False)
+        self._apply_empty_chrome(True)
+        self._update_responsive_chrome(self.width())
         self.setAcceptDrops(True)
 
     # ------------------------------------------------------------------
@@ -372,8 +374,8 @@ class MainWindow(QMainWindow):
         strip.setObjectName("ToolStrip")
         strip.setFixedHeight(48)
         layout = QHBoxLayout(strip)
-        layout.setContentsMargins(12, 6, 12, 6)
-        layout.setSpacing(2)
+        layout.setContentsMargins(16, 8, 16, 8)
+        layout.setSpacing(4)
 
         def tool(text: str, icon: str, tip: str, color: str | None = None) -> QToolButton:
             button = QToolButton()
@@ -382,6 +384,7 @@ class MainWindow(QMainWindow):
             button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
             button.setToolTip(tip)
             button.setFixedHeight(32)
+            button.setObjectName("ToolStripButton")
             layout.addWidget(button)
             return button
 
@@ -390,10 +393,10 @@ class MainWindow(QMainWindow):
             line.setObjectName("Separator")
             line.setFrameShape(QFrame.VLine)
             line.setFixedWidth(1)
-            line.setFixedHeight(22)
-            layout.addSpacing(6)
+            line.setFixedHeight(24)
+            layout.addSpacing(4)
             layout.addWidget(line)
-            layout.addSpacing(6)
+            layout.addSpacing(4)
 
         self.tb_contour = tool("画轮廓", "polygon", "创建椎体模板：绘制闭合轮廓（C）")
         self.tb_apply = tool("应用模板", "template", "把当前椎体模板放到图像上（T）")
@@ -403,18 +406,18 @@ class MainWindow(QMainWindow):
         self.tb_prev = QToolButton()
         self.tb_prev.setIcon(svg_icon("left", COLORS["muted"], 16))
         self.tb_prev.setToolTip("上一帧（←）")
-        self.tb_prev.setFixedSize(30, 32)
+        self.tb_prev.setFixedSize(32, 32)
         self.tb_prev.setEnabled(False)
         layout.addWidget(self.tb_prev)
         self.frame_label = QLabel("— / —")
         self.frame_label.setObjectName("Muted")
         self.frame_label.setAlignment(Qt.AlignCenter)
-        self.frame_label.setFixedWidth(64)
+        self.frame_label.setFixedWidth(56)
         layout.addWidget(self.frame_label)
         self.tb_next = QToolButton()
         self.tb_next.setIcon(svg_icon("right", COLORS["muted"], 16))
         self.tb_next.setToolTip("下一帧（→）")
-        self.tb_next.setFixedSize(30, 32)
+        self.tb_next.setFixedSize(32, 32)
         self.tb_next.setEnabled(False)
         layout.addWidget(self.tb_next)
         self.tb_next_unlabeled = QToolButton()
@@ -457,6 +460,14 @@ class MainWindow(QMainWindow):
         self.tb_film.setToolTip("显示/隐藏底部帧胶片")
         self.tb_film.setFixedHeight(32)
         layout.addWidget(self.tb_film)
+        self._toolbar_text_buttons = [
+            self.tb_carry,
+            self.tb_next_unlabeled,
+            self.tb_fit,
+            self.tb_invert,
+            self.tb_overlay,
+            self.tb_crosshair,
+        ]
         return strip
 
     def _build_left_panel(self) -> QWidget:
@@ -464,7 +475,7 @@ class MainWindow(QMainWindow):
         panel.setObjectName("LeftPanel")
         panel.setMinimumWidth(240)
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(14, 12, 10, 12)
+        layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(8)
 
         header = QHBoxLayout()
@@ -472,7 +483,7 @@ class MainWindow(QMainWindow):
         title.setObjectName("SectionTitle")
         header.addWidget(title)
         header.addStretch(1)
-        self.subject_count = QLabel("—")
+        self.subject_count = QLabel("0 帧")
         self.subject_count.setObjectName("Faint")
         header.addWidget(self.subject_count)
         layout.addLayout(header)
@@ -493,20 +504,20 @@ class MainWindow(QMainWindow):
         self.search.setPlaceholderText("搜索帧号 / 文件名")
         self.search.setClearButtonEnabled(True)
         self.search.addAction(svg_icon("search", COLORS["faint"], 14), QLineEdit.LeadingPosition)
-        self.search.setFixedHeight(30)
+        self.search.setFixedHeight(32)
         self.search.installEventFilter(self)
         search_row.addWidget(self.search, 1)
         self.only_unannotated = QToolButton()
         self.only_unannotated.setIcon(svg_icon("eye", COLORS["muted"], 15))
         self.only_unannotated.setToolTip("只显示未完成帧（隐藏已确认）")
         self.only_unannotated.setCheckable(True)
-        self.only_unannotated.setFixedSize(30, 30)
+        self.only_unannotated.setFixedSize(32, 32)
         search_row.addWidget(self.only_unannotated)
         layout.addLayout(search_row)
 
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
-        self.tree.setIndentation(13)
+        self.tree.setIndentation(8)
         self.tree.setAnimated(True)
         self.tree.setUniformRowHeights(True)
         self.tree.setIconSize(QSize(9, 9))
@@ -530,13 +541,14 @@ class MainWindow(QMainWindow):
         content = QWidget()
         content.setObjectName("RightPanel")
         content.setAutoFillBackground(False)
-        content.setMinimumWidth(330)
+        content.setMinimumWidth(320)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(8)
 
         # template card -----------------------------------------------------
         template_card = Card("活动模板")
+        self.template_card = template_card
         self.vertebra_chip = QLabel("L3")
         self.vertebra_chip.setObjectName("Chip")
         template_card.add_header_widget(self.vertebra_chip)
@@ -569,15 +581,15 @@ class MainWindow(QMainWindow):
         self.template_variant_combo = QComboBox()
         self.template_variant_combo.setObjectName("TemplateVariant")
         self.template_variant_combo.setToolTip("选择该椎体使用哪一个参考模板")
-        self.template_variant_combo.setFixedHeight(24)
+        self.template_variant_combo.setFixedHeight(26)
         self.template_variant_combo.setMinimumWidth(120)
         self.template_variant_combo.setMaximumWidth(168)
         self.template_variant_combo.setVisible(False)
         template_card.header.insertWidget(1, self.template_variant_combo)
 
         metrics = QGridLayout()
-        metrics.setHorizontalSpacing(12)
-        metrics.setVerticalSpacing(3)
+        metrics.setHorizontalSpacing(16)
+        metrics.setVerticalSpacing(4)
         self.metric_version = QLabel("—")
         self.metric_angle = QLabel("—")
         self.metric_area = QLabel("—")
@@ -609,15 +621,18 @@ class MainWindow(QMainWindow):
         self.btn_apply.setIcon(svg_icon("template", "#ffffff", 14))
         self.btn_flip = QPushButton("反转")
         self.btn_flip.setIcon(svg_icon("flip", COLORS["muted"], 14))
+        for button in (self.btn_create, self.btn_save_draft, self.btn_apply, self.btn_flip):
+            button.setFixedHeight(30)
         grid.addWidget(self.btn_create, 0, 0)
         grid.addWidget(self.btn_save_draft, 0, 1)
         grid.addWidget(self.btn_apply, 1, 0)
         grid.addWidget(self.btn_flip, 1, 1)
         template_card.body.addLayout(grid)
-        layout.addWidget(template_card)
 
         # measurement card --------------------------------------------------
         measurement_card = Card("当前帧测量")
+        self.measurement_card = measurement_card
+        measurement_card.setMinimumHeight(168)
         measurement_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.measurement_chip = QLabel("0 个")
         self.measurement_chip.setObjectName("Chip")
@@ -635,7 +650,7 @@ class MainWindow(QMainWindow):
         self.measurement_tree.setRootIsDecorated(False)
         self.measurement_tree.setAlternatingRowColors(True)
         self.measurement_tree.setUniformRowHeights(True)
-        self.measurement_tree.setMinimumHeight(40)
+        self.measurement_tree.setMinimumHeight(64)
         self.measurement_tree.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.measurement_tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         mheader = self.measurement_tree.header()
@@ -675,10 +690,10 @@ class MainWindow(QMainWindow):
         measurement_card.body.insertLayout(0, row)
         measurement_card.body.removeWidget(self.frame_summary)
         measurement_card.body.insertWidget(1, self.frame_summary)
-        layout.addWidget(measurement_card, 1)
 
         # readout card ------------------------------------------------------
         readout_card = Card("读数")
+        self.readout_card = readout_card
         lambda_row = QHBoxLayout()
         lambda_row.setSpacing(6)
         self.lambda_label = QLabel("—")
@@ -707,14 +722,16 @@ class MainWindow(QMainWindow):
         theta_row.addWidget(self.area_label)
         theta_row.addStretch(1)
         readout_card.body.addLayout(theta_row)
-        note = QLabel("λ = 目标线性尺寸 / 模板线性尺寸；面积比 = λ²")
-        note.setObjectName("Faint")
-        note.setWordWrap(True)
-        readout_card.add(note)
-        layout.insertWidget(0, readout_card)
+        lambda_tip = "λ = 目标线性尺寸 / 模板线性尺寸；面积比 = λ²"
+        self.lambda_label.setToolTip(lambda_tip)
+        self.lambda_percent.setToolTip(lambda_tip)
+        layout.addWidget(readout_card, 0)
+        layout.addWidget(measurement_card, 1)
+        layout.addWidget(template_card, 0)
 
         self.right_content = content
         scroll.setWidget(content)
+        self.right_panel = scroll
         return scroll
 
     # ------------------------------------------------------------------
@@ -798,6 +815,41 @@ class MainWindow(QMainWindow):
             self.view.setFocus(Qt.OtherFocusReason)
 
         return wrapped
+
+    def _apply_empty_chrome(self, empty: bool) -> None:
+        """De-noise the empty state: no fake/placeholder right panel or active search."""
+        self.search.setEnabled(not empty)
+        self.only_unannotated.setEnabled(not empty)
+        if empty:
+            self.subject_count.setText("0 帧")
+        right_panel = getattr(self, "right_panel", None)
+        if right_panel is None:
+            return
+        if empty:
+            if not right_panel.isHidden():
+                self._splitter_sizes_before_empty = self.splitter.sizes()
+            right_panel.hide()
+        else:
+            was_hidden = right_panel.isHidden()
+            right_panel.show()
+            if was_hidden:
+                sizes = getattr(self, "_splitter_sizes_before_empty", None)
+                if sizes and len(sizes) == 3 and sum(sizes) > 0:
+                    if sizes[2] < 280:
+                        sizes[2] = 360
+                        sizes[1] = max(320, sum(sizes) - sizes[0] - sizes[2])
+                    self.splitter.setSizes(sizes)
+
+    def _update_responsive_chrome(self, width: int | None = None) -> None:
+        """Keep the toolstrip intact at narrow desktop widths."""
+        width = int(self.width() if width is None else width)
+        compact = width < 1280
+        annotated = getattr(self, "annotated_label", None)
+        if annotated is not None:
+            annotated.setVisible(not compact)
+        style = Qt.ToolButtonIconOnly if compact else Qt.ToolButtonTextBesideIcon
+        for button in getattr(self, "_toolbar_text_buttons", []):
+            button.setToolButtonStyle(style)
 
     def _set_actions_enabled(self, enabled: bool) -> None:
         for widget in (
@@ -1083,6 +1135,7 @@ class MainWindow(QMainWindow):
         self.view.clear_image()
 
         self.session = session
+        self._apply_empty_chrome(False)
         self.controller.attach_session(session)
         self.settings.setValue("last_dir", str(root))
         self._remember_recent(root)
@@ -2341,6 +2394,7 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        self._update_responsive_chrome(event.size().width())
         self._position_toast()
 
     def dragEnterEvent(self, event) -> None:  # noqa: N802

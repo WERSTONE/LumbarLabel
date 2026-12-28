@@ -528,11 +528,13 @@ class CanvasView(QGraphicsView):
         self.zoom_panel = QFrame(self)
         self.zoom_panel.setObjectName("ZoomPanel")
         layout = QVBoxLayout(self.zoom_panel)
-        layout.setContentsMargins(3, 4, 3, 4)
-        layout.setSpacing(2)
+        layout.setContentsMargins(4, 6, 4, 6)
+        layout.setSpacing(4)
         self.zoom_text = QLabel("—")
         self.zoom_text.setAlignment(Qt.AlignCenter)
-        self.zoom_text.setStyleSheet(f"color:{COLORS['faint']}; font-size:9px;")
+        self.zoom_text.setStyleSheet(
+            f"color:{COLORS['muted']}; font-size:11px; font-weight:600;"
+        )
         self.zoom_text.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         layout.addWidget(self.zoom_text)
         for tooltip, icon_name, callback, text in [
@@ -543,7 +545,7 @@ class CanvasView(QGraphicsView):
         ]:
             button = QToolButton(self.zoom_panel)
             button.setObjectName("ZoomButton")
-            button.setFixedSize(28, 26)
+            button.setFixedSize(32, 28)
             button.setToolTip(tooltip)
             if icon_name:
                 button.setIcon(svg_icon(icon_name, COLORS["muted"], 14))
@@ -557,26 +559,38 @@ class CanvasView(QGraphicsView):
     def _build_empty_state(self) -> None:
         self.empty_state = QFrame(self)
         self.empty_state.setObjectName("EmptyState")
-        self.empty_state.setFixedSize(360, 210)
+        self.empty_state.setFixedSize(380, 248)
         layout = QVBoxLayout(self.empty_state)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(8)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(12)
+        icon_box = QFrame()
+        icon_box.setObjectName("EmptyIcon")
+        icon_box.setFixedSize(56, 56)
+        icon_layout = QVBoxLayout(icon_box)
+        icon_layout.setContentsMargins(0, 0, 0, 0)
         icon = QLabel()
-        icon.setPixmap(svg_icon("folder", COLORS["faint"], 34).pixmap(34, 34))
+        icon.setPixmap(svg_icon("folder", COLORS["muted"], 28).pixmap(28, 28))
         icon.setAlignment(Qt.AlignCenter)
-        layout.addWidget(icon)
+        icon_layout.addWidget(icon)
+        icon_row = QHBoxLayout()
+        icon_row.addStretch(1)
+        icon_row.addWidget(icon_box)
+        icon_row.addStretch(1)
+        layout.addLayout(icon_row)
         title = QLabel("打开患者文件夹")
+        title.setObjectName("EmptyTitle")
         title.setAlignment(Qt.AlignCenter)
-        title.setStyleSheet(f"color:{COLORS['text']}; font-size:15px; font-weight:600;")
         layout.addWidget(title)
-        subtitle = QLabel("选择或拖入一个对象文件夹，自动识别高剂量与低剂量序列")
+        subtitle = QLabel("选择或拖入一个对象文件夹\n自动识别高剂量与低剂量序列")
+        subtitle.setObjectName("EmptySubtitle")
         subtitle.setAlignment(Qt.AlignCenter)
         subtitle.setWordWrap(True)
-        subtitle.setStyleSheet(f"color:{COLORS['faint']}; font-size:11px;")
-        layout.addWidget(subtitle)
+        subtitle.setMaximumWidth(300)
+        layout.addWidget(subtitle, 0, Qt.AlignHCenter)
+        layout.addSpacing(8)
         button = QPushButton("打开文件夹")
         button.setObjectName("Primary")
-        button.setFixedWidth(130)
+        button.setFixedSize(148, 36)
         button.clicked.connect(self.openRequested.emit)
         row = QHBoxLayout()
         row.addStretch(1)
@@ -598,13 +612,13 @@ class CanvasView(QGraphicsView):
         if hasattr(self, "zoom_panel"):
             self.zoom_panel.adjustSize()
             self.zoom_panel.move(
-                max(8, width - self.zoom_panel.width() - 14),
-                max(8, height - self.zoom_panel.height() - 14),
+                max(8, width - self.zoom_panel.width() - 16),
+                max(8, height - self.zoom_panel.height() - 16),
             )
         if hasattr(self, "empty_state"):
             self.empty_state.move(
                 max(0, (width - self.empty_state.width()) // 2),
-                max(0, (height - self.empty_state.height()) // 2),
+                max(0, int(height * 0.46 - self.empty_state.height() / 2)),
             )
 
     # -- public API ---------------------------------------------------------
