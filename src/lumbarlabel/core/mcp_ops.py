@@ -594,6 +594,7 @@ def render_template_atlas(
                 title=f"template atlas: {len(selected)} templates on {Path(source_rel).name}",
                 notes=[
                     "ANTERIOR (vertebral bodies) on left; POSTERIOR elements/foramina on right (default orientation)",
+                    "START AT S1/SACRUM at the bottom and count UP: L5, L4, L3, L2, L1. T12 above L1 (often with ribs) is NOT L1.",
                     "Use this atlas for shape/angle/level order reference only; do not copy coordinates/lam to other frames",
                 ],
             )
@@ -2994,8 +2995,12 @@ D. endplate_angle_deg 也可与 cx/cy/lam 组合代替 phi_deg，表示目标上
 4. 解剖判读要点（侧位腰椎）
 - 椎体是位于前方(anterior)的较大矩形骨块，上下由终板分隔；椎体后方(posterior)依次是椎弓根、
   椎间孔（常呈暗椭圆/圆形）、关节突与棘突。不要把椎间孔/椎弓根/棘突/横突或软组织当成椎体主体。
-- 先找大结构定位：骶骨/髂嵴在下方，髂腰肌/肋骨/横膈在上方；从 S1 或已知腰椎计数，确保 L1–L5
-  相邻、大小相近、质心沿脊柱平滑排列，而不是竖直叠在错误软组织带上。
+- 先找大结构定位：骶骨/髂嵴在画面下方，肋骨/横膈在上方。**必须从骶骨 S1 开始向上数**：
+  S1 是最下方大三角形/融合骨，其正上方第一节是 L5（常有明显楔形/倾角），再向上依次 L4、L3、L2、L1；
+  不要从顶部肋骨/胸椎往下数——T12 常带肋骨，容易被误当成 L1，导致整体错一个节段。
+- 可见的最下方椎体不一定就是 L5（可能是 S1 或更低的骶椎/尾椎影）；先对照 render_template_atlas 看 S1 与 L5
+  的形态/倾角差别，并确认 L5 下方还有 S1/骶骨结构。L1–L5 应相邻、大小相近、质心沿平滑弯曲排列，
+  而不是竖直叠在错误软组织带上。
 - 每个椎体的上/下终板方向不同，终板倾角沿腰椎平滑变化（通常 L1 较正/向上，L5 常明显负倾/向下）；
   不要把五个椎体都设为同一个 phi_deg，也不要默认所有椎体都与模板同角度。
 - 可调用 render_template_atlas(subject, template_version=1) 查看高剂量源图上的 L1–S1 形状/角度/顺序参考；

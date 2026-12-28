@@ -76,10 +76,14 @@ RECOMMENDED VISUAL WORKFLOW (every frame)
    annotated visually or re-anchored, never saved blindly.
 5. ANATOMY: vertebral bodies are the large roughly rectangular blocks ANTERIOR to the posterior elements
    (pedicles, dark oval foramina, facets, spinous processes). Do not place contours on foramina/posterior
-   elements/soft tissue. Identify the sacrum/iliac crest and count levels; adjacent vertebrae should be
-   similar in size and form a smooth chain. Each level has its own endplate angle (typically L1 more
-   horizontal/upward, L5 clearly tilted the other way) — do not use one phi for all levels. Use
-   render_template_atlas(subject, template_version=1) as a shape/order reference (not coordinates).
+   elements/soft tissue. ALWAYS anchor levels from the BOTTOM: find the sacrum/S1 (large fused/triangular
+   bone at the lower end) first; the vertebra immediately above it is L5, then count UP L4, L3, L2, L1.
+   Do NOT count down from the top: T12 above L1 (often with ribs) is easy to mistake for L1 and causes an
+   off-by-one shift. Adjacent vertebrae should be similar in size and form a smooth curved chain (the
+   lumbar spine is not a straight vertical column). Each level has its own endplate angle (L1 often more
+   upward/positive, L5 clearly tilted downward/negative) — never use the same phi for all levels.
+   Use render_template_atlas(subject, template_version=1) as a shape/order reference: its notes say to
+   start at S1 and count up (T12 is not in the atlas).
 6. Inspect the rendered image carefully against the checklist: contour sits on the target vertebra (not a
    neighboring vertebra/soft tissue); anterior/posterior/superior/inferior edges follow the cortex; centroid is
    inside the vertebral body; size is consistent with adjacent vertebrae; endplate direction/arrow is reasonable.
