@@ -24,13 +24,13 @@ LumbarLabel 是面向腰椎侧位 X 线片的模板化标注、人工复核与�
 - 洋葱皮（上一帧轮廓，同 repeat 作用域）、胶片折叠记忆、快捷键帮助。
 - 当前会话撤销/重做：覆盖帧标注保存/确认/删除、缺失、批量应用、沿用、模板保存/删除/选择、分支、盲标副本删除；每对象内存保留最近 30 次。
 - MCP：21 个工具（帧上下文、模板/渲染/网格/端点工作台、候选 sweep/链式初值/跟踪、草稿保存等），所有 LLM 写入仅 draft，不自动确认；盲测防泄漏。
-- 内置视觉助手：检查器“标注 / 助手”切换；当前椎体标注、当前帧标注、当前帧只读复核；OpenAI 兼容端点；设置弹窗（启用/Base URL/模型/最大步骤/API Key/测试连接/数据目录/版本）；时间线、渲染预览、结果定位、最近运行、单次运行分组撤销；盲标 repeat 隔离与 reviewer 只读工具白名单。
+- 内置视觉助手：检查器“标注 / 助手”切换；当前椎体标注、当前帧标注、当前帧只读复核；可选只读初值（track_from_previous / propose_chain_from_seed(s)）；OpenAI 兼容端点；设置弹窗（启用/Base URL/模型/最大步骤/API Key/测试连接/数据目录/版本）；时间线、渲染预览、结果定位、最近运行、单次运行分组撤销；盲标 repeat 隔离与 reviewer 只读工具白名单。
 - 设置弹窗：标题栏齿轮或 `Ctrl/⌘ + ,` 打开；标签/图像处理等显示偏好持久化到 localStorage。
 - 多轮提示词 guide、解剖示例、盲测对照报告在 `scripts/llm_visual_multiturn_eval_report.md` 与 `scripts/llm_visual_multiturn_eval_results.json`。
 
 ### 最近验证状态
 
-- Python：**133 passed**（`uv run pytest -q -o addopts=""`）
+- Python：**134 passed**（`uv run pytest -q -o addopts=""`）
 - 前端：**54 passed**（`npm --prefix frontend run test`），`npm --prefix frontend run build` 通过
 - 浏览器实测（合成临时数据，1280×800 与 1024×640）：助手标注/复核/取消/最近运行/结果定位/撤销布局、设置与测试连接、Dropdown 展开闭合与键盘操作。
 - sidecar：`scripts/build_sidecar.ps1` 构建并验证通过（约 27 MB）
