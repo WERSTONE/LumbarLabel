@@ -134,6 +134,7 @@ def agent_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     series = subject / "高剂量X线"
     _make_image(series / "R01.jpg")
     _make_image(series / "R02.jpg")
+    _make_image(series / "R03.jpg")
     _template(subject, "L1", "高剂量X线/R01.jpg")
     _template(subject, "L2", "高剂量X线/R01.jpg")
     state = ApiState(data_root=data_root)
@@ -618,3 +619,258 @@ def test_track_tool_is_read_only_and_blocked_in_repeat(agent_api):
     assert repeat_done["status"] == "completed"
     assert "track_from_previous" not in repeat_provider.tool_names[0]
     assert any(event["status"] == "error" for event in repeat_done["events"])
+
+
+def test_track_frames_job_batches_drafts_and_groups_undo(agent_api):
+    client = agent_api["client"]
+    _configure(client)
+    subject = agent_api["subject"]
+    session = Session(subject)
+    session.open_image(agent_api["series"] / "R01.jpg", 160, 120)
+    template = session.template("L1")
+    assert template is not None
+    from lumbarlabel.core.models import Measurement, Transform
+
+    anchor = Measurement.from_template(
+        template, Transform(cx=70, cy=50, lam=0.8, phi_deg=0)
+    )
+    anchor.review_state = "confirmed"
+    anchor.source = "human"
+    session.add_measurement(anchor)
+
+    def draft_turn(call_id: str):
+        return _tool_call(
+            call_id,
+            "save_draft",
+            {
+                "vertebra": "L1",
+                "cx": 70,
+                "cy": 50,
+                "lam": 0.8,
+                "phi_deg": 0,
+                "template_version": 1,
+            },
+        )
+
+    provider = FakeProvider(
+        [
+            _tool_call("f1a", "track_from_previous", {"vertebrae": ["L1"]}),
+            draft_turn("f1b"),
+            _final("R02 已处理"),
+            _tool_call("f2a", "track_from_previous", {"vertebrae": ["L1"]}),
+            draft_turn("f2b"),
+            _final("R03 已处理"),
+        ]
+    )
+    agent_api["state"].agent_manager.provider_factory = lambda cfg: provider
+    job = _start(client, "track_frames", frame_count=2)
+    assert job["frame_count"] == 2
+    assert job["target_frames"] == ["R02.jpg", "R03.jpg"]
+    done = _wait_job(client, job["id"])
+    assert done["status"] == "completed", done
+    assert len(done["result"]["frames"]) == 2
+    assert [item["frame"] for item in done["result"]["drafts"]] == [
+        "R02.jpg",
+        "R03.jpg",
+    ]
+    assert done["result"]["history_label"] == "Agent：批量跟踪草稿"
+    assert all("R02.jpg" in json.dumps(call, ensure_ascii=False) or "R03.jpg" in json.dumps(call, ensure_ascii=False) for call in provider.calls)
+    calls = _context(client, frame="R02.jpg")
+    assert calls["frame_detail"]["vertebrae"]["L1"]["review_state"] == "draft"
+    calls3 = _context(client, frame="R03.jpg")
+    assert calls3["frame_detail"]["vertebrae"]["L1"]["review_state"] == "draft"
+    # Anchor frame untouched.
+    assert _context(client, frame="R01.jpg")["frame_detail"]["vertebrae"]["L1"]["review_state"] == "confirmed"
+    # One undo entry rolls back every frame in the batch.
+    undone = client.post("/api/history/undo", {"subject": "0001"})
+    assert undone.status == 200
+    assert _context(client, frame="R02.jpg")["frame_detail"]["vertebrae"] == {}
+    assert _context(client, frame="R03.jpg")["frame_detail"]["vertebrae"] == {}
+    assert _context(client, frame="R01.jpg")["frame_detail"]["vertebrae"]["L1"]["review_state"] == "confirmed"
+
+
+def test_track_frames_skips_existing_and_rejects_repeat_or_end_of_series(agent_api):
+    client = agent_api["client"]
+    _configure(client)
+    # R02 already has a confirmed L1; only L2 is pending. R03 has no annotation.
+    subject = agent_api["subject"]
+    session = Session(subject)
+    session.open_image(agent_api["series"] / "R02.jpg", 160, 120)
+    template = session.template("L1")
+    assert template is not None
+    from lumbarlabel.core.models import Measurement, Transform
+
+    measurement = Measurement.from_template(
+        template, Transform(cx=66, cy=46, lam=0.9, phi_deg=0)
+    )
+    measurement.review_state = "confirmed"
+    measurement.source = "human"
+    session.add_measurement(measurement)
+
+    # Last frame cannot start a batch.
+    end_job = client.post(
+        "/api/agent/jobs",
+        {
+            "subject": "0001",
+            "series": "高剂量X线",
+            "frame": "R03.jpg",
+            "task": "track_frames",
+            "frame_count": 2,
+        },
+    )
+    assert end_job.status == 400
+
+    repeat_job = client.post(
+        "/api/agent/jobs",
+        {
+            "subject": "0001",
+            "series": "高剂量X线",
+            "frame": "R01.jpg",
+            "task": "track_frames",
+            "frame_count": 1,
+            "repeat": "R2",
+        },
+    )
+    assert repeat_job.status == 400
+
+    provider = FakeProvider(
+        [
+            _final("已处理"),
+            _final("已处理"),
+        ]
+    )
+    agent_api["state"].agent_manager.provider_factory = lambda cfg: provider
+    job = _start(client, "track_frames", frame_count=2)
+    done = _wait_job(client, job["id"])
+    assert done["status"] == "completed", done
+    # Confirmed L1 on R02 untouched; nothing drafted for L1 there.
+    assert _context(client, frame="R02.jpg")["frame_detail"]["vertebrae"]["L1"]["review_state"] == "confirmed"
+    assert done["result"]["drafts"] == []
+
+
+def test_openai_compatible_http_provider_end_to_end(agent_api):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    calls: list[dict] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt, *args):
+            pass
+
+        def _json(self, status: int, payload: dict) -> None:
+            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):  # noqa: N802
+            if self.path.rstrip("/").endswith("/models"):
+                calls.append({"kind": "models", "auth": self.headers.get("Authorization")})
+                self._json(200, {"data": [{"id": "http-vision"}]})
+            else:
+                self._json(404, {"error": {"message": "not found"}})
+
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            calls.append(
+                {
+                    "kind": "chat",
+                    "auth": self.headers.get("Authorization"),
+                    "body": body,
+                }
+            )
+            tool_msgs = [m for m in body.get("messages", []) if m.get("role") == "tool"]
+            if not tool_msgs:
+                msg = {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "http_call_1",
+                            "type": "function",
+                            "function": {
+                                "name": "save_draft",
+                                "arguments": json.dumps(
+                                    {
+                                        "vertebra": "L1",
+                                        "cx": 70,
+                                        "cy": 50,
+                                        "lam": 0.8,
+                                        "phi_deg": 0,
+                                        "template_version": 1,
+                                    }
+                                ),
+                            },
+                        }
+                    ],
+                }
+            else:
+                msg = {"role": "assistant", "content": "HTTP 草稿已保存"}
+            self._json(
+                200,
+                {
+                    "choices": [{"message": msg}],
+                    "usage": {
+                        "prompt_tokens": 11,
+                        "completion_tokens": 7,
+                        "total_tokens": 18,
+                    },
+                },
+            )
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    base_url = f"http://{host}:{port}/v1"
+    try:
+        client = agent_api["client"]
+        cfg = client.post(
+            "/api/agent/config",
+            {
+                "enabled": True,
+                "base_url": base_url,
+                "model": "http-vision",
+                "api_key": "http-secret",
+                "max_steps": 4,
+            },
+        )
+        assert cfg.status == 200, cfg.body
+
+        test = client.post("/api/agent/test", {})
+        assert test.status == 200
+        payload = test.json()
+        assert payload["ok"] is True
+        assert payload["models"] == ["http-vision"]
+        assert payload["model_available"] is True
+        assert calls[0]["kind"] == "models"
+        assert calls[0]["auth"] == "Bearer http-secret"
+
+        job = _start(client, "annotate_vertebra", vertebra="L1")
+        done = _wait_job(client, job["id"])
+        assert done["status"] == "completed", done
+        assert len(done["result"]["drafts"]) == 1
+        chat_calls = [item for item in calls if item["kind"] == "chat"]
+        assert len(chat_calls) == 2
+        first_body = chat_calls[0]["body"]
+        assert first_body["model"] == "http-vision"
+        assert chat_calls[0]["auth"] == "Bearer http-secret"
+        assert any(
+            tool["function"]["name"] == "save_draft"
+            for tool in first_body["tools"]
+        )
+        second_body = chat_calls[1]["body"]
+        tool_results = [
+            message for message in second_body["messages"] if message.get("role") == "tool"
+        ]
+        assert tool_results and '"saved":true' in tool_results[-1]["content"]
+        assert done["result"]["usage"]["total_tokens"] == 36
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

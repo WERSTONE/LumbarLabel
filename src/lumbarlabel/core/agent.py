@@ -44,8 +44,14 @@ DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_MAX_STEPS = 12
 DEFAULT_TIMEOUT_S = 90
 MAX_JOBS = 24
+DEFAULT_TRACK_FRAMES = 3
+MAX_TRACK_FRAMES = 10
 
-_TASKS = {"annotate_vertebra", "annotate_frame", "review"}
+_TASKS = {"annotate_vertebra", "annotate_frame", "review", "track_frames"}
+
+
+def _track_steps_per_frame(config: "AgentConfig") -> int:
+    return max(2, min(int(config.max_steps), 5))
 
 
 class ProviderError(RuntimeError):
@@ -763,6 +769,8 @@ class AgentJob:
     vertebra: str | None
     created_at: float
     max_steps: int
+    frame_count: int = 1
+    target_frames: list[str] = field(default_factory=list)
     status: str = "queued"
     started_at: float | None = None
     finished_at: float | None = None
@@ -776,6 +784,7 @@ class AgentJob:
         "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
         "history_recorded": False,
         "history_label": None,
+        "frames": [],
     })
     error: str | None = None
     cancel_requested: bool = False
@@ -852,6 +861,8 @@ class AgentJob:
                 "repeat": self.repeat,
                 "task": self.task,
                 "vertebra": self.vertebra,
+                "frame_count": self.frame_count,
+                "target_frames": list(self.target_frames),
                 "status": self.status,
                 "created_at": self.created_at,
                 "started_at": self.started_at,
@@ -870,6 +881,7 @@ class AgentJob:
                     "missing": [dict(item) for item in self.result.get("missing", [])],
                     "warnings": list(self.result.get("warnings", [])),
                     "usage": dict(self.result.get("usage", {})),
+                    "frames": [dict(item) for item in self.result.get("frames", [])],
                 },
                 "error": self.error,
                 "preview_version": self.preview_version,
@@ -888,6 +900,8 @@ class AgentToolbox:
         job: AgentJob,
         config: AgentConfig,
         workdir: Path,
+        frame_name: str | None = None,
+        allowed_vertebrae: set[str] | None = None,
     ) -> None:
         self.manager = manager
         self.job = job
@@ -900,13 +914,16 @@ class AgentToolbox:
         entry = mcp_ops._resolve_series(self.root, job.series)
         self.entry = entry
         self.series_name = entry.name
-        self.image_path = mcp_ops._resolve_frame(entry, job.frame)
+        self.image_path = mcp_ops._resolve_frame(entry, frame_name or job.frame)
         self.frame_name = self.image_path.name
         self.repeat = job.repeat
         with Image.open(self.image_path) as image:
             self.width, self.height = image.size
-        self.task = job.task
-        self.target_vertebra = job.vertebra
+        self.task = "annotate_frame" if job.task == "track_frames" else job.task
+        self.target_vertebra = job.vertebra if job.task != "track_frames" else None
+        self.allowed_write_vertebrae = (
+            set(allowed_vertebrae) if allowed_vertebrae is not None else None
+        )
         if self.task == "review":
             self.allowed = set(_READ_ONLY_TOOLS) - {"track_from_previous"}
         else:
@@ -955,6 +972,13 @@ class AgentToolbox:
                 raise ValueError(
                     f"this task only allows {self.target_vertebra}; refusing to write {vertebra}"
                 )
+        if (
+            self.allowed_write_vertebrae is not None
+            and vertebra not in self.allowed_write_vertebrae
+        ):
+            raise ValueError(
+                f"{vertebra} is not a pending target level for {self.frame_name}"
+            )
 
     def execute(self, name: str, args: dict[str, Any]) -> tuple[Any, list[bytes]]:
         if name not in self.allowed or name not in _DEFAULT_HANDLERS:
@@ -1541,19 +1565,33 @@ ANATOMY AND WORKFLOW
 - Inspect the rendered images before every save. Use get_frame_context -> list_templates/render_template if needed -> render_frame (grid) -> render_vertebra per level with a candidate -> adjust_candidate (small dx/dy/scale/rotate) -> re-render same vertebra -> save_draft when the contour matches cortex and endplates, else mark_missing if evidence is insufficient.
 - edge_score is a weak diagnostic, never an acceptance gate. If two rounds show no visible improvement, stop and reconsider level/template/visibility.
 - Optional initializers: track_from_previous can propose initial candidates from the nearest annotated neighbor frames (read-only; unavailable in blind/repeat scope). propose_chain_from_seed(s) gives rough chain geometry. Always check trusted/low_confidence/untracked/warnings and visually verify before saving.
+- Batch tracking tasks: only write the listed pending vertebrae for the given frame. Start from track_from_previous, inspect the rendered overlay, fix candidates if needed, and save drafts or mark_missing. Never write other levels.
 - Call get_annotation_guide if you need the full anatomy teaching guide.
 
 FINAL RESPONSE
 - Reply in concise Chinese. For annotation tasks: one short sentence listing saved/missing/skipped levels. For review tasks: at most 5 concise bullets, each with level/frame and a concrete human action. No long preamble."""
 
 
-def _task_prompt(job: AgentJob) -> str:
-    scope = f"{job.subject} / {job.series} / {job.frame}"
+def _task_prompt(
+    job: AgentJob,
+    *,
+    frame: str | None = None,
+    pending: list[str] | None = None,
+) -> str:
+    scope = f"{job.subject} / {job.series} / {frame or job.frame}"
     blind = (
         f"\nScope: blind repeat {job.repeat!r}; only repeat-scoped draft writes are allowed and primary annotations are hidden."
         if job.repeat
         else ""
     )
+    if job.task == "track_frames":
+        levels = "、".join(pending or [])
+        return (
+            f"Task: initialize drafts for frame {frame} ({scope}) by local tracking from neighboring annotated frames.\n"
+            f"Only these pending levels may be written: {levels}. Use track_from_previous first (read-only), inspect via render_frame/render_vertebra, "
+            "correct candidates where needed, then save_draft/save_drafts; use mark_missing for genuinely out-of-view/occluded/unclear levels. "
+            "Never write other levels or confirmed records. Final response: one short Chinese sentence."
+        )
     if job.task == "annotate_vertebra":
         target = job.vertebra or "target vertebra"
         return (
@@ -1661,6 +1699,22 @@ class AgentManager:
             repeat_id = str(repeat).strip()
             if len(repeat_id) > 64:
                 raise ValueError("repeat id is too long")
+        target_frames: list[str] = []
+        frame_count = 1
+        max_steps = config.max_steps
+        if task == "track_frames":
+            if repeat_id:
+                raise ValueError("盲标副本内不支持批量跟踪")
+            requested = _clamp_int(
+                payload.get("frame_count"), 1, MAX_TRACK_FRAMES, DEFAULT_TRACK_FRAMES
+            )
+            index = entry.images.index(image_path)
+            target_images = entry.images[index + 1 : index + 1 + requested]
+            if not target_images:
+                raise ValueError("当前帧之后没有可跟踪的帧")
+            target_frames = [item.name for item in target_images]
+            frame_count = len(target_frames)
+            max_steps = _track_steps_per_frame(config) * frame_count
         job = AgentJob(
             id=f"agent_{int(time.time() * 1000)}_{os.urandom(3).hex()}",
             subject=root.name,
@@ -1670,7 +1724,9 @@ class AgentManager:
             task=task,
             vertebra=vertebra,
             created_at=time.time(),
-            max_steps=config.max_steps,
+            max_steps=max_steps,
+            frame_count=frame_count,
+            target_frames=target_frames,
         )
         with self._jobs_lock:
             for existing in self._jobs.values():
@@ -1758,9 +1814,148 @@ class AgentManager:
                 thread.join(timeout=2.0)
 
     # -- runner --------------------------------------------------------------
+    def _run_conversation(
+        self,
+        provider: Any,
+        job: AgentJob,
+        config: AgentConfig,
+        toolbox: AgentToolbox,
+        messages: list[dict[str, Any]],
+        *,
+        max_steps: int,
+        frame_label: str = "",
+    ) -> tuple[str, str, bool]:
+        tools = toolbox.tool_schemas()
+        final_message = ""
+        exhausted = False
+        steps = max(2, int(max_steps))
+        for _step in range(1, steps + 1):
+            if job.cancel_event.is_set():
+                return final_message, "cancelled", exhausted
+            with job.lock:
+                job.step += 1
+            assistant, usage = provider.chat(
+                messages,
+                tools,
+                timeout=float(config.timeout_s),
+            )
+            with job.lock:
+                total = job.result["usage"]
+                total["prompt_tokens"] = int(total.get("prompt_tokens", 0)) + int(
+                    usage.get("prompt_tokens", 0)
+                )
+                total["completion_tokens"] = int(
+                    total.get("completion_tokens", 0)
+                ) + int(usage.get("completion_tokens", 0))
+                total["total_tokens"] = int(total.get("total_tokens", 0)) + int(
+                    usage.get("total_tokens", 0)
+                )
+            if job.cancel_event.is_set():
+                return final_message, "cancelled", exhausted
+            messages.append(assistant)
+            tool_calls = assistant.get("tool_calls") or []
+            if not tool_calls:
+                final_message = str(assistant.get("content") or "").strip()
+                break
+            for call in tool_calls:
+                if job.cancel_event.is_set():
+                    return final_message, "cancelled", exhausted
+                function = call.get("function") if isinstance(call.get("function"), dict) else {}
+                name = str(function.get("name") or "")
+                raw_args = function.get("arguments", "{}")
+                try:
+                    args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                except json.JSONDecodeError:
+                    args = None
+                event = job.add_event(
+                    "tool",
+                    _TOOL_TITLES.get(name, name or "工具调用"),
+                    name=name,
+                    detail="",
+                    status="running",
+                )
+                event_seq = int(event["seq"])
+                if not isinstance(args, dict):
+                    message = "invalid tool arguments JSON"
+                    job.update_event(event_seq, status="error", detail=message)
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call.get("id", ""),
+                            "name": name,
+                            "content": json.dumps({"error": message}, ensure_ascii=False),
+                        }
+                    )
+                    continue
+                detail = _tool_event_detail(name, args)
+                if frame_label:
+                    detail = f"{frame_label} · {detail}" if detail else frame_label
+                if detail:
+                    job.update_event(event_seq, detail=detail)
+                try:
+                    if name in _WRITE_TOOLS:
+                        with self.mutation_lock:
+                            self._capture_write_history(toolbox)
+                            result, images = toolbox.execute(name, args)
+                    else:
+                        result, images = toolbox.execute(name, args)
+                except Exception as exc:  # tool errors go back to model
+                    message = _safe_error(exc)
+                    job.update_event(event_seq, status="error", detail=message)
+                    if "confirmed" in message.lower() or "已确认" in message:
+                        job.add_warning(f"已确认记录未覆盖：{message}")
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call.get("id", ""),
+                            "name": name,
+                            "content": json.dumps({"error": message}, ensure_ascii=False),
+                        }
+                    )
+                    continue
+                job.update_event(event_seq, status="done")
+                if toolbox.latest_preview:
+                    job.set_preview(toolbox.latest_preview)
+                    toolbox.latest_preview = None
+                text_result = _serialize_tool_result(result)
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call.get("id", ""),
+                        "name": name,
+                        "content": text_result,
+                    }
+                )
+                if images:
+                    parts: list[dict[str, Any]] = [
+                        {
+                            "type": "text",
+                            "text": f"Rendered image from {name}. Inspect visible evidence before acting.",
+                        }
+                    ]
+                    for image_bytes in images[:2]:
+                        encoded = base64.b64encode(image_bytes).decode("ascii")
+                        parts.append(
+                            {
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": f"data:image/png;base64,{encoded}",
+                                    "detail": "auto",
+                                },
+                            }
+                        )
+                    messages.append({"role": "user", "content": parts})
+        else:
+            exhausted = True
+            final_message = final_message or "已达到最大步骤上限"
+            prefix = f"{frame_label}：" if frame_label else ""
+            job.add_warning(prefix + "已达到最大步骤上限，结果可能不完整")
+        return final_message, "completed", exhausted
+
     def _run_job(self, job: AgentJob, config: AgentConfig) -> None:
         workdir = Path(tempfile.mkdtemp(prefix="lumbarlabel_agent_"))
-        toolbox: AgentToolbox | None = None
+        toolboxes: list[AgentToolbox] = []
+        frame_summaries: list[dict[str, Any]] = []
         status = "completed"
         error: str | None = None
         try:
@@ -1772,158 +1967,136 @@ class AgentManager:
                     return
                 job.status = "running"
                 job.started_at = time.time()
-            toolbox = AgentToolbox(
-                manager=self,
-                job=job,
-                config=config,
-                workdir=workdir,
-            )
             provider = self.provider_factory(config)
-            messages: list[dict[str, Any]] = [
-                {"role": "system", "content": _SYSTEM_PROMPT},
-                {"role": "user", "content": _task_prompt(job)},
-            ]
-            tools = toolbox.tool_schemas()
-            final_message = ""
-            steps = max(2, min(config.max_steps, job.max_steps))
-            for step in range(1, steps + 1):
-                if job.cancel_event.is_set():
-                    status = "cancelled"
-                    error = "已取消"
-                    break
-                with job.lock:
-                    job.step = step
-                assistant, usage = provider.chat(
-                    messages,
-                    tools,
-                    timeout=float(config.timeout_s),
-                )
-                with job.lock:
-                    total = job.result["usage"]
-                    total["prompt_tokens"] = int(total.get("prompt_tokens", 0)) + int(
-                        usage.get("prompt_tokens", 0)
-                    )
-                    total["completion_tokens"] = int(
-                        total.get("completion_tokens", 0)
-                    ) + int(usage.get("completion_tokens", 0))
-                    total["total_tokens"] = int(total.get("total_tokens", 0)) + int(
-                        usage.get("total_tokens", 0)
-                    )
-                if job.cancel_event.is_set():
-                    status = "cancelled"
-                    error = "已取消"
-                    break
-                messages.append(assistant)
-                tool_calls = assistant.get("tool_calls") or []
-                if not tool_calls:
-                    final_message = str(assistant.get("content") or "").strip()
-                    break
-                for call in tool_calls:
+            if job.task == "track_frames":
+                frames = list(job.target_frames)
+                per_frame_steps = _track_steps_per_frame(config)
+                for frame_name in frames:
                     if job.cancel_event.is_set():
                         status = "cancelled"
                         error = "已取消"
                         break
-                    function = call.get("function") if isinstance(call.get("function"), dict) else {}
-                    name = str(function.get("name") or "")
-                    raw_args = function.get("arguments", "{}")
-                    try:
-                        args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-                    except json.JSONDecodeError:
-                        args = None
-                    event = job.add_event(
-                        "tool",
-                        _TOOL_TITLES.get(name, name or "工具调用"),
-                        name=name,
-                        detail="",
-                        status="running",
+                    context = mcp_ops.get_frame_context(
+                        job.subject,
+                        job.series,
+                        frame_name,
+                        data_root=str(self.data_root),
+                        include_annotations=True,
                     )
-                    event_seq = int(event["seq"])
-                    if not isinstance(args, dict):
-                        message = "invalid tool arguments JSON"
-                        job.update_event(event_seq, status="error", detail=message)
-                        messages.append(
+                    pending = [
+                        level
+                        for level in VERTEBRAE
+                        if level in context.get("unrecorded", [])
+                    ]
+                    if not pending:
+                        job.add_event(
+                            "status",
+                            f"跳过 {frame_name}",
+                            detail="已有记录",
+                            status="done",
+                        )
+                        frame_summaries.append(
                             {
-                                "role": "tool",
-                                "tool_call_id": call.get("id", ""),
-                                "name": name,
-                                "content": json.dumps({"error": message}, ensure_ascii=False),
+                                "frame": frame_name,
+                                "pending": [],
+                                "drafts": 0,
+                                "missing": 0,
+                                "skipped": True,
                             }
                         )
+                        with job.lock:
+                            job.result["frames"] = [dict(item) for item in frame_summaries]
                         continue
-                    detail = _tool_event_detail(name, args)
-                    if detail:
-                        job.update_event(event_seq, detail=detail)
-                    try:
-                        if name in _WRITE_TOOLS:
-                            with self.mutation_lock:
-                                self._capture_write_history(toolbox)
-                                result, images = toolbox.execute(name, args)
-                        else:
-                            result, images = toolbox.execute(name, args)
-                    except Exception as exc:  # tool errors go back to model
-                        message = _safe_error(exc)
-                        job.update_event(event_seq, status="error", detail=message)
-                        if "confirmed" in message.lower() or "已确认" in message:
-                            job.add_warning(f"已确认记录未覆盖：{message}")
-                        messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": call.get("id", ""),
-                                "name": name,
-                                "content": json.dumps({"error": message}, ensure_ascii=False),
-                            }
-                        )
-                        continue
-                    job.update_event(event_seq, status="done")
-                    if toolbox.latest_preview:
-                        job.set_preview(toolbox.latest_preview)
-                        toolbox.latest_preview = None
-                    text_result = _serialize_tool_result(result)
-                    messages.append(
+                    toolbox = AgentToolbox(
+                        manager=self,
+                        job=job,
+                        config=config,
+                        workdir=workdir,
+                        frame_name=frame_name,
+                        allowed_vertebrae=set(pending),
+                    )
+                    toolboxes.append(toolbox)
+                    messages: list[dict[str, Any]] = [
+                        {"role": "system", "content": _SYSTEM_PROMPT},
                         {
-                            "role": "tool",
-                            "tool_call_id": call.get("id", ""),
-                            "name": name,
-                            "content": text_result,
+                            "role": "user",
+                            "content": _task_prompt(
+                                job, frame=frame_name, pending=pending
+                            ),
+                        },
+                    ]
+                    _final, conv_status, exhausted = self._run_conversation(
+                        provider,
+                        job,
+                        config,
+                        toolbox,
+                        messages,
+                        max_steps=per_frame_steps,
+                        frame_label=frame_name,
+                    )
+                    frame_summaries.append(
+                        {
+                            "frame": frame_name,
+                            "pending": pending,
+                            "drafts": len(toolbox.drafts),
+                            "missing": len(toolbox.missing),
+                            "skipped": False,
                         }
                     )
-                    if images:
-                        parts: list[dict[str, Any]] = [
-                            {
-                                "type": "text",
-                                "text": f"Rendered image from {name}. Inspect visible evidence before acting.",
-                            }
+                    with job.lock:
+                        job.result["frames"] = [dict(item) for item in frame_summaries]
+                    if conv_status == "cancelled":
+                        status = "cancelled"
+                        error = "已取消"
+                        break
+                    if exhausted:
+                        break
+                if status == "completed":
+                    total_drafts = sum(len(tb.drafts) for tb in toolboxes)
+                    total_missing = sum(len(tb.missing) for tb in toolboxes)
+                    message = f"已处理 {len(frames)} 帧：草稿 {total_drafts}"
+                    if total_missing:
+                        message += f" · 缺失 {total_missing}"
+                    with job.lock:
+                        job.result["drafts"] = [
+                            dict(item) for tb in toolboxes for item in tb.drafts
                         ]
-                        for image_bytes in images[:2]:
-                            encoded = base64.b64encode(image_bytes).decode("ascii")
-                            detail = str(args.get("vertebra") or name)
-                            parts.append(
-                                {
-                                    "type": "image_url",
-                                    "image_url": {
-                                        "url": f"data:image/png;base64,{encoded}",
-                                        "detail": "auto",
-                                    },
-                                }
-                            )
-                        messages.append({"role": "user", "content": parts})
-                if status == "cancelled":
-                    break
+                        job.result["missing"] = [
+                            dict(item) for tb in toolboxes for item in tb.missing
+                        ]
+                        job.result["message"] = message
             else:
-                final_message = final_message or "已达到最大步骤上限"
-                job.add_warning("已达到最大步骤上限，结果可能不完整")
-            with job.lock:
-                if toolbox is not None:
-                    job.result["drafts"] = list(toolbox.drafts)
-                    job.result["missing"] = list(toolbox.missing)
-                job.result["message"] = final_message
-            if status == "completed" and not final_message:
-                final_message = (
-                    "已生成草稿"
-                    if (toolbox and (toolbox.drafts or toolbox.missing))
-                    else "未执行任何写入"
+                toolbox = AgentToolbox(
+                    manager=self,
+                    job=job,
+                    config=config,
+                    workdir=workdir,
                 )
+                toolboxes.append(toolbox)
+                messages = [
+                    {"role": "system", "content": _SYSTEM_PROMPT},
+                    {"role": "user", "content": _task_prompt(job)},
+                ]
+                final_message, conv_status, _exhausted = self._run_conversation(
+                    provider,
+                    job,
+                    config,
+                    toolbox,
+                    messages,
+                    max_steps=job.max_steps,
+                )
+                if conv_status == "cancelled":
+                    status = "cancelled"
+                    error = "已取消"
+                elif not final_message:
+                    final_message = (
+                        "已生成草稿"
+                        if (toolbox.drafts or toolbox.missing)
+                        else "未执行任何写入"
+                    )
                 with job.lock:
+                    job.result["drafts"] = [dict(item) for item in toolbox.drafts]
+                    job.result["missing"] = [dict(item) for item in toolbox.missing]
                     job.result["message"] = final_message
         except ProviderError as exc:
             status = "failed"
@@ -1933,24 +2106,37 @@ class AgentManager:
             error = _safe_error(exc)
             logger.exception("agent job failed: %s", job.id)
         finally:
-            if toolbox is not None:
+            history_before: dict[Path, bytes | None] = {}
+            drafts_all: list[dict[str, Any]] = []
+            missing_all: list[dict[str, Any]] = []
+            wrote_any = False
+            root_ref: Path | None = None
+            for tb in toolboxes:
+                root_ref = tb.root
+                for path, data in tb.history_before.items():
+                    history_before.setdefault(path, data)
+                drafts_all.extend(tb.drafts)
+                missing_all.extend(tb.missing)
+                wrote_any = wrote_any or tb.wrote
+            if toolboxes:
                 with job.lock:
-                    job.result["drafts"] = list(toolbox.drafts)
-                    job.result["missing"] = list(toolbox.missing)
-            if toolbox is not None and toolbox.history_before and toolbox.wrote:
-                label = (
-                    f"Agent：{job.vertebra} 草稿"
-                    if job.task == "annotate_vertebra" and job.vertebra
-                    else "Agent：草稿"
-                )
+                    job.result["drafts"] = [dict(item) for item in drafts_all]
+                    job.result["missing"] = [dict(item) for item in missing_all]
+                    if job.task == "track_frames":
+                        job.result["frames"] = [
+                            dict(item) for item in frame_summaries
+                        ]
+            if wrote_any and history_before and root_ref is not None:
+                if job.task == "track_frames":
+                    label = "Agent：批量跟踪草稿"
+                elif job.task == "annotate_vertebra" and job.vertebra:
+                    label = f"Agent：{job.vertebra} 草稿"
+                else:
+                    label = "Agent：草稿"
                 try:
                     if self.history_callback is not None:
                         with self.mutation_lock:
-                            self.history_callback(
-                                self.root_for_history(toolbox),
-                                label,
-                                toolbox.history_before,
-                            )
+                            self.history_callback(root_ref, label, history_before)
                         with job.lock:
                             job.result["history_recorded"] = True
                             job.result["history_label"] = label

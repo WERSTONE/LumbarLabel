@@ -2631,6 +2631,7 @@ def _agent_job_create_payload(
     frame = _body_required_str(body, "frame")
     task = _body_required_str(body, "task")
     repeat = _parse_repeat(body.get("repeat"), "field 'repeat'")
+    frame_count = _body_optional_int(body, "frame_count")
     vertebra = None
     if task == "annotate_vertebra":
         vertebra = _require_vertebra(body)
@@ -2653,6 +2654,7 @@ def _agent_job_create_payload(
                 "repeat": repeat,
                 "task": task,
                 "vertebra": vertebra,
+                "frame_count": frame_count,
             }
         )
     except RuntimeError as exc:

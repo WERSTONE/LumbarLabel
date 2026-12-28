@@ -631,14 +631,27 @@ describe('agent API surface', () => {
       vertebra: 'L3',
     });
 
+    await startAgentJob({
+      subject: '0001',
+      series: 'high',
+      frame: 'R01.jpg',
+      task: 'track_frames',
+      frame_count: 5,
+    });
+    const [, trackInit] = fetchMock.mock.calls[4] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(trackInit.body))).toMatchObject({
+      task: 'track_frames',
+      frame_count: 5,
+    });
+
     await fetchAgentJobs('0001', 5);
-    expect((fetchMock.mock.calls[4] as unknown as [string])[0]).toBe('/api/agent/jobs?subject=0001&limit=5');
+    expect((fetchMock.mock.calls[5] as unknown as [string])[0]).toBe('/api/agent/jobs?subject=0001&limit=5');
 
     await fetchAgentJob('agent_1', 4);
-    expect((fetchMock.mock.calls[5] as unknown as [string])[0]).toBe('/api/agent/jobs/agent_1?after=4');
+    expect((fetchMock.mock.calls[6] as unknown as [string])[0]).toBe('/api/agent/jobs/agent_1?after=4');
 
     await cancelAgentJob('agent_1');
-    const [cancelUrl, cancelInit] = fetchMock.mock.calls[6] as unknown as [string, RequestInit];
+    const [cancelUrl, cancelInit] = fetchMock.mock.calls[7] as unknown as [string, RequestInit];
     expect(cancelUrl).toBe('/api/agent/jobs/agent_1/cancel');
     expect(cancelInit.method).toBe('POST');
 

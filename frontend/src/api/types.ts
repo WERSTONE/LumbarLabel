@@ -535,7 +535,7 @@ export type ExportFormat = 'csv' | 'labelme' | 'branches' | 'all';
 // ---------------------------------------------------------------------------
 // Built-in agent assistant
 // ---------------------------------------------------------------------------
-export type AgentTask = 'annotate_vertebra' | 'annotate_frame' | 'review';
+export type AgentTask = 'annotate_vertebra' | 'annotate_frame' | 'review' | 'track_frames';
 export type AgentJobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
 
 export interface AgentConfig {
@@ -578,6 +578,14 @@ export interface AgentToolEvent {
   time: number;
 }
 
+export interface AgentFrameSummary {
+  frame: string;
+  pending: string[];
+  drafts: number;
+  missing: number;
+  skipped: boolean;
+}
+
 export interface AgentDraft {
   vertebra: string;
   frame: string;
@@ -617,6 +625,7 @@ export interface AgentJobResult {
   usage: AgentUsage;
   history_recorded: boolean;
   history_label: string | null;
+  frames?: AgentFrameSummary[];
 }
 
 export interface AgentJobSnapshot {
@@ -627,6 +636,8 @@ export interface AgentJobSnapshot {
   repeat: string | null;
   task: AgentTask;
   vertebra: string | null;
+  frame_count?: number;
+  target_frames?: string[];
   status: AgentJobStatus;
   created_at: number;
   started_at: number | null;
@@ -654,4 +665,5 @@ export interface AgentJobRequest {
   task: AgentTask;
   vertebra?: Vertebra;
   repeat?: string;
+  frame_count?: number;
 }

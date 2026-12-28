@@ -3776,6 +3776,19 @@ kbd {
   padding: 0 10px;
 }
 
+.agent-track-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.agent-track-dropdown {
+  width: 104px;
+  flex: none;
+}
+
 .agent-empty {
   flex: 1;
   display: flex;

@@ -19,8 +19,11 @@
 | `annotate_vertebra` | 标注 L1–S1 当前椎体 | 仅允许保存/标记当前椎体草稿 |
 | `annotate_frame` | 标注当前帧 | 可保存/标记当前帧各椎体草稿 |
 | `review` | 复核当前帧 | 只读检查当前帧标注、缺失和 QC，返回简短中文要点 |
+| `track_frames` | 批量跟踪后续帧 | 对当前帧之后的 1–10 帧逐帧生成初值草稿；只写各帧尚未记录的椎体，每帧需要视觉核对；可选 `frame_count`（默认 3，盲标 repeat 内禁用） |
 
 标注任务可选使用只读初值工具：`track_from_previous`（仅主标注/非盲标可用，repeat 作用域自动隐藏）和 `propose_chain_from_seed(s)`；`edge_score` 与跟踪置信度均不作为自动验收门槛，仍需视觉复核。
+
+`track_frames` 以当前帧之后的剩余帧为上限自动截断；每帧最多 5 个模型步骤，已有记录/缺失的椎体不会被改写；整批写入合并为一条撤销历史（`Agent：批量跟踪草稿`）。缺少可跟踪后续帧或处于盲标 repeat 时 API 返回 400。
 
 ## 配置
 
@@ -50,7 +53,7 @@
 | POST | `/api/agent/config` | 更新启用、Base URL、模型、Key（`clear_api_key` 清除）、最大步骤 |
 | POST | `/api/agent/test` | 用当前/覆盖的 Base URL、模型、Key 请求 `/models` 验证连接 |
 | GET | `/api/agent/jobs?subject=&limit=` | 某对象最近任务（内存中保留最近 24 个） |
-| POST | `/api/agent/jobs` | 创建任务：`subject/series/frame/task/vertebra?/repeat?` |
+| POST | `/api/agent/jobs` | 创建任务：`subject/series/frame/task/vertebra?/repeat?/frame_count?` |
 | GET | `/api/agent/jobs/<id>?after=` | 轮询任务状态、事件序、结果、预览版本 |
 | POST | `/api/agent/jobs/<id>/cancel` | 请求取消；已完成写入仍可撤销 |
 | GET | `/api/agent/jobs/<id>/preview` | 最近一次渲染预览 PNG |
@@ -62,4 +65,6 @@
 - 右侧检查器顶部切换“标注 / 助手”；助手运行中切换页签仍显示状态点。
 - 助手页：模型与“仅草稿/只读”状态、任务下拉、开始/停止、时间线步骤、最新渲染预览、结果条目（点击定位到对应帧/椎体）、警告、撤销本次运行。
 - 结果按草稿/缺失/提示计数；定位会跳到对应帧、盲标作用域和椎体并切回标注页。
+- 任务下拉含“批量跟踪后续帧”与帧数选择（1/3/5/10 帧）；盲标副本内该任务自动隐藏。批量结果条目显示帧名与椎体，时间线事件带帧名标注。
+- 真实模型验证脚本：`uv run python scripts/validate_agent_real.py`（合成临时数据，默认依次执行 review、annotate_vertebra、track_frames 并检查安全断言；需通过设置或环境变量配置真实端点/模型/密钥）。
 - 设置弹窗分“助手 / 数据”：启用开关、Base URL、模型、最大步骤、API Key、测试连接、数据目录只读展示。
