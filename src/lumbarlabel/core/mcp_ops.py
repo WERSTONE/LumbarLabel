@@ -1006,6 +1006,100 @@ def candidate_from_quad(
     }
 
 
+def candidate_from_endplate_points(
+    points: Sequence[Sequence[float]],
+    template: Template,
+    *,
+    context: str = "",
+) -> dict:
+    """Derive full similarity transform from the two endpoints of the upper endplate.
+
+    ``points`` = ``[[x1, y1], [x2, y2]]`` in original image pixels, the two
+    visible ends of the superior endplate.  The template endplate arc endpoints
+    define a chord; the target chord gives ``lam`` (chord length ratio) and
+    ``phi_deg`` (line angle difference, wrapped to [-90, 90], so endpoint order
+    reversal yields the same transform).  The template centroid offset from the
+    template arc midpoint is transformed the same way to obtain ``cx/cy``.
+    This avoids asking the model to estimate absolute angles or lam directly.
+    """
+    prefix = f"{context + ': ' if context else ''}"
+    if isinstance(points, (str, bytes)):
+        raise ValueError(f"{prefix}endplate_points must be 2 points [[x1,y1],[x2,y2]]")
+    try:
+        rows = list(points)
+    except TypeError as exc:
+        raise ValueError(
+            f"{prefix}endplate_points must be 2 points [[x1,y1],[x2,y2]]"
+        ) from exc
+    if len(rows) != 2:
+        raise ValueError(
+            f"{prefix}endplate_points must contain exactly 2 points, got {len(rows)}"
+        )
+    coords = []
+    for index, point in enumerate(rows):
+        if isinstance(point, (str, bytes)):
+            raise ValueError(f"{prefix}endplate_points[{index}] must be [x, y]")
+        try:
+            pair = list(point)
+        except TypeError as exc:
+            raise ValueError(f"{prefix}endplate_points[{index}] must be [x, y]") from exc
+        if len(pair) != 2:
+            raise ValueError(f"{prefix}endplate_points[{index}] must be [x, y]")
+        coords.append(
+            (
+                _finite_number(pair[0], f"endplate_points[{index}].x", context),
+                _finite_number(pair[1], f"endplate_points[{index}].y", context),
+            )
+        )
+    p1, p2 = coords
+    target_chord = np.array([p2[0] - p1[0], p2[1] - p1[1]], dtype=float)
+    target_len = float(np.linalg.norm(target_chord))
+    if target_len < 1e-6:
+        raise ValueError(f"{prefix}endplate_points must be distinct points")
+    arc = np.asarray(template.endplate.arc_points, dtype=float)
+    if arc.ndim != 2 or len(arc) < 2:
+        raise ValueError(f"{prefix}template has no endplate arc points")
+    t1, t2 = arc[0], arc[-1]
+    template_chord = np.asarray(t2 - t1, dtype=float)
+    template_len = float(np.linalg.norm(template_chord))
+    if template_len < 1e-6:
+        raise ValueError(f"{prefix}template endplate arc chord is degenerate")
+    template_angle = math.degrees(math.atan2(template_chord[1], template_chord[0]))
+    target_angle = math.degrees(math.atan2(target_chord[1], target_chord[0]))
+    phi = geometry.wrap_deg(target_angle - template_angle)
+    lam_raw = target_len / template_len
+    phi_rad = math.radians(float(phi))
+    rot = np.array(
+        [
+            [math.cos(phi_rad), -math.sin(phi_rad)],
+            [math.sin(phi_rad), math.cos(phi_rad)],
+        ]
+    )
+    template_mid = 0.5 * (t1 + t2)
+    target_mid = np.array([(p1[0] + p2[0]) / 2.0, (p1[1] + p2[1]) / 2.0])
+    offset = template.centroid_array() - template_mid
+    target_centroid = target_mid + (rot @ offset) * lam_raw
+    cx_f, cy_f, lam_f, phi_f = _normalize_transform(
+        target_centroid[0], target_centroid[1], lam_raw, phi, context=context
+    )
+    tilt = geometry.wrap_deg(
+        float(template.endplate.angle_deg) + float(phi_f)
+    )
+    return {
+        "cx": cx_f,
+        "cy": cy_f,
+        "lam": lam_f,
+        "phi_deg": phi_f,
+        "endplate_points": [[p1[0], p1[1]], [p2[0], p2[1]]],
+        "endplate_angle_deg": float(tilt),
+        "target_endplate_line_angle_deg": float(geometry.wrap_deg(target_angle)),
+        "bbox": None,
+        "lam_raw": float(lam_raw),
+        "lam_clamped": bool(abs(lam_f - lam_raw) > 1e-9),
+        "input_mode": "endplate_points",
+    }
+
+
 def _resolve_candidate(
     candidate: dict,
     template: Template,
@@ -1032,6 +1126,7 @@ def _resolve_candidate(
         "template_source",
         "bbox",
         "quad",
+        "endplate_points",
         "endplate_angle_deg",
         "label",
         "color",
@@ -1095,22 +1190,39 @@ def _resolve_candidate(
         )
     has_bbox = candidate.get("bbox") is not None
     has_quad = candidate.get("quad") is not None
+    has_endplate = candidate.get("endplate_points") is not None
     present = [
         key
         for key in ("cx", "cy", "lam", "phi_deg")
         if candidate.get(key) is not None
     ]
     angle = candidate.get("endplate_angle_deg")
-    if has_bbox and has_quad:
-        raise ValueError(f"{prefix}provide either bbox or quad, not both")
-    if has_bbox or has_quad:
+    modes = sum((bool(has_bbox), bool(has_quad), bool(has_endplate)))
+    if modes > 1:
+        raise ValueError(f"{prefix}provide only one of bbox / quad / endplate_points")
+    if modes >= 1:
         if present:
-            kind = "bbox" if has_bbox else "quad"
+            kind = (
+                "bbox"
+                if has_bbox
+                else "quad"
+                if has_quad
+                else "endplate_points"
+            )
             raise ValueError(
                 f"{prefix}provide either {kind} (+ optional endplate_angle_deg) "
                 f"or cx/cy/lam/phi_deg, not both (got {', '.join(present)} with {kind})"
             )
-        if has_quad:
+        if has_endplate:
+            if angle is not None:
+                raise ValueError(
+                    f"{prefix}endplate_points already defines the endplate angle; "
+                    "do not pass endplate_angle_deg"
+                )
+            resolved = candidate_from_endplate_points(
+                candidate["endplate_points"], template, context=context
+            )
+        elif has_quad:
             resolved = candidate_from_quad(
                 candidate["quad"], template, angle, context=context
             )
@@ -1775,6 +1887,18 @@ def _raise_on_conflicts(
         )
 
 
+def _transformed_endplate_points(
+    template: Template, cx: float, cy: float, lam: float, phi: float
+) -> list[list[float]] | None:
+    arc = np.asarray(template.endplate.arc_points, dtype=float)
+    if arc.ndim != 2 or len(arc) < 2:
+        return None
+    pts = geometry.similarity_apply(
+        arc, template.centroid_array(), (cx, cy), lam, phi
+    )
+    return [[float(p[0]), float(p[1])] for p in pts]
+
+
 def render_frame(
     subject: str,
     series: str,
@@ -1896,6 +2020,9 @@ def render_frame(
                     review_state="candidate",
                     source="",
                     template_version=int(template.version),
+                    endplate_points=_transformed_endplate_points(
+                        template, cx, cy, lam, phi
+                    ),
                 )
             )
             low = contour.min(axis=0)
@@ -1922,6 +2049,10 @@ def render_frame(
                     "lam_clamped": bool(resolved["lam_clamped"]),
                     "template_version": int(template.version),
                     "template_source": template.source_image,
+                    "endplate_angle_deg": round(float(angle), 4),
+                    "endplate_points": _transformed_endplate_points(
+                        template, cx, cy, lam, phi
+                    ),
                     "color": color,
                     "resolution": {
                         "cx": round(float(cx), 4),
@@ -2609,6 +2740,7 @@ def render_vertebra(
     zoom: float = 3.0,
     grid_step: float = 25.0,
     show_existing: bool = True,
+    focus_endplate: bool = False,
     max_size: int = 768,
     grid: bool = True,
     enhance: bool = True,
@@ -2750,6 +2882,7 @@ def render_vertebra(
     candidate_detail = cand.get("detail")
     if candidate_detail is None:
         candidate_detail = ""
+    endplate_pts = _transformed_endplate_points(template, cx, cy, lam, phi)
     overlays.append(
         OverlayShape(
             label="",
@@ -2763,15 +2896,23 @@ def render_vertebra(
             review_state="candidate",
             source="",
             template_version=int(template.version),
+            endplate_points=endplate_pts,
         )
     )
 
     low = contour.min(axis=0)
     high = contour.max(axis=0)
-    span_x = max(float(high[0] - low[0]), 8.0)
-    span_y = max(float(high[1] - low[1]), 8.0)
-    pad_x = 0.25 * span_x
-    pad_y = 0.25 * span_y
+    if focus_endplate and endplate_pts:
+        ep = np.asarray(endplate_pts, dtype=float)
+        # Include centroid and endplate endpoints; focus strip around the superior endplate
+        union = np.vstack([ep, np.asarray([(cx, cy)], dtype=float)])
+        low = union.min(axis=0)
+        high = union.max(axis=0)
+        pad_x = max(8.0, 0.35 * float(high[0] - low[0]))
+        pad_y = max(8.0, 0.35 * float(high[1] - low[1]))
+    else:
+        pad_x = 0.25 * max(float(high[0] - low[0]), 8.0)
+        pad_y = 0.25 * max(float(high[1] - low[1]), 8.0)
     view_bbox = [
         max(0.0, float(low[0]) - pad_x),
         max(0.0, float(low[1]) - pad_y),
@@ -2871,7 +3012,8 @@ def render_vertebra(
                 "sign": int(sign),
                 "area_px2": round(float(area), 3),
                 "bbox": resolved["bbox"],
-                "endplate_angle_deg": resolved["endplate_angle_deg"],
+                "endplate_angle_deg": round(float(angle), 4),
+                "endplate_points": endplate_pts,
                 "contour_bbox": [
                     round(float(low[0]), 3),
                     round(float(low[1]), 3),
@@ -2939,8 +3081,16 @@ B. 视觉外接框：{vertebra, bbox:[x0,y0,x1,y1], endplate_angle_deg?, sign?, 
      并统一钳位到 [0.15, 8.0]。
 C. 视觉四角点：{vertebra, quad:[[x,y]x4], endplate_angle_deg?, sign?, template_version?, template_source?}
    - 顺序：[上-前, 上-后, 下-后, 下-前]；上/下边拟合终板角度，宽高与模板端板对齐框最小二乘求 lam。
-   - 这是最推荐的“用手指点四个角”的输入方式。
-D. endplate_angle_deg 也可与 cx/cy/lam 组合代替 phi_deg，表示目标上终板绝对方向角。
+D. **上终板两端点（角度不准时最推荐）**：
+   {vertebra, endplate_points:[[x1,y1],[x2,y2]], sign?, template_version?, template_source?}
+   - 两个点 = 目标椎体上终板可见的左/右两端点（顺序可反）。
+   - 服务端用模板 endplate 弧的两个端点弦长比求 lam、直线角差求 phi_deg，并按模板质心相对弦中点的偏移
+     反推 cx/cy —— 一次同时确定旋转角、尺度与中心，避免模型直接猜 phi/lam。
+   - render_vertebra 中橙色粗线 + A/B 端点就是拟合出的上终板；用 render_vertebra(focus_endplate=True, grid_step=10)
+     专门放大上终板区域检查 A/B 端点是否落在终板两端。
+E. endplate_angle_deg 也可与 cx/cy/lam 组合代替 phi_deg，表示目标上终板绝对方向角。
+角度语义：angle_deg = 上终板直线的绝对倾角（wrap [-90,90]）；phi_deg = 相对模板基础角度的旋转；
+sign 只影响方向箭头，不改变轮廓/终板倾角。不要把箭头方向当作终板倾角；橙色上终板线才是倾角基准。
 - 同一椎体有多个模板变体时，必须显式给 template_version + template_source，否则会报错并列出可用变体；
   不要把低剂量模板的 lam 套到高剂量模板上。bbox/quad 与 cx/cy/lam/phi_deg 不要混用。
 - 拿到候选后优先用 adjust_candidate(candidate, dx, dy, scale_factor, rotate_deg) 做相对微调：

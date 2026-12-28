@@ -46,8 +46,17 @@ B. Visual box: {vertebra, bbox:[x0,y0,x1,y1], optional endplate_angle_deg, sign/
 C. Visual quad: {vertebra, quad:[[x,y] x4], optional endplate_angle_deg, sign/template_version/template_source}.
    Corner order = [superior-anterior, superior-posterior, inferior-posterior, inferior-anterior].
    Superior/inferior edges estimate endplate direction and lam is fitted to the endplate-aligned template box.
-   This is the recommended way to express a rough visual placement.
-D. endplate_angle_deg may be paired with cx/cy/lam instead of phi_deg (absolute target endplate angle).
+D. **Endplate two endpoints (recommended for angle accuracy)**:
+   {vertebra, endplate_points:[[x1,y1],[x2,y2]], sign?, template_version, template_source}.
+   The two points are the visible left/right ends of the SUPERIOR endplate line. The server computes
+   lam from the endplate chord length ratio, phi_deg from the line-angle difference, and cx/cy by
+   transforming the template centroid offset — so rotation, scale and center are all derived from one
+   explicit line. Orange line with A/B endpoints in render_vertebra shows the fitted superior endplate;
+   use render_vertebra(focus_endplate=True, grid_step=10) to zoom on it.
+E. endplate_angle_deg may be paired with cx/cy/lam instead of phi_deg (absolute target endplate angle).
+ANGLE SEMANTICS: angle_deg = absolute upper-endplate line tilt (wrapped -90..90); phi_deg = rotation
+relative to template's base endplate angle; sign only flips the direction arrow and does NOT change the
+contour or endplate tilt. Never confuse the arrow direction with the endplate tilt line.
 - If a vertebra has multiple template variants, you MUST pass template_version and template_source; the tool
   raises an error listing available variants otherwise. Never reuse a lam value computed for a high-dose
   template on a low-dose template (their areas/linear sizes differ greatly).
@@ -397,6 +406,7 @@ def render_vertebra(
     show_existing: bool = True,
     denoise: bool = True,
     temporal_window: int | None = None,
+    focus_endplate: bool = False,
 ) -> Any:
     """Render a single-vertebra visual workbench (template preview + zoomed local crop with candidate/centroid/direction/grid/params and existing status). candidate accepts standard params or bbox+endplate_angle_deg; returns image + metadata (path, view_bbox, resolved candidate, template info)."""
     meta = mcp_ops.render_vertebra(
@@ -412,6 +422,7 @@ def render_vertebra(
         show_existing=show_existing,
         denoise=denoise,
         temporal_window=temporal_window,
+        focus_endplate=focus_endplate,
     )
     return [_image(meta["path"]), meta]
 

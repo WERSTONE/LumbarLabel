@@ -795,3 +795,77 @@ def test_propose_chain_from_seeds_and_candidate_sweep(tmp_path: Path):
 
     names = {tool.name for tool in mcp_server.server._tool_manager.list_tools()}
     assert {"propose_chain_from_seeds", "render_candidate_sweep"} <= names
+
+
+def test_candidate_from_endplate_points_recovers_transform():
+    from lumbarlabel.core.models import Transform
+
+    template = Template.build(
+        "L3", [[20, 20], [70, 20], [70, 80], [20, 80]], [0, 1], "R01.jpg", sign=-1
+    )
+    cx, cy, lam, phi = 120.0, 90.0, 1.6, 20.0
+    tr = Transform(cx=cx, cy=cy, lam=lam, phi_deg=phi)
+    from lumbarlabel.core.models import Measurement
+
+    m = Measurement.from_template(template, tr)
+    arc = template.endplate.arc_points
+    p1, p2 = geometry.similarity_apply(
+        [arc[0], arc[-1]], template.centroid, (cx, cy), lam, phi
+    )
+    res = mcp_ops.candidate_from_endplate_points([[p1[0], p1[1]], [p2[0], p2[1]]], template)
+    assert res["input_mode"] == "endplate_points"
+    assert res["cx"] == pytest.approx(cx, abs=1e-3)
+    assert res["cy"] == pytest.approx(cy, abs=1e-3)
+    assert res["lam"] == pytest.approx(lam, rel=1e-3)
+    assert res["phi_deg"] == pytest.approx(phi, abs=1e-3)
+    # Endpoint order reversal must yield the same transform
+    rev = mcp_ops.candidate_from_endplate_points([[p2[0], p2[1]], [p1[0], p1[1]]], template)
+    assert rev["cx"] == pytest.approx(cx, abs=1e-3)
+    assert rev["cy"] == pytest.approx(cy, abs=1e-3)
+    assert rev["lam"] == pytest.approx(lam, rel=1e-3)
+    assert rev["phi_deg"] == pytest.approx(phi, abs=1e-3)
+
+
+def test_endplate_candidate_and_focus_workspace(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    tpl = _save_template(root)
+    endplate = [[80, 70], [160, 70]]
+    cand = {
+        "vertebra": "L3",
+        "endplate_points": endplate,
+        "template_version": tpl.version,
+    }
+    frame_meta = mcp_ops.render_frame(
+        str(root),
+        "low_dose",
+        "f0001",
+        candidates=[cand],
+        show_existing=False,
+        auto_crop=True,
+    )
+    cm = frame_meta["candidates"][0]
+    assert cm["input_mode"] == "endplate_points"
+    assert cm["endplate_angle_deg"] == pytest.approx(0.0, abs=1e-3)
+    assert cm["endplate_points"] and len(cm["endplate_points"]) >= 2
+    overlay = [o for o in frame_meta["overlays"] if o["review_state"] == "candidate"][0]
+    assert overlay["endplate_points"] is not None
+
+    workspace = mcp_ops.render_vertebra(
+        str(root),
+        "low_dose",
+        "f0001",
+        "L3",
+        candidate=cand,
+        temporal_window=0,
+        show_existing=False,
+        focus_endplate=True,
+        grid_step=10.0,
+    )
+    assert workspace["candidate"]["input_mode"] == "endplate_points"
+    assert workspace["candidate"]["endplate_points"] is not None
+    assert any("candidate:" in line for line in workspace["header_lines"])
+    pytest.importorskip("mcp")
+    from lumbarlabel import mcp_server
+
+    tool = next(t for t in mcp_server.server._tool_manager.list_tools() if t.name == "render_vertebra")
+    assert "focus_endplate" in getattr(tool, "inputSchema", {}).get("properties", {}) or "focus_endplate" in getattr(tool, "parameters", {}).get("properties", {})

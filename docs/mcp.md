@@ -298,3 +298,11 @@ render_vertebra(
 - `propose_chain_from_seed`：一个可靠椎体按模板 atlas 相对几何生成整链粗位置。
 - `propose_chain_from_seeds`：2 个以上可靠椎体（如 L3+L4）拟合相似变换，并用种子 phi 线性外推各节段角度趋势（都只读模板、盲测安全）。任何链式结果都必须逐个渲染核对调整。
 - `render_candidate_sweep`：对同一候选按 `angle_offsets` 与 `scale_factors` 生成同裁剪的 contact sheet，每个 tile 标注 `angle/lam/dphi/scale` 并返回对应 `candidate`；模型选最佳 tile 后继续用 `adjust_candidate` 微调。适合解决逐节终板倾角和 λ 估计不确定问题。
+
+## 上终板两端点输入（推荐用于角度/尺度精修）
+
+当直接猜 `phi_deg/lam` 不准时，用候选：
+```json
+{"vertebra":"L3","endplate_points":[[x1,y1],[x2,y2]],"template_version":1,"template_source":"高剂量X线/R01.jpg"}
+```
+两点是目标椎体**上终板可见的左右两端点**（顺序不限）。服务端会从模板 endplate 弧端点弦计算 `lam`、直线角差计算 `phi_deg`，并反推 `cx/cy`；`render_vertebra(..., candidate=..., focus_endplate=True, grid_step=10)` 会把上终板用橙色粗线 + A/B 标出并放大该区域，便于检查端点是否踩在终板两端。角度语义：`angle_deg` 是终板直线绝对倾角，`phi_deg` 是相对模板角度，`sign` 仅控制方向箭头、不改变倾角。

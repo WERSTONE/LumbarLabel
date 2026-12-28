@@ -46,6 +46,7 @@ class OverlayShape:
     review_state: str = ""
     source: str = ""
     template_version: int | None = None
+    endplate_points: Sequence[Sequence[float]] | None = None
 
 
 def preview_dir() -> Path:
@@ -486,6 +487,23 @@ def render_annotation_png(
         if item.draw_arrow:
             directed = geometry.directed_angle_deg(item.angle_deg, item.sign)
             _draw_arrow(draw, (cx, cy), directed, arrow_len, item.color, width=2)
+        if item.endplate_points:
+            ep = [to_canvas(p) for p in item.endplate_points]
+            if len(ep) >= 2:
+                draw.line(ep, fill="#fb923c", width=max(3, line_width + 1), joint="curve")
+                for tag, point in (("A", ep[0]), ("B", ep[-1])):
+                    r_ep = 5.0
+                    draw.ellipse(
+                        [point[0] - r_ep, point[1] - r_ep, point[0] + r_ep, point[1] + r_ep],
+                        fill="#fb923c",
+                        outline="#0b0f14",
+                    )
+                    draw.text(
+                        (point[0] + 6.0, point[1] - 14.0),
+                        tag,
+                        fill="#fdba74",
+                        font=font_tick,
+                    )
 
         label = item.label
         if item.detail:
@@ -510,6 +528,11 @@ def render_annotation_png(
                 "review_state": item.review_state,
                 "source": item.source,
                 "template_version": item.template_version,
+                "endplate_points": (
+                    [[float(p[0]), float(p[1])] for p in item.endplate_points]
+                    if item.endplate_points
+                    else None
+                ),
             }
         )
 
