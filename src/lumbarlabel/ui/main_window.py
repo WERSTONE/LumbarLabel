@@ -489,7 +489,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(header)
 
         self.subject_label = QLabel("未打开对象")
-        self.subject_label.setStyleSheet("font-size:14px; font-weight:600;")
+        self.subject_label.setStyleSheet("font-size:15px; font-weight:600;")
         layout.addWidget(self.subject_label)
         self.path_label = QLabel("选择或拖入一个患者/对象文件夹")
         self.path_label.setObjectName("Faint")
@@ -1946,10 +1946,10 @@ class MainWindow(QMainWindow):
         self.measurement_chip.setToolTip(chip_tooltip)
         if unrecorded:
             self.frame_summary.setText(f"未记录：{'、'.join(unrecorded)}")
-            self.frame_summary.setStyleSheet(f"color:{COLORS['orange']}; font-size:10px;")
+            self.frame_summary.setStyleSheet(f"color:{COLORS['orange']}; font-size:11px;")
         else:
             self.frame_summary.setText("本帧 6/6 椎体已记录")
-            self.frame_summary.setStyleSheet(f"color:{COLORS['green']}; font-size:10px;")
+            self.frame_summary.setStyleSheet(f"color:{COLORS['green']}; font-size:11px;")
 
         has_template = self.session.template(vertebra) is not None
         selected_measurement = frame.vertebrae.get(self.controller.selected)
@@ -1976,11 +1976,11 @@ class MainWindow(QMainWindow):
             if mismatch and active_tpl is not None:
                 text += f"（活动模板 v{active_tpl.version} 不同）"
                 self.measurement_template_label.setStyleSheet(
-                    f"color:{COLORS['orange']}; font-size:10px;"
+                    f"color:{COLORS['orange']}; font-size:11px;"
                 )
             else:
                 self.measurement_template_label.setStyleSheet(
-                    f"color:{COLORS['muted']}; font-size:10px;"
+                    f"color:{COLORS['muted']}; font-size:11px;"
                 )
             self.measurement_template_label.setText(text)
         elif selected_missing is not None:
@@ -1989,14 +1989,14 @@ class MainWindow(QMainWindow):
                 f"{selected_missing.vertebra} 缺失记录：{selected_missing.reason} · {state}"
             )
             self.measurement_template_label.setStyleSheet(
-                f"color:{COLORS['muted']}; font-size:10px;"
+                f"color:{COLORS['muted']}; font-size:11px;"
             )
         else:
             self.measurement_template_label.setText(
                 "选中椎体无测量；上方卡片显示当前活动模板"
             )
             self.measurement_template_label.setStyleSheet(
-                f"color:{COLORS['faint']}; font-size:10px;"
+                f"color:{COLORS['faint']}; font-size:11px;"
             )
         has_measurement = selected_measurement is not None
         has_draft = (

@@ -18,7 +18,7 @@ COLORS = {
     "border_soft": "#18222d",
     "text": "#e7eef8",
     "muted": "#90a3ba",
-    "faint": "#6b8299",
+    "faint": "#7b93aa",
     "accent": "#4f8cff",
     "accent_hover": "#6ba0ff",
     "accent_soft": "#16294a",
@@ -69,18 +69,18 @@ QLabel { background: transparent; }
 QLabel#AppTitle { font-size: 15px; font-weight: 700; color: @text; }
 QLabel#AppSubtitle { font-size: 10px; color: @faint; letter-spacing: 1px; }
 QLabel#Breadcrumb { font-size: 11px; color: @muted; }
-QLabel#SectionTitle { font-size: 10px; font-weight: 700; color: @muted; letter-spacing: 1px; }
+QLabel#SectionTitle { font-size: 11px; font-weight: 700; color: @muted; letter-spacing: 0.8px; }
 QLabel#Muted { color: @muted; font-size: 11px; }
-QLabel#Faint { color: @faint; font-size: 10px; }
+QLabel#Faint { color: @faint; font-size: 11px; }
 QLabel#Chip {
     background: @bg_elev; border: 1px solid @border; border-radius: 9px;
-    padding: 2px 8px; color: @muted; font-size: 10px;
+    padding: 2px 8px; color: @muted; font-size: 11px;
 }
 QLabel#Lambda {
     color: @pink; font-size: 24px; font-weight: 700;
 }
 QLabel#Metric { color: @text; font-size: 11px; font-weight: 600; }
-QLabel#MetricMuted { color: @muted; font-size: 10px; }
+QLabel#MetricMuted { color: @muted; font-size: 11px; }
 QLabel#Toast {
     background: @bg_elev; border: 1px solid @border; border-radius: 8px;
     padding: 9px 16px; color: @text; font-size: 11px;
@@ -135,6 +135,7 @@ QToolButton:checked {
     color: #dbeafe;
 }
 QToolButton:disabled { color: @faint; }
+QToolButton:focus { border: 1px solid @accent; }
 QToolButton#HeaderButton {
     padding: 6px 10px;
     border: 1px solid @border;
@@ -192,6 +193,7 @@ QPushButton {
     font-size: 11px;
 }
 QPushButton:hover { background: @bg_hover; border-color: #2d4157; }
+QPushButton:focus { border: 1px solid @accent; }
 QPushButton:pressed { background: @bg_deep; }
 QPushButton:disabled { color: @faint; border-color: @border_soft; background: @bg_panel; }
 QPushButton#Primary {
@@ -234,12 +236,28 @@ QComboBox {
     min-height: 20px;
 }
 QComboBox:hover { border-color: #2d4157; }
+QComboBox:focus { border-color: @accent; }
 QComboBox QAbstractItemView {
     background: @bg_card;
     border: 1px solid @border;
+    border-radius: 8px;
+    padding: 4px;
     selection-background-color: @accent_soft;
     color: @text;
     outline: 0;
+}
+QComboBox QAbstractItemView::item {
+    min-height: 22px;
+    padding: 4px 8px;
+    border-radius: 5px;
+    background: @bg_card;
+    color: @text;
+}
+QComboBox QAbstractItemView::item:hover { background: @bg_hover; color: @text; }
+QComboBox QAbstractItemView::item:selected {
+    background: @accent_soft;
+    border: 1px solid #2b4f86;
+    color: #ffffff;
 }
 
 QLineEdit {
@@ -252,16 +270,18 @@ QLineEdit {
     font-size: 11px;
 }
 QLineEdit:disabled { color: @faint; background: @bg_panel; }
-QLineEdit:focus { border-color: #2f6fed; }
+QLineEdit:focus { border: 1px solid @accent; }
 QLineEdit::placeholder { color: @faint; }
 
 QTreeWidget, QListWidget {
     background: transparent;
-    border: 0;
+    border: 1px solid transparent;
+    border-radius: 8px;
     outline: 0;
     alternate-background-color: rgba(255, 255, 255, 0.02);
     font-size: 11px;
 }
+QTreeWidget:focus, QListWidget:focus { border-color: @accent; }
 QTreeWidget::item { padding: 4px 6px; border-radius: 6px; }
 QTreeWidget::item:hover { background: @bg_hover; }
 QTreeWidget::item:selected { background: @accent_soft; color: #ffffff; }
@@ -272,9 +292,10 @@ QHeaderView::section {
     border: 0;
     border-bottom: 1px solid @border_soft;
     padding: 4px 6px;
-    font-size: 10px;
+    font-size: 11px;
 }
-QListWidget#Filmstrip { background: transparent; }
+QListWidget#Filmstrip { background: transparent; border: 1px solid transparent; }
+QListWidget#Filmstrip:focus { border-color: @accent; }
 QListWidget#Filmstrip::item {
     border: 1px solid transparent;
     border-radius: 7px;
@@ -342,7 +363,7 @@ QStatusBar {
     color: @faint;
     font-size: 10px;
 }
-QStatusBar QLabel { color: @muted; font-size: 10px; padding: 0 6px; }
+QStatusBar QLabel { color: @muted; font-size: 11px; padding: 0 6px; }
 
 QMenuBar {
     background: transparent;
@@ -386,11 +407,12 @@ QMenu {
 }
 QMenu::item {
     padding: 6px 22px 6px 12px;
-    border-radius: 5px;
+    border-radius: 6px;
     color: @text;
-    font-size: 11px;
+    font-size: 12px;
 }
-QMenu::item:selected { background: @accent_soft; }
+QMenu::item:disabled { color: @faint; }
+QMenu::item:selected { background: @accent_soft; color: #ffffff; }
 QMenu::separator { height: 1px; background: @border_soft; margin: 4px 6px; }
 
 QToolTip {

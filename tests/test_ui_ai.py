@@ -403,3 +403,60 @@ def test_responsive_toolstrip_collapses_text_without_losing_controls(
         window.close()
         window.deleteLater()
         qapp.processEvents()
+
+
+def test_focus_and_combo_popup_styles_are_defined(tmp_path: Path, qapp):
+    from lumbarlabel.ui.theme import qss
+
+    sheet = qss()
+    for selector in (
+        "QToolButton:focus",
+        "QPushButton:focus",
+        "QComboBox:focus",
+        "QComboBox QAbstractItemView::item:selected",
+        "QTreeWidget:focus",
+        "QListWidget#Filmstrip:focus",
+        "QMenu::item:disabled",
+    ):
+        assert selector in sheet
+    assert "#7b93aa" in sheet
+
+
+def test_template_variant_combo_popup_keeps_committed_value(tmp_path: Path, qapp):
+    from lumbarlabel.core.models import Template
+
+    root, image_path = _setup_subject(tmp_path)
+    session = Session(root)
+    session.open_image(image_path, 160, 120)
+    first = Template.build(
+        "L3", [[20, 20], [45, 20], [45, 45], [20, 45]], [0, 1], "high_dose/f1.jpg", sign=-1
+    )
+    session.save_template(first)
+    second = Template.build(
+        "L3", [[20, 20], [50, 20], [50, 48], [20, 48]], [0, 1], "high_dose/f2.jpg", sign=-1
+    )
+    session.save_template(second)
+    window = _window(tmp_path)
+    try:
+        window.open_subject(root)
+        window.show()
+        qapp.processEvents()
+        combo = window.template_variant_combo
+        assert combo.count() == 2
+        assert combo.isVisible()
+        target = next(
+            i for i in range(combo.count()) if "f1.jpg" in combo.itemText(i)
+        )
+        combo.setCurrentIndex(target)
+        qapp.processEvents()
+        assert window.session.template("L3").source_image == "high_dose/f1.jpg"
+        combo.showPopup()
+        qapp.processEvents()
+        assert combo.view().model().rowCount() == 2
+        combo.hidePopup()
+        qapp.processEvents()
+        assert combo.currentIndex() == target
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
