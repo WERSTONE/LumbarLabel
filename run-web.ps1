@@ -18,8 +18,8 @@
   Subject data root. Defaults to $env:LUMBARLABEL_DATA_ROOT, then D:/lumber/data/raw.
 
 .PARAMETER Python
-  Python executable. Defaults to $env:LUMBARLABEL_PYTHON, repo .venv, active
-  CONDA_PREFIX, D:\Anaconda3\envs\lumbarlabel\python.exe, then python on PATH.
+  Python executable. Defaults to $env:LUMBARLABEL_PYTHON, repo .venv (created with
+  `uv sync`), then python on PATH. If .venv is missing, `uv sync` is run automatically.
 
 .PARAMETER Dev
   Run Vite dev server alongside the API instead of serving frontend/dist.
@@ -70,16 +70,25 @@ function Resolve-Python {
         }
         return $env:LUMBARLABEL_PYTHON
     }
-    $candidates = @()
-    if ($env:CONDA_PREFIX) { $candidates += (Join-Path $env:CONDA_PREFIX "python.exe") }
-    $candidates += (Join-Path $root ".venv\Scripts\python.exe")
-    $candidates += "D:\Anaconda3\envs\lumbarlabel\python.exe"
-    foreach ($candidate in $candidates) {
-        if ($candidate -and (Test-Path $candidate)) { return $candidate }
+    $venvPython = Join-Path $root ".venv\Scripts\python.exe"
+    if (-not (Test-Path $venvPython)) {
+        $uv = Get-Command uv -ErrorAction SilentlyContinue
+        if (-not $uv) {
+            throw "Python .venv not found and uv is not installed. Install uv (https://docs.astral.sh/uv/) and run: uv sync"
+        }
+        Write-Host "[run-web] Syncing Python environment (uv sync)..."
+        Push-Location $root
+        try {
+            & uv sync
+            if ($LASTEXITCODE -ne 0) { throw "uv sync failed with exit code $LASTEXITCODE" }
+        } finally {
+            Pop-Location
+        }
     }
+    if (Test-Path $venvPython) { return $venvPython }
     $cmd = Get-Command python -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
-    throw "Python not found. Install Python 3.11 + project deps, or set LUMBARLABEL_PYTHON / pass -Python."
+    throw "Python not found. Run `uv sync` in the repository root, or set LUMBARLABEL_PYTHON / pass -Python."
 }
 
 function Resolve-DataRoot {

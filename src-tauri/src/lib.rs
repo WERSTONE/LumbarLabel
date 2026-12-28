@@ -83,8 +83,8 @@ fn resolve_repo_root() -> Option<PathBuf> {
     None
 }
 
-/// Resolve the Python interpreter: LUMBARLABEL_PYTHON, project venv, active conda env,
-/// the repo's known Anaconda env (Windows), then `python` / `python3` from PATH.
+/// Resolve the Python interpreter: LUMBARLABEL_PYTHON, then the uv-managed
+/// repo `.venv` (create it with `uv sync`), then `python` / `python3` from PATH.
 fn resolve_python(repo_root: &Path) -> OsString {
     if let Some(value) = env::var_os("LUMBARLABEL_PYTHON") {
         if !value.is_empty() {
@@ -92,24 +92,13 @@ fn resolve_python(repo_root: &Path) -> OsString {
         }
     }
 
-    let mut candidates: Vec<PathBuf> = vec![
+    let candidates: Vec<PathBuf> = vec![
         repo_root
             .join(".venv")
             .join("Scripts")
             .join("python.exe"),
         repo_root.join(".venv").join("bin").join("python"),
     ];
-    if let Some(conda) = env::var_os("CONDA_PREFIX") {
-        if !conda.is_empty() {
-            let base = PathBuf::from(conda);
-            candidates.push(base.join("python.exe"));
-            candidates.push(base.join("bin").join("python"));
-        }
-    }
-    candidates.push(PathBuf::from(
-        r"D:\Anaconda3\envs\lumbarlabel\python.exe",
-    ));
-
     for candidate in &candidates {
         if candidate.is_file() {
             return candidate.clone().into_os_string();

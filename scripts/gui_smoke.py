@@ -1,7 +1,7 @@
 """Offscreen GUI smoke test: drives the real controller through a full workflow.
 
 Run with the project python:
-    D:\\Anaconda3\\envs\\lumbarlabel\\python.exe scripts\\gui_smoke.py
+    uv run python scripts/gui_smoke.py
 """
 from __future__ import annotations
 

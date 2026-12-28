@@ -17,3 +17,6 @@ frontend/dist/
 frontend/.vite/
 src-tauri/target/
 *.tsbuildinfo
+
+# packaging metadata
+*.egg-info/

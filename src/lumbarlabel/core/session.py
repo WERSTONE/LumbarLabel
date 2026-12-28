@@ -180,9 +180,13 @@ class Session:
     def template_variants_for(self, vertebra: str) -> list[Template]:
         return list(self.template_variants.get(vertebra, []))
 
-    def select_template(self, vertebra: str, source_image: str) -> bool:
+    def select_template(
+        self, vertebra: str, source_image: str, version: int | None = None
+    ) -> bool:
         for template in self.template_variants.get(vertebra, []):
-            if template.source_image == source_image:
+            if template.source_image == source_image and (
+                version is None or int(template.version) == int(version)
+            ):
                 had_previous = vertebra in self.templates
                 previous = self.templates.get(vertebra)
                 try:

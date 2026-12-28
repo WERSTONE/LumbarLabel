@@ -777,3 +777,46 @@ def test_static_spa_fallback_cors_errors_and_traversal(api, monkeypatch):
     assert allowed.status == 200
     assert allowed.json()["subject"] == "S99"
     assert [item["name"] for item in allowed.json()["series"]] == ["low"]
+
+
+def test_template_select_endpoint_and_conflict_validation(api):
+    # L3 has two variants in the fixture: v1 from R01 and v2 from R02.
+    response = api.client.post(
+        "/api/templates/select",
+        {
+            "subject": "0001",
+            "series": "低剂量X线序列",
+            "frame": "f0001.jpg",
+            "vertebra": "L3",
+            "template_version": 2,
+            "template_source": "高剂量X线/R02.jpg",
+        },
+    )
+    assert response.status == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    assert payload["selected"]["version"] == 2
+    assert payload["selected"]["source_image"] == "高剂量X线/R02.jpg"
+    assert any(
+        variant["version"] == 2 and variant["active"]
+        for variant in payload["templates"]["L3"]
+    )
+
+    # Reloading templates from disk confirms activation persisted.
+    session = Session(api.subject)
+    active = session.template("L3")
+    assert active is not None
+    assert active.version == 2
+    assert active.source_image == "高剂量X线/R02.jpg"
+
+    error_response = api.client.post(
+        "/api/templates/select",
+        {
+            "subject": "0001",
+            "vertebra": "L3",
+            "template_version": 99,
+            "template_source": "高剂量X线/R02.jpg",
+        },
+    )
+    assert error_response.status == 404
+    assert "template variant not found" in error_response.json()["error"]

@@ -57,6 +57,9 @@ The server may also serve static frontend files when `--static` is given.
   -> confirms listed vertebrae (or all current vertebrae/missing when omitted), saves, returns frame_detail.
 - `POST /api/measurements/delete` body `{ subject, series, frame, vertebra }`
   -> removes measurement/missing for vertebra and saves; returns frame_detail.
+- `POST /api/templates/select` body `{ subject, series?, frame?, vertebra,
+    template_version, template_source }` -> activates a template variant for the subject
+  (persisted in `.anno/templates.json`) and returns the selected variant + templates map.
 - `POST /api/missing` body `{ subject, series, frame, vertebra, reason?, note?,
     position?, direction?, review_state?: "draft"|"confirmed" (default "confirmed") }`
   -> saves MissingRecord, returns frame_detail.
@@ -104,8 +107,8 @@ Tauri v2 (`tauri = "2"`, `tauri-build = "2"`). Config:
 - window 1440x920 min 1024x640, `decorations: false` (custom HTML titlebar), initial visible.
 - `build.frontendDist: "../frontend/dist"`, `build.devUrl: "http://localhost:5173"`,
   `beforeDevCommand: "npm --prefix frontend run dev"`, `beforeBuildCommand: "npm --prefix frontend run build"`.
-- Rust setup launches Python sidecar: prefer `LUMBARLABEL_PYTHON` env or `python`/project conda python,
-  `-m lumbarlabel.api --host 127.0.0.1 --port 8765 --data-root <LUMBARLABEL_DATA_ROOT or D:/lumber/data/raw>`,
+- Rust setup launches Python sidecar: prefer `LUMBARLABEL_PYTHON` env or the uv-managed repo `.venv` (created by `uv sync`),
+  `-m lumbarlabel.api --host 127.0.0.1 --port 8765 --data-root <LUMBARLABEL_DATA_ROOT or D:/lumber/data/raw>` via the uv-managed `.venv\Scripts\python.exe`,
   env `PYTHONPATH=<repo>/src`; wait for `/api/health` up to ~8s; keep child handle and kill on exit.
   If sidecar fails, still show window with a clear error? Or log; frontend shows API unavailable.
 - Capabilities allow core window actions (minimize/maximize/close/startDragging) for `main` window.
@@ -116,7 +119,7 @@ Note: Rust 1.101.0, VS Build Tools 2022 (MSVC x64), WebView2, `@tauri-apps/cli` 
 
 ## Verification
 
-- Python: `PYTHONPATH=src python -m pytest -q` (existing tests + new API tests).
+- Python: `uv sync --extra mcp --dev` then `uv run pytest -q` (existing tests + new API tests).
 - Frontend: `npm --prefix frontend run build`, `npm --prefix frontend run test` (if Vitest configured).
 - Browser visual check: run API (`python -m lumbarlabel.api --port 8765 --static frontend/dist`) and use
   Edge/Playwright or Vite dev server to inspect 1440x920 and ~1024x640, including empty state.

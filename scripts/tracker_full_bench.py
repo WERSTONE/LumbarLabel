@@ -7,7 +7,7 @@ reports and overlay renders go to a temporary directory (by default
 ``%TEMP%/lumbar_tracker_bench``).
 
 Usage:
-    PYTHONPATH=src python scripts/tracker_full_bench.py
+    uv run python scripts/tracker_full_bench.py
 """
 from __future__ import annotations
 

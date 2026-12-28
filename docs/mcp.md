@@ -7,7 +7,7 @@
 MCP 是可选依赖：
 
 ```bat
-D:\Anaconda3\envs\lumbarlabel\python.exe -m pip install -e ".[mcp]"
+uv sync --extra mcp --dev
 ```
 
 桌面端依赖（Pillow）已加入基础依赖。
@@ -15,9 +15,8 @@ D:\Anaconda3\envs\lumbarlabel\python.exe -m pip install -e ".[mcp]"
 ## 启动
 
 ```bat
-set PYTHONPATH=D:\lumberlabel\src
 set LUMBARLABEL_DATA_ROOT=D:\lumber\data\raw
-D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.mcp_server
+uv run python -m lumbarlabel.mcp_server
 ```
 
 默认使用 **stdio** 传输，只在本机进程间通信，不开放端口。
@@ -28,7 +27,7 @@ D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.mcp_server
 {
   "mcpServers": {
     "lumbarlabel": {
-      "command": "D:\\Anaconda3\\envs\\lumbarlabel\\python.exe",
+      "command": "D:\\lumberlabel\\.venv\\Scripts\\python.exe",
       "args": ["-m", "lumbarlabel.mcp_server"],
       "env": {
         "PYTHONPATH": "D:\\lumberlabel\\src",

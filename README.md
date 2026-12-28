@@ -163,20 +163,23 @@
 
 项目提供一个可选的 MCP Server，把模板、帧上下文、图像渲染和草稿写入暴露给支持 MCP 的多模态 LLM：
 
-- 安装：`pip install -e ".[mcp]"`
-- 启动：`python -m lumbarlabel.mcp_server`（stdio）
+- 安装：`uv sync --extra mcp --dev`
+- 启动：`uv run python -m lumbarlabel.mcp_server`（stdio）
 - 工具包括 `render_frame`、`render_template`、`get_frame_context`、`list_templates`、`save_draft`、`get_qc_issues`
 - 渲染图会自动反相/增强对比度并带坐标网格、模板叠加和候选参数；LLM 通过“渲染 → 看图 → 调整 → 再渲染”迭代
 - 所有 LLM 写入只保存为 `review_state=draft`，需要在桌面端人工确认
 
 详见 [`docs/mcp.md`](docs/mcp.md)。
 
-## 环境
+## 环境（uv 管理）
 
-已创建 conda 环境 `lumbarlabel`（Python 3.11.18 + PySide6 6.12.0 + NumPy 2.4.6）。
+Python 依赖由 [uv](https://docs.astral.sh/uv/) 管理，配置文件为 `pyproject.toml` + `uv.lock`（`.python-version` 固定 3.11）。
 
 ```bat
-:: 直接运行（自动使用 D:\Anaconda3\envs\lumbarlabel）
+:: 首次或依赖变更后同步环境（创建 .venv）
+uv sync --extra mcp --dev
+
+:: 直接运行（自动使用 .venv\Scripts\python.exe）
 run.bat
 :: 指定对象目录
 run.bat "D:\lumber\data\raw\0001"
@@ -185,18 +188,12 @@ run.bat "D:\lumber\data\raw\0001"
 或手动：
 
 ```bat
-conda activate lumbarlabel
-set PYTHONPATH=D:\lumberlabel\src
-python -m lumbarlabel
+uv run python -m lumbarlabel
+:: 旧 PySide6 界面审计/测试
+uv run python scripts\ui_audit.py
 ```
 
-从零建环境：
-
-```bat
-conda env create -f environment.yml
-```
-
-`run.bat` / `run.ps1` 会设置 `PYTHONNOUSERSITE=1`，避免 conda 环境读到用户级 site-packages 里的旧包。
+`run.bat` / `run.ps1` / `run-web.ps1` / `run-tauri.ps1` 会优先使用 `.venv`，缺失时通过 `uv sync` 创建；Tauri sidecar 也使用 `.venv\Scripts\python.exe`。旧的 Conda `environment.yml` 已移除。
 
 ## 标注流程
 
@@ -323,8 +320,7 @@ conda env create -f environment.yml
 - CLI（适合批量/服务器）：
 
 ```bat
-set PYTHONPATH=D:\lumberlabel\src
-D:\Anaconda3\envs\lumbarlabel\python.exe -m lumbarlabel.cli export "D:\lumber\data\raw\0001" --out "D:\lumberlabel_export\0001" --format all
+uv run python -m lumbarlabel.cli export "D:\lumber\data\raw\0001" --out "D:\lumberlabel_export\0001" --format all
 ```
 
 - `annotations.csv`（UTF-8 BOM）每行一个“椎体 × 帧”记录：质心、角度/符号、带符号方向角、方向向量、面积/线性尺寸、λ/缩放百分比、面积比、模板面积/线性尺寸、可见性、`review_state`、`frame_status`、`edge_score`、缺失原因、模板版本；纯缺失记录也会有一行。
@@ -346,8 +342,7 @@ D01_export/
 ## 测试
 
 ```bat
-set PYTHONPATH=D:\lumberlabel\src
-D:\Anaconda3\envs\lumbarlabel\python.exe -m pytest
+uv run pytest -q
 ```
 
 - `tests/test_geometry.py`：面积/质心/自交/弧段/拟合/角度/相似变换；

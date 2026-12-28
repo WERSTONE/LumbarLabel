@@ -948,6 +948,64 @@ def _delete_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
         }
 
 
+def _select_template_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
+    subject = _body_required_str(body, "subject")
+    vertebra = _require_vertebra(body)
+    template_source = _body_required_str(body, "template_source")
+    template_version = _body_optional_int(body, "template_version")
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    # Optional series/frame validation keeps the endpoint contract strict for
+    # the frontend while template activation itself is subject-scoped.
+    series = _body_optional_str(body, "series")
+    frame = _body_optional_str(body, "frame")
+    if series:
+        entry = mcp_ops._resolve_series(root, series)
+        if frame:
+            mcp_ops._resolve_frame(entry, frame)
+    session = Session(root)
+    variants = session.template_variants_for(vertebra)
+    match = next(
+        (
+            variant
+            for variant in variants
+            if variant.source_image == template_source
+            and (
+                template_version is None
+                or int(variant.version) == int(template_version)
+            )
+        ),
+        None,
+    )
+    if match is None:
+        available = [
+            {
+                "version": int(variant.version),
+                "source_image": variant.source_image,
+            }
+            for variant in variants
+        ]
+        raise ApiError(
+            404,
+            f"{vertebra}: template variant not found",
+            f"source={template_source!r} version={template_version!r}; "
+            f"available={available}",
+        )
+    if not session.select_template(vertebra, template_source, int(match.version)):
+        raise ApiError(500, "failed to select template variant")
+    return {
+        "ok": True,
+        "subject": root.name,
+        "vertebra": vertebra,
+        "selected": {
+            "version": int(match.version),
+            "source_image": match.source_image,
+            "angle_deg": round(float(match.endplate.angle_deg), 4),
+            "sign": int(match.endplate.sign),
+        },
+        "templates": _templates_payload(session),
+    }
+
+
 def _mark_missing_payload(
     state: ApiState, body: dict[str, Any]
 ) -> dict[str, Any]:
@@ -1304,6 +1362,10 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/missing":
             self._send_json(200, _mark_missing_payload(state, body))
+            return
+        if path == "/api/templates/select":
+            with state.mutation_lock:
+                self._send_json(200, _select_template_payload(state, body))
             return
         raise ApiError(404, "not found", f"unknown API endpoint: {path}")
 

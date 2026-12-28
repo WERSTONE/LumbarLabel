@@ -12,7 +12,7 @@
     1. Local npm CLI at frontend/node_modules/.bin/tauri(.cmd) (if @tauri-apps/cli is installed)
     2. cargo tauri (requires: cargo install tauri-cli --version "^2")
 
-  The Tauri CLI runs src-tauri/build.beforeDevCommand (`npm --prefix ../frontend run dev`)
+  The Tauri CLI runs `npm --prefix frontend run dev`
   and starts the Rust app, which in turn spawns the Python API sidecar on 127.0.0.1:8765
   unless a healthy server is already listening there.
 
@@ -29,7 +29,7 @@
   .\run-tauri.ps1
 
 .EXAMPLE
-  .\run-tauri.ps1 -Python D:\Anaconda3\envs\lumbarlabel\python.exe -DataRoot D:/lumber/data/raw
+  .\run-tauri.ps1 -DataRoot D:/lumber/data/raw
 #>
 param(
     [string]$DataRoot = "",
@@ -72,6 +72,22 @@ if ($DataRoot) { $env:LUMBARLABEL_DATA_ROOT = $DataRoot }
 if ($Python) {
     if (-not (Test-Path $Python)) { throw "Python not found: $Python" }
     $env:LUMBARLABEL_PYTHON = $Python
+} else {
+    $venvPython = Join-Path $root ".venv\Scripts\python.exe"
+    if (-not (Test-Path $venvPython)) {
+        if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+            throw "Python .venv not found and uv is not installed. Install uv and run: uv sync"
+        }
+        Write-Host "[run-tauri] Syncing Python environment (uv sync)..."
+        Push-Location $root
+        try {
+            & uv sync
+            if ($LASTEXITCODE -ne 0) { throw "uv sync failed with exit code $LASTEXITCODE" }
+        } finally {
+            Pop-Location
+        }
+    }
+    if (Test-Path $venvPython) { $env:LUMBARLABEL_PYTHON = $venvPython }
 }
 
 $localTauriCmd = Join-Path $frontend "node_modules\.bin\tauri.cmd"

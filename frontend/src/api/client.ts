@@ -192,9 +192,9 @@ export function markMissing(body: MissingRequest): Promise<{ frame?: unknown }> 
 }
 
 /**
- * Best-effort persistence of the active template variant. The current API
- * contract does not define this endpoint; a 404/405 simply keeps the local
- * selection (the chosen version/source is still sent with every save).
+ * Persist the active template variant for the subject. If the sidecar is an
+ * older build without this endpoint, keep the local selection (the chosen
+ * version/source is still sent with every save).
  */
 export async function trySelectTemplate(body: TemplateSelectRequest): Promise<boolean> {
   try {
