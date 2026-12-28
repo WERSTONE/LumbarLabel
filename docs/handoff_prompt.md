@@ -1,6 +1,6 @@
 # LumbarLabel 交接提示词
 
-## 项目现状（交接时点：main 分支，最新提交以 `git log -1` 为准）
+## 项目现状（交接时点：`feature/agent-assistant` 分支，最新提交以 `git log -1` 为准）
 
 LumbarLabel 是面向腰椎侧位 X 线片的模板化标注、人工复核与多模态 LLM 辅助标注工具。当前主程序已经完成从 PySide6 到 **Tauri v2 + React/TypeScript + Python API sidecar** 的迁移，旧 Qt 界面已退役（保留在 git 历史），不是运行入口或回退方案。
 
@@ -24,16 +24,19 @@ LumbarLabel 是面向腰椎侧位 X 线片的模板化标注、人工复核与�
 - 洋葱皮（上一帧轮廓，同 repeat 作用域）、胶片折叠记忆、快捷键帮助。
 - 当前会话撤销/重做：覆盖帧标注保存/确认/删除、缺失、批量应用、沿用、模板保存/删除/选择、分支、盲标副本删除；每对象内存保留最近 30 次。
 - MCP：21 个工具（帧上下文、模板/渲染/网格/端点工作台、候选 sweep/链式初值/跟踪、草稿保存等），所有 LLM 写入仅 draft，不自动确认；盲测防泄漏。
+- 内置视觉助手：检查器“标注 / 助手”切换；当前椎体标注、当前帧标注、当前帧只读复核；OpenAI 兼容端点；设置弹窗（启用/Base URL/模型/最大步骤/API Key/测试连接/数据目录/版本）；时间线、渲染预览、结果定位、最近运行、单次运行分组撤销；盲标 repeat 隔离与 reviewer 只读工具白名单。
+- 设置弹窗：标题栏齿轮或 `Ctrl/⌘ + ,` 打开；标签/图像处理等显示偏好持久化到 localStorage。
 - 多轮提示词 guide、解剖示例、盲测对照报告在 `scripts/llm_visual_multiturn_eval_report.md` 与 `scripts/llm_visual_multiturn_eval_results.json`。
 
 ### 最近验证状态
 
-- Python：**123 passed**（`uv run pytest -q -o addopts=""`）
-- 前端：**53 passed**（`npm --prefix frontend run test`），`npm --prefix frontend run build` 通过
+- Python：**133 passed**（`uv run pytest -q -o addopts=""`）
+- 前端：**54 passed**（`npm --prefix frontend run test`），`npm --prefix frontend run build` 通过
+- 浏览器实测（合成临时数据，1280×800 与 1024×640）：助手标注/复核/取消/最近运行/结果定位/撤销布局、设置与测试连接、Dropdown 展开闭合与键盘操作。
 - sidecar：`scripts/build_sidecar.ps1` 构建并验证通过（约 27 MB）
 - 安装包：`src-tauri/target/release/bundle/nsis/LumbarLabel_0.1.0_x64-setup.exe` 已重新构建（约 28.4 MiB），release 可执行文件启动内置 sidecar 验证通过：`127.0.0.1:8765`，`/api/health` 200，未认证 `/api/subjects` 401
-- 浏览器模式实测：1280×800 主界面、AI 筛选、洋葱皮、边缘贴合建议、缺失对话框、批量范围下拉、盲标对话框、导出摘要
 - 未重复执行 NSIS 静默安装/卸载；安装包仍未做 Authenticode 代码签名；macOS/Linux 未实机验证
+- 内置助手当前仅 OpenAI 兼容协议；API Key 默认存本地配置文件（建议用环境变量），尚未接入系统凭据存储；任务/预览/最近运行仅存 sidecar 内存；批量序列跟踪 Agent 任务待接入
 
 ### 常用命令
 
@@ -69,21 +72,25 @@ cd src-tauri
 
 ## 后续展望（按建议优先级）
 
-1. **发布与交付**
+1. **内置助手下一阶段**
+   - 接入序列跟踪/批量初值任务（多帧草稿、可取消、单次运行分组撤销）；
+   - 系统凭据存储（Windows Credential Manager / macOS Keychain）与 Anthropic/本地端点适配；
+   - provenance 持久化（provider/model/tool steps/显示配置/人工修正差异）与真实模型压测。
+2. **发布与交付**
    - 配置 Windows 代码签名证书并签 NSIS 安装包；补一次真实静默安装→启动→卸载回归。
    - 推送后在 CI 实跑验证 `.github/workflows/ci.yml` 的 Python/frontend/Tauri-check；确认跨平台 runner 所需 Rust/PyInstaller/WebView2 条件。
    - 如需 macOS/Linux：分别构建对应平台 sidecar 与 Tauri 包并实机验证。
-2. **标注质量与算法**
+3. **标注质量与算法**
    - 确定性局部模板 top-k 候选生成、端点梯度吸附/局部配准、多候选评分与脊柱曲线一致性约束；LLM 只做候选选择/异常复核，人工最终确认。
    - 建立多对象、多姿势、多清晰度双人参考基准，按 L1–L5/S1 分层报告质心/角度/IoU/λ/弃权率/人工修正幅度；`edge_score` 和贴合建议阈值需在该基准上校准，不能作为自动验收门槛。
-3. **审核与协作工作流**
+4. **审核与协作工作流**
    - 更完整的待复核队列（按 AI 草稿、部分帧、QC 原因、低 edge/漂移风险筛选，点击聚焦对应轮廓）；批量确认前摘要预览与整批回滚。
    - 可选 provenance 记录：模型/客户端标识、工具版本、初始/最终候选、显示配置、人工修改差异；方便复盘 LLM 错误归因。
    - 批量缺失（本帧多椎体一次标记）与更细的画布显示过滤。
-4. **导出与数据质控**
+5. **导出与数据质控**
    - 导出 confirmed-only 选项或显式勾选纳入 draft；导出前摘要与导出文件内容保持同口径。
    - 重复性结果/QC 报告进入导出包，或提供对象级汇总报表。
-5. **性能与 UI 打磨**
+6. **性能与 UI 打磨**
    - 大序列帧草稿/AI 计数缓存与状态增量更新，避免每次改动重读大量 JSON。
    - 窄屏（1024×640）与 Tauri WebView2 视觉回归；可收起侧栏/检查器、聚焦选中椎体、更多可访问性（截图需使用临时合成数据）。
    - 撤销栈可考虑按操作组持久化（需明确版本/清理策略），但不改变 draft/confirmed 安全边界。

@@ -31,6 +31,8 @@ interface AgentPanelProps {
   onJump: (job: AgentJobSnapshot, vertebra: Vertebra) => void;
   onUndoJob: () => void;
   canUndoJob: boolean;
+  recentJobs: AgentJobSnapshot[];
+  onSelectJob: (job: AgentJobSnapshot) => void;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -43,6 +45,12 @@ const STATUS_LABELS: Record<string, string> = {
 
 function isRunning(job: AgentJobSnapshot | null): boolean {
   return Boolean(job && (job.status === 'queued' || job.status === 'running'));
+}
+
+function taskShortLabel(job: AgentJobSnapshot): string {
+  if (job.task === 'annotate_vertebra') return `标注 ${job.vertebra ?? ''}`.trim();
+  if (job.task === 'annotate_frame') return '标注当前帧';
+  return '复核当前帧';
 }
 
 function draftMeta(angle: number | null | undefined, lam: number | null | undefined): string {
@@ -255,6 +263,8 @@ export function AgentPanel({
   onJump,
   onUndoJob,
   canUndoJob,
+  recentJobs,
+  onSelectJob,
 }: AgentPanelProps) {
   const [task, setTask] = useState<AgentTask>('annotate_vertebra');
 
@@ -379,6 +389,32 @@ export function AgentPanel({
             <Icon name="sparkles" size={18} />
           </div>
         )}
+
+        {!running && recentJobs.length > 1 ? (
+          <div className="agent-recent">
+            <span className="section-label">最近运行</span>
+            {recentJobs
+              .filter((item) => item.id !== job?.id)
+              .slice(0, 4)
+              .map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="agent-recent-row"
+                  title={`${item.subject} · ${item.series} · ${item.frame}`}
+                  onClick={() => onSelectJob(item)}
+                >
+                  <span className={`agent-status-dot is-${item.status}`} aria-hidden="true" />
+                  <span className="agent-recent-title">
+                    {taskShortLabel(item)} · {item.frame}
+                  </span>
+                  <span className="agent-recent-status">
+                    {STATUS_LABELS[item.status] ?? item.status}
+                  </span>
+                </button>
+              ))}
+          </div>
+        ) : null}
       </div>
     </div>
   );

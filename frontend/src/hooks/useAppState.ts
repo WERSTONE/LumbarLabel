@@ -77,6 +77,40 @@ import {
 } from '../state';
 
 export type { Candidate, LabelMode, TemplateChoice, TemplateDraft };
+
+const LABEL_MODE_VALUES = ['full', 'compact', 'off'] as const;
+const IMAGE_MODE_VALUES = [
+  'enhanced',
+  'denoised',
+  'temporal3',
+  'temporal8',
+  'plain',
+] as const;
+
+function readStoredChoice<T extends string>(
+  key: string,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  try {
+    const value = window.localStorage.getItem(key);
+    if (value && (allowed as readonly string[]).includes(value)) return value as T;
+  } catch {
+    // Storage can be unavailable in restricted webviews.
+  }
+  return fallback;
+}
+
+function readStoredFlag(key: string, fallback: boolean): boolean {
+  try {
+    const value = window.localStorage.getItem(key);
+    if (value === '1') return true;
+    if (value === '0') return false;
+  } catch {
+    // Storage can be unavailable in restricted webviews.
+  }
+  return fallback;
+}
 export type AppPhase = 'booting' | 'ready' | 'empty' | 'boot-error';
 export type ToastTone = 'info' | 'success' | 'error';
 
@@ -210,12 +244,24 @@ export function useAppState() {
   const [vertebra, setVertebra] = useState<Vertebra>('L3');
   const [selected, setSelected] = useState<Vertebra | null>(null);
   const [candidate, setCandidate] = useState<Candidate | null>(null);
-  const [invert, setInvert] = useState(false);
-  const [overlay, setOverlay] = useState(true);
-  const [crosshair, setCrosshair] = useState(false);
-  const [labelMode, setLabelMode] = useState<LabelMode>('compact');
-  const [imageMode, setImageMode] = useState<ImageMode>('enhanced');
-  const [onionSkin, setOnionSkin] = useState(false);
+  const [invert, setInvert] = useState(() =>
+    readStoredFlag('lumbarlabel.invert', false),
+  );
+  const [overlay, setOverlay] = useState(() =>
+    readStoredFlag('lumbarlabel.overlay', true),
+  );
+  const [crosshair, setCrosshair] = useState(() =>
+    readStoredFlag('lumbarlabel.crosshair', false),
+  );
+  const [labelMode, setLabelMode] = useState<LabelMode>(() =>
+    readStoredChoice('lumbarlabel.labelMode', LABEL_MODE_VALUES, 'compact'),
+  );
+  const [imageMode, setImageMode] = useState<ImageMode>(() =>
+    readStoredChoice('lumbarlabel.imageMode', IMAGE_MODE_VALUES, 'enhanced'),
+  );
+  const [onionSkin, setOnionSkin] = useState(() =>
+    readStoredFlag('lumbarlabel.onionSkin', false),
+  );
   const [guidance, setGuidance] = useState<
     (GuidanceResponse['suggestion'] & { key: string }) | null
   >(null);
@@ -269,6 +315,19 @@ export function useAppState() {
   repeatIdsRef.current = repeatIds;
   branchesRef.current = branches;
   guidanceRef.current = guidance;
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('lumbarlabel.invert', invert ? '1' : '0');
+      window.localStorage.setItem('lumbarlabel.overlay', overlay ? '1' : '0');
+      window.localStorage.setItem('lumbarlabel.crosshair', crosshair ? '1' : '0');
+      window.localStorage.setItem('lumbarlabel.labelMode', labelMode);
+      window.localStorage.setItem('lumbarlabel.imageMode', imageMode);
+      window.localStorage.setItem('lumbarlabel.onionSkin', onionSkin ? '1' : '0');
+    } catch {
+      // Storage can be unavailable in restricted webviews; display still works.
+    }
+  }, [invert, overlay, crosshair, labelMode, imageMode, onionSkin]);
 
   const showToast = useCallback((message: string, tone: ToastTone = 'info') => {
     const id = toastIdRef.current + 1;

@@ -3859,12 +3859,18 @@ kbd {
   animation: agent-pulse 1.6s ease-in-out infinite;
 }
 
-.agent-status.is-completed .agent-status-dot {
+.agent-status.is-completed .agent-status-dot,
+.agent-status-dot.is-completed {
   background: var(--green);
 }
 
-.agent-status.is-failed .agent-status-dot {
+.agent-status.is-failed .agent-status-dot,
+.agent-status-dot.is-failed {
   background: var(--red);
+}
+
+.agent-status-dot.is-cancelled {
+  background: var(--faint);
 }
 
 .agent-status.is-failed {
@@ -4052,6 +4058,55 @@ kbd {
   align-self: flex-start;
 }
 
+.agent-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 2px;
+}
+
+.agent-recent .section-label {
+  padding: 2px 2px 1px;
+}
+
+.agent-recent-row {
+  width: 100%;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.agent-recent-row:hover {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: var(--border-soft);
+  color: var(--text);
+}
+
+.agent-recent-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text);
+}
+
+.agent-recent-status {
+  flex: none;
+  font-size: 10px;
+  color: var(--faint);
+}
+
 /* Settings dialog */
 .settings-form {
   display: flex;
@@ -4189,6 +4244,12 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.settings-version {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .settings-loading {

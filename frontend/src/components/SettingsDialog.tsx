@@ -44,6 +44,7 @@ export function SettingsDialog({
   const [testState, setTestState] = useState<TestState | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [dataRoot, setDataRoot] = useState<string>('');
+  const [version, setVersion] = useState<string>('');
   const [dataRootError, setDataRootError] = useState(false);
 
   useEffect(() => {
@@ -67,6 +68,7 @@ export function SettingsDialog({
       .then((health) => {
         if (cancelled) return;
         setDataRoot(health.data_root ?? '');
+        setVersion(health.version ?? '');
         setDataRootError(false);
       })
       .catch(() => {
@@ -291,6 +293,12 @@ export function SettingsDialog({
               {dataRootError ? '读取失败' : dataRoot || '—'}
             </code>
           </div>
+          {version ? (
+            <div className="settings-data-row">
+              <span className="field-label">版本</span>
+              <span className="settings-version">{version}</span>
+            </div>
+          ) : null}
         </section>
 
         {saveError ? (

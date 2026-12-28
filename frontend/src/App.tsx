@@ -930,6 +930,8 @@ export default function App() {
               onJump={handleAgentJump}
               onUndoJob={handleAgentUndo}
               canUndoJob={canUndoAgent}
+              recentJobs={agent.recentJobs}
+              onSelectJob={agent.selectJob}
             />
           )}
         </div>
