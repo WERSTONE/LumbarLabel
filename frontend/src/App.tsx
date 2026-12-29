@@ -47,6 +47,7 @@ type DialogState =
   | { type: 'qc' }
   | { type: 'reviewQueue' }
   | { type: 'leaveRepeat'; nextSeries: string }
+  | { type: 'leaveRepeatSubject'; nextSubject: string }
   | { type: 'export' }
   | { type: 'repeats' }
   | { type: 'repeatCompare'; repeat: string }
@@ -226,6 +227,15 @@ export default function App() {
       return;
     }
     current.selectSeries(nextSeries);
+  }, []);
+
+  const handleSelectSubject = useCallback((nextSubject: string) => {
+    const current = stateRef.current;
+    if (current.activeRepeat && nextSubject !== current.subject) {
+      setDialog({ type: 'leaveRepeatSubject', nextSubject });
+      return;
+    }
+    current.selectSubject(nextSubject);
   }, []);
 
   const requestMissing = useCallback(() => {
@@ -870,7 +880,7 @@ export default function App() {
           ref={sidebarRef}
           subjects={state.subjects}
           subject={state.subject}
-          onSelectSubject={state.selectSubject}
+          onSelectSubject={handleSelectSubject}
           seriesList={state.seriesList}
           series={state.series}
           onSelectSeries={handleSelectSeries}
@@ -1155,6 +1165,7 @@ export default function App() {
       {dialog?.type === 'qc' && state.subject ? (
         <QcDialog
           subject={state.subject}
+          repeatActive={state.activeRepeat}
           onClose={() => setDialog(null)}
           loadIssues={state.runQc}
           onJump={(issue) => void state.jumpToQcIssue(issue)}
@@ -1164,6 +1175,7 @@ export default function App() {
       {dialog?.type === 'reviewQueue' && state.subject ? (
         <ReviewQueueDialog
           subject={state.subject}
+          repeatActive={state.activeRepeat}
           onClose={() => setDialog(null)}
           onJump={handleReviewJump}
           onChanged={handleReviewChanged}
@@ -1185,9 +1197,24 @@ export default function App() {
         />
       ) : null}
 
+      {dialog?.type === 'leaveRepeatSubject' ? (
+        <ConfirmDialog
+          title="切换对象？"
+          message={`将离开盲标副本 ${state.activeRepeat ?? ''} 并切换对象；盲标记录会保留，可稍后重新进入。`}
+          confirmLabel="切换对象"
+          onCancel={() => setDialog(null)}
+          onConfirm={() => {
+            const next = dialog.nextSubject;
+            setDialog(null);
+            stateRef.current.selectSubject(next);
+          }}
+        />
+      ) : null}
+
       {dialog?.type === 'export' && state.subject ? (
         <ExportDialog
           subject={state.subject}
+          repeatActive={state.activeRepeat}
           onClose={() => setDialog(null)}
           onExport={state.exportData}
           onLoadSummary={state.runExportSummary}
@@ -1240,6 +1267,7 @@ export default function App() {
           onRetryConfig={() => void agent.loadConfig()}
           onSave={agent.saveConfig}
           onTest={agent.testConnection}
+          onTestCapabilities={agent.testCapabilities}
         />
       ) : null}
     </div>

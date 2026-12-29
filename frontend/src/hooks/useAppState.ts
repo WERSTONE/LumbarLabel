@@ -2564,7 +2564,7 @@ export function useAppState() {
   );
 
   const runQc = useCallback(
-    async (limit = 100): Promise<QCIssue[]> => {
+    async (limit = 1000): Promise<QCIssue[]> => {
       const subjectName = subjectRef.current;
       if (!subjectName) throw new Error('没有当前对象。');
       try {

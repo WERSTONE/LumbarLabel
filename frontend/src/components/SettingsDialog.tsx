@@ -1,6 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { fetchHealth, errorMessage } from '../api/client';
-import type { AgentConfig, AgentConfigUpdate, AgentTestResult } from '../api/types';
+import type {
+  AgentCapabilityTestResult,
+  AgentConfig,
+  AgentConfigUpdate,
+  AgentTestResult,
+} from '../api/types';
+import { Dropdown } from './Dropdown';
 import { Icon } from './Icons';
 import { Modal } from './Modal';
 
@@ -16,11 +22,61 @@ interface SettingsDialogProps {
     model?: string;
     api_key?: string;
   }) => Promise<AgentTestResult>;
+  onTestCapabilities: (overrides: {
+    base_url?: string;
+    model?: string;
+    api_key?: string;
+  }) => Promise<AgentCapabilityTestResult>;
 }
 
 interface TestState {
   ok: boolean;
   text: string;
+}
+
+const PROVIDER_PRESETS = {
+  openai: {
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4.1-mini',
+  },
+  bigmodel: {
+    label: 'BigModel',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    model: 'glm-4.6v-flash',
+  },
+  dashscope: {
+    label: 'DashScope',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    model: 'qwen3-vl-plus',
+  },
+  ollama: {
+    label: 'Ollama 本地',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    model: 'qwen2.5vl',
+  },
+} as const;
+
+type ProviderPreset = 'custom' | keyof typeof PROVIDER_PRESETS;
+
+const PRESET_OPTIONS = [
+  { value: 'custom', label: '自定义' },
+  ...Object.entries(PROVIDER_PRESETS).map(([value, item]) => ({
+    value,
+    label: item.label,
+  })),
+];
+
+function normalizeBase(url: string): string {
+  return url.trim().replace(/\/+$/, '');
+}
+
+function detectPreset(baseUrl: string): ProviderPreset {
+  const normalized = normalizeBase(baseUrl);
+  for (const [key, item] of Object.entries(PROVIDER_PRESETS)) {
+    if (normalizeBase(item.baseUrl) === normalized) return key as ProviderPreset;
+  }
+  return 'custom';
 }
 
 export function SettingsDialog({
@@ -31,9 +87,11 @@ export function SettingsDialog({
   onRetryConfig,
   onSave,
   onTest,
+  onTestCapabilities,
 }: SettingsDialogProps) {
   const [initialized, setInitialized] = useState(false);
   const [enabled, setEnabled] = useState(false);
+  const [preset, setPreset] = useState<ProviderPreset>('custom');
   const [baseUrl, setBaseUrl] = useState('');
   const [model, setModel] = useState('');
   const [apiKey, setApiKey] = useState('');
@@ -41,6 +99,7 @@ export function SettingsDialog({
   const [maxSteps, setMaxSteps] = useState('12');
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [testingCapabilities, setTestingCapabilities] = useState(false);
   const [testState, setTestState] = useState<TestState | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [dataRoot, setDataRoot] = useState<string>('');
@@ -50,6 +109,7 @@ export function SettingsDialog({
   useEffect(() => {
     if (config && !initialized) {
       setEnabled(config.enabled);
+      setPreset(detectPreset(config.base_url));
       setBaseUrl(config.base_url);
       setModel(config.model);
       setMaxSteps(String(config.max_steps));
@@ -79,6 +139,7 @@ export function SettingsDialog({
     };
   }, []);
 
+  const testBusy = testing || testingCapabilities;
   const envKey = config?.key_source === 'env';
   const fileKey = config?.key_source === 'file' && config?.has_api_key;
   const keyPlaceholder = envKey
@@ -91,7 +152,7 @@ export function SettingsDialog({
 
   const handleSave = async (event: FormEvent) => {
     event.preventDefault();
-    if (saving || testing) return;
+    if (saving || testBusy) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -114,8 +175,18 @@ export function SettingsDialog({
     }
   };
 
+  const handlePresetChange = (value: string) => {
+    const next = value as ProviderPreset;
+    setPreset(next);
+    if (next !== 'custom') {
+      const item = PROVIDER_PRESETS[next];
+      setBaseUrl(item.baseUrl);
+      setModel(item.model);
+    }
+  };
+
   const handleTest = async () => {
-    if (testing || saving) return;
+    if (testBusy || saving) return;
     setTesting(true);
     setTestState(null);
     try {
@@ -137,11 +208,40 @@ export function SettingsDialog({
     }
   };
 
+  const handleTestCapabilities = async () => {
+    if (testBusy || saving) return;
+    setTestingCapabilities(true);
+    setTestState(null);
+    try {
+      const overrides: { base_url?: string; model?: string; api_key?: string } = {
+        base_url: baseUrl.trim(),
+        model: model.trim(),
+      };
+      if (!envKey && apiKey.trim()) overrides.api_key = apiKey.trim();
+      const result = await onTestCapabilities(overrides);
+      if (result.ok) {
+        setTestState({ ok: true, text: '图像与工具正常' });
+      } else {
+        setTestState({
+          ok: false,
+          text: result.message || result.error || '图像与工具异常',
+        });
+      }
+    } catch (error) {
+      setTestState({ ok: false, text: errorMessage(error) });
+    } finally {
+      setTestingCapabilities(false);
+    }
+  };
+
   const canSave =
-    initialized && !saving && (!enabled || (baseUrl.trim() !== '' && model.trim() !== ''));
+    initialized &&
+    !saving &&
+    !testBusy &&
+    (!enabled || (baseUrl.trim() !== '' && model.trim() !== ''));
 
   return (
-    <Modal title="设置" onClose={onClose} width={500} closeDisabled={saving || testing}>
+    <Modal title="设置" onClose={onClose} width={500} closeDisabled={saving || testBusy}>
       <form className="settings-form" onSubmit={handleSave}>
         <section className="settings-section" aria-label="助手设置">
           <div className="settings-section-head">
@@ -152,7 +252,7 @@ export function SettingsDialog({
               aria-checked={enabled}
               aria-label="启用助手"
               className={`settings-switch ${enabled ? 'is-on' : ''}`}
-              disabled={!initialized || saving}
+              disabled={!initialized || saving || testBusy}
               onClick={() => setEnabled((value) => !value)}
             >
               <span className="settings-switch-thumb" />
@@ -176,6 +276,18 @@ export function SettingsDialog({
           ) : (
             <>
               <div className="field">
+                <span className="field-label">服务预设</span>
+                <Dropdown
+                  value={preset}
+                  options={PRESET_OPTIONS}
+                  onChange={handlePresetChange}
+                  ariaLabel="服务预设"
+                  className="settings-preset-dropdown"
+                  disabled={saving || testBusy}
+                />
+              </div>
+
+              <div className="field">
                 <label className="field-label" htmlFor="settings-base-url">
                   Base URL
                 </label>
@@ -186,7 +298,7 @@ export function SettingsDialog({
                   value={baseUrl}
                   spellCheck={false}
                   placeholder="https://api.openai.com/v1"
-                  disabled={saving || testing}
+                  disabled={saving || testBusy}
                   onChange={(event) => setBaseUrl(event.target.value)}
                 />
               </div>
@@ -203,7 +315,7 @@ export function SettingsDialog({
                     value={model}
                     spellCheck={false}
                     placeholder="支持图像输入的模型"
-                    disabled={saving || testing}
+                    disabled={saving || testBusy}
                     onChange={(event) => setModel(event.target.value)}
                   />
                 </div>
@@ -219,7 +331,7 @@ export function SettingsDialog({
                     max={40}
                     step={1}
                     value={maxSteps}
-                    disabled={saving || testing}
+                    disabled={saving || testBusy}
                     onChange={(event) => setMaxSteps(event.target.value)}
                   />
                 </div>
@@ -234,7 +346,7 @@ export function SettingsDialog({
                     <button
                       type="button"
                       className="link-btn settings-clear-key"
-                      disabled={saving || testing}
+                      disabled={saving || testBusy}
                       onClick={() => {
                         setApiKey('');
                         setClearKey(true);
@@ -253,7 +365,7 @@ export function SettingsDialog({
                   autoComplete="off"
                   spellCheck={false}
                   placeholder={keyPlaceholder}
-                  disabled={envKey || saving || testing}
+                  disabled={envKey || saving || testBusy}
                   onChange={(event) => {
                     setApiKey(event.target.value);
                     if (event.target.value) setClearKey(false);
@@ -265,11 +377,24 @@ export function SettingsDialog({
                 <button
                   type="button"
                   className="btn btn-sm"
-                  disabled={testing || saving || baseUrl.trim() === ''}
+                  disabled={testBusy || saving || baseUrl.trim() === ''}
                   onClick={() => void handleTest()}
                 >
                   {testing ? <span className="spinner spinner-sm" /> : <Icon name="refresh" size={13} />}
                   测试连接
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={testBusy || saving || baseUrl.trim() === ''}
+                  onClick={() => void handleTestCapabilities()}
+                >
+                  {testingCapabilities ? (
+                    <span className="spinner spinner-sm" />
+                  ) : (
+                    <Icon name="sparkles" size={13} />
+                  )}
+                  测试图像与工具
                 </button>
                 {testState ? (
                   <span
@@ -308,7 +433,7 @@ export function SettingsDialog({
         ) : null}
 
         <div className="modal-actions settings-actions">
-          <button type="button" className="btn" disabled={saving || testing} onClick={onClose}>
+          <button type="button" className="btn" disabled={saving || testBusy} onClick={onClose}>
             取消
           </button>
           <button type="submit" className="btn btn-primary" disabled={!canSave}>

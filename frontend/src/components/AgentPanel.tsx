@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { buildAgentPreviewUrl } from '../api/client';
+import { buildAgentPreviewUrl, fetchTrackPreflight } from '../api/client';
 import type {
   AgentConfig,
   AgentDraft,
@@ -8,6 +8,7 @@ import type {
   AgentJobSnapshot,
   AgentMissing,
   AgentTask,
+  AgentTrackPreflight,
   FrameInfo,
   Vertebra,
 } from '../api/types';
@@ -381,6 +382,7 @@ export function AgentPanel({
 }: AgentPanelProps) {
   const [task, setTask] = useState<AgentTask>('annotate_vertebra');
   const [trackCount, setTrackCount] = useState('3');
+  const [preflight, setPreflight] = useState<AgentTrackPreflight | null>(null);
 
   useEffect(() => {
     if (repeat && task === 'track_frames') setTask('annotate_vertebra');
@@ -399,14 +401,92 @@ export function AgentPanel({
           .map((item) => item.name)
       : [];
   const noTrackTargets = trackActive && trackTargets.length === 0;
+
+  useEffect(() => {
+    if (
+      task !== 'track_frames' ||
+      repeat ||
+      !subject ||
+      !series ||
+      !frame ||
+      trackTargets.length === 0
+    ) {
+      setPreflight(null);
+      return;
+    }
+    let cancelled = false;
+    setPreflight(null);
+    fetchTrackPreflight({
+      subject,
+      series,
+      frame,
+      frame_count: Number(trackCount),
+    })
+      .then((result) => {
+        if (!cancelled) setPreflight(result);
+      })
+      .catch(() => {
+        if (!cancelled) setPreflight(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [task, trackCount, subject, series, frame, frames, repeat]);
+
+  const validPreflight =
+    preflight &&
+    task === 'track_frames' &&
+    !repeat &&
+    preflight.subject === subject &&
+    preflight.series === series &&
+    preflight.frame === frame &&
+    preflight.requested_frame_count === Number(trackCount)
+      ? preflight
+      : null;
+  const preflightNoPending = validPreflight ? validPreflight.total_pending === 0 : false;
   const disabledRun =
-    starting || running || !configured || !subject || !series || !frame || noTrackTargets;
+    starting ||
+    running ||
+    !configured ||
+    !subject ||
+    !series ||
+    !frame ||
+    noTrackTargets ||
+    preflightNoPending;
   const taskOptions = [
     { value: 'annotate_vertebra', label: `标注 ${vertebra}` },
     { value: 'annotate_frame', label: '标注当前帧' },
     ...(repeat ? [] : [{ value: 'track_frames', label: '批量跟踪后续帧' }]),
     { value: 'review', label: '复核当前帧' },
   ];
+
+  const preflightTitle = validPreflight
+    ? validPreflight.frames
+        .map((item) => {
+          if (item.pending.length > 0) {
+            return `${item.frame}：${item.pending.join('、')}`;
+          }
+          if (item.reason === 'already_recorded') return `${item.frame}：跳过（已有记录）`;
+          if (item.reason === 'no_template') return `${item.frame}：跳过（缺少模板）`;
+          return `${item.frame}：跳过`;
+        })
+        .join('\n')
+    : '';
+  const trackTargetsText = preflightNoPending
+    ? '目标帧没有待标注椎体'
+    : validPreflight
+      ? `目标 ${validPreflight.frame_count} 帧 · 待标注 ${validPreflight.total_pending}${
+          validPreflight.skipped_frames > 0 ? ` · 跳过 ${validPreflight.skipped_frames}` : ''
+        }`
+      : noTrackTargets
+        ? '后续没有可跟踪帧'
+        : `目标 ${trackTargets.join('、')}`;
+  const trackTargetsTitle = validPreflight
+    ? preflightTitle
+    : noTrackTargets
+      ? '后续没有可跟踪帧'
+      : `目标 ${trackTargets.join('、')}`;
 
   const handleRun = () => {
     if (!subject || !series || !frame || disabledRun) return;
@@ -495,7 +575,13 @@ export function AgentPanel({
               type="button"
               className="btn btn-primary agent-run-btn"
               disabled={disabledRun}
-              title={noTrackTargets ? '后续没有可跟踪帧' : undefined}
+              title={
+                noTrackTargets
+                  ? '后续没有可跟踪帧'
+                  : preflightNoPending
+                    ? '目标帧没有待标注椎体'
+                    : undefined
+              }
               onClick={handleRun}
             >
               <Icon name="sparkles" size={14} />
@@ -519,16 +605,10 @@ export function AgentPanel({
               />
             </div>
             <div
-              className={`agent-track-targets ${noTrackTargets ? 'is-empty' : ''}`}
-              title={
-                noTrackTargets
-                  ? '后续没有可跟踪帧'
-                  : `目标 ${trackTargets.join('、')}`
-              }
+              className={`agent-track-targets ${noTrackTargets || preflightNoPending ? 'is-empty' : ''}`}
+              title={trackTargetsTitle}
             >
-              {noTrackTargets
-                ? '后续没有可跟踪帧'
-                : `目标 ${trackTargets.join('、')}`}
+              {trackTargetsText}
             </div>
           </>
         ) : null}

@@ -6,10 +6,12 @@ import {
   fetchAgentJob,
   fetchAgentJobs,
   startAgentJob,
+  testAgentCapabilities,
   testAgentConnection,
   updateAgentConfig,
 } from '../api/client';
 import type {
+  AgentCapabilityTestResult,
   AgentConfig,
   AgentConfigUpdate,
   AgentJobRequest,
@@ -152,6 +154,15 @@ export function useAgent({ subject, onJobFinished }: UseAgentOptions) {
     [],
   );
 
+  const testCapabilities = useCallback(
+    async (overrides: {
+      base_url?: string;
+      model?: string;
+      api_key?: string;
+    }): Promise<AgentCapabilityTestResult> => testAgentCapabilities(overrides),
+    [],
+  );
+
   const startJob = useCallback(async (request: AgentJobRequest): Promise<string | null> => {
     if (activeJobIdRef.current) {
       const message = '已有助手任务正在运行';
@@ -209,6 +220,7 @@ export function useAgent({ subject, onJobFinished }: UseAgentOptions) {
     loadJobs,
     saveConfig,
     testConnection,
+    testCapabilities,
     startJob,
     cancelJob,
     selectJob,

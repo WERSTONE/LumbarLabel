@@ -6,6 +6,7 @@ import { Modal } from './Modal';
 
 interface ExportDialogProps {
   subject: string;
+  repeatActive?: string | null;
   onClose: () => void;
   onExport: (format: ExportFormat, confirmedOnly: boolean) => Promise<string | null>;
   onLoadSummary: () => Promise<ExportSummary>;
@@ -22,7 +23,13 @@ const FORMATS: Array<{
   { format: 'all', title: '全部结果 (ZIP)', description: '包含 CSV、LabelMe、动作分支与汇总报告。' },
 ];
 
-export function ExportDialog({ subject, onClose, onExport, onLoadSummary }: ExportDialogProps) {
+export function ExportDialog({
+  subject,
+  repeatActive,
+  onClose,
+  onExport,
+  onLoadSummary,
+}: ExportDialogProps) {
   const [busy, setBusy] = useState<ExportFormat | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<ExportSummary | null>(null);
@@ -61,6 +68,13 @@ export function ExportDialog({ subject, onClose, onExport, onLoadSummary }: Expo
 
   return (
     <Modal title={`导出结果 · ${subject}`} onClose={onClose} width={470} closeDisabled={busy !== null}>
+      {repeatActive ? (
+        <div className="export-scope-row">
+          <span className="chip chip-repeat">
+            盲标 {repeatActive} · 导出内容来自原始主标注
+          </span>
+        </div>
+      ) : null}
       <div className="export-preflight" aria-live="polite">
         {summaryLoading ? (
           <div className="export-preflight-loading" role="status">

@@ -2734,6 +2734,57 @@ def _agent_test_payload(
     return state.agent_manager.test_connection(overrides)
 
 
+def _agent_track_preflight_payload(
+    state: ApiState, query: dict[str, list[str]]
+) -> dict[str, Any]:
+    subject = _query_value(query, "subject", required=True)
+    series = _query_value(query, "series", required=True)
+    frame = _query_value(query, "frame", required=True)
+    frame_count = _query_int(query, "frame_count", default=None)
+    if frame_count is not None and int(frame_count) < 1:
+        raise ApiError(
+            400,
+            "query parameter 'frame_count' must be >= 1",
+            f"got frame_count={frame_count}",
+        )
+    return core_agent.preview_track_frames(
+        subject,
+        series,
+        frame,
+        frame_count,
+        data_root=state.data_root,
+    )
+
+
+def _agent_test_capabilities_payload(
+    state: ApiState, body: dict[str, Any]
+) -> dict[str, Any]:
+    base = state.agent_manager.config()
+    base_url = base.base_url
+    raw_base_url = body.get("base_url")
+    if isinstance(raw_base_url, str) and raw_base_url.strip():
+        base_url = core_agent._normalize_base_url(raw_base_url)
+    model = base.model
+    raw_model = body.get("model")
+    if isinstance(raw_model, str) and raw_model.strip():
+        model = raw_model.strip()
+    api_key = base.api_key
+    raw_api_key = body.get("api_key")
+    if isinstance(raw_api_key, str) and raw_api_key.strip():
+        api_key = raw_api_key.strip()
+    config = core_agent.AgentConfig(
+        enabled=base.enabled,
+        provider=base.provider,
+        base_url=base_url,
+        model=model,
+        api_key=api_key,
+        api_key_source=base.api_key_source,
+        max_steps=base.max_steps,
+        timeout_s=base.timeout_s,
+    )
+    return core_agent.test_vision_tool_calling(config)
+
+
 def _agent_jobs_list_payload(
     state: ApiState, query: dict[str, list[str]]
 ) -> dict[str, Any]:
@@ -3122,6 +3173,9 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/agent/config":
             self._send_json(200, _agent_config_payload(state))
             return
+        if path == "/api/agent/track_preflight":
+            self._send_json(200, _agent_track_preflight_payload(state, query))
+            return
         if path == "/api/agent/jobs":
             self._send_json(200, _agent_jobs_list_payload(state, query))
             return
@@ -3210,6 +3264,9 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/agent/test":
             self._send_json(200, _agent_test_payload(state, body))
+            return
+        if path == "/api/agent/test_capabilities":
+            self._send_json(200, _agent_test_capabilities_payload(state, body))
             return
         if path == "/api/agent/jobs":
             self._send_json(200, _agent_job_create_payload(state, body))

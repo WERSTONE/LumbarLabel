@@ -1,21 +1,31 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { QCIssue } from '../api/types';
 import { errorMessage } from '../api/client';
-import { formatQcValue, qcKindLabel } from '../state';
+import { formatQcValue, QC_KIND_LABELS, qcKindLabel } from '../state';
+import { Dropdown } from './Dropdown';
 import { Icon } from './Icons';
 import { Modal } from './Modal';
 
 interface QcDialogProps {
   subject: string;
+  repeatActive?: string | null;
   onClose: () => void;
   loadIssues: () => Promise<QCIssue[]>;
   onJump: (issue: QCIssue) => void;
 }
 
-export function QcDialog({ subject, onClose, loadIssues, onJump }: QcDialogProps) {
+export function QcDialog({
+  subject,
+  repeatActive,
+  onClose,
+  loadIssues,
+  onJump,
+}: QcDialogProps) {
   const [issues, setIssues] = useState<QCIssue[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [seriesFilter, setSeriesFilter] = useState('all');
+  const [kindFilter, setKindFilter] = useState('all');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -34,13 +44,73 @@ export function QcDialog({ subject, onClose, loadIssues, onJump }: QcDialogProps
     void load();
   }, [load]);
 
+  const seriesOptions = useMemo(() => {
+    const unique: string[] = [];
+    for (const issue of issues) {
+      if (!unique.includes(issue.series)) unique.push(issue.series);
+    }
+    return [
+      { value: 'all', label: '全部序列' },
+      ...unique.map((series) => ({ value: series, label: series })),
+    ];
+  }, [issues]);
+
+  const kindOptions = useMemo(() => {
+    const unique: string[] = [];
+    for (const issue of issues) {
+      if (!unique.includes(issue.kind)) unique.push(issue.kind);
+    }
+    return [
+      { value: 'all', label: '全部类型' },
+      ...unique.map((kind) => ({
+        value: kind,
+        label: QC_KIND_LABELS[kind] ?? kind,
+      })),
+    ];
+  }, [issues]);
+
+  const filtering = seriesFilter !== 'all' || kindFilter !== 'all';
+  const filtered = useMemo(
+    () =>
+      issues.filter(
+        (issue) =>
+          (seriesFilter === 'all' || issue.series === seriesFilter) &&
+          (kindFilter === 'all' || issue.kind === kindFilter),
+      ),
+    [issues, seriesFilter, kindFilter],
+  );
+  const countText = loading
+    ? '正在扫描可疑帧…'
+    : filtering
+      ? `显示 ${filtered.length} / 共 ${issues.length} 条`
+      : `${issues.length} 条可疑记录`;
+
   return (
     <Modal title={`可疑帧检查 · ${subject}`} onClose={onClose} width={790} className="qc-modal">
       <div className="qc-toolbar">
-        <span className="muted-inline">
-          {loading ? '正在扫描可疑帧…' : `${issues.length} 条可疑记录`}
-        </span>
+        {repeatActive ? (
+          <span className="chip chip-repeat">盲标 {repeatActive} · QC 仍检查原始主标注</span>
+        ) : null}
+        <span className="muted-inline">{countText}</span>
         <span className="modal-actions-spacer" />
+        <Dropdown
+          value={seriesFilter}
+          options={seriesOptions}
+          onChange={setSeriesFilter}
+          ariaLabel="按序列筛选可疑记录"
+          size="sm"
+          className="qc-filter"
+          disabled={loading || issues.length === 0}
+        />
+        <Dropdown
+          value={kindFilter}
+          options={kindOptions}
+          onChange={setKindFilter}
+          ariaLabel="按类型筛选可疑记录"
+          size="sm"
+          className="qc-filter"
+          disabled={loading || issues.length === 0}
+        />
         <button
           type="button"
           className="btn btn-sm"
@@ -65,6 +135,11 @@ export function QcDialog({ subject, onClose, loadIssues, onJump }: QcDialogProps
           <Icon name="qc" size={22} />
           <span>未发现可疑帧。</span>
         </div>
+      ) : filtered.length === 0 ? (
+        <div className="dialog-empty">
+          <Icon name="qc" size={22} />
+          <span>没有匹配的可疑记录</span>
+        </div>
       ) : (
         <div className="data-table-wrap qc-table-wrap">
           <table className="data-table qc-table">
@@ -81,7 +156,7 @@ export function QcDialog({ subject, onClose, loadIssues, onJump }: QcDialogProps
               </tr>
             </thead>
             <tbody>
-              {issues.map((issue, index) => (
+              {filtered.map((issue, index) => (
                 <tr
                   key={`${issue.series}-${issue.frame}-${issue.vertebra}-${issue.kind}-${index}`}
                   title="双击跳转到该帧"

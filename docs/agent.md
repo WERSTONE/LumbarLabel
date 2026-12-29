@@ -65,7 +65,7 @@
 - 右侧检查器顶部切换“标注 / 助手”；助手运行中切换页签仍显示状态点。
 - 助手页：模型与“仅草稿/只读”状态、任务下拉、开始/停止、时间线步骤、最新渲染预览、结果条目（点击定位到对应帧/椎体）、警告、撤销本次运行。
 - 结果按草稿/缺失/提示计数；定位会跳到对应帧、盲标作用域和椎体并切回标注页。
-- 任务下拉含“批量跟踪后续帧”与帧数选择（1/3/5/10 帧）；盲标副本内该任务自动隐藏。开始前显示目标帧范围；批量结果按帧分组（帧头显示草稿/缺失计数或跳过），时间线事件带帧名标注；若查看的是其他对象任务会显示对象与帧标识。
+- 任务下拉含“批量跟踪后续帧”与帧数选择（1/3/5/10 帧）；盲标副本内该任务自动隐藏。开始前调用 `/api/agent/track_preflight` 显示目标帧数、待标注数、跳过数（悬停查看每帧待标注/跳过原因）；全部目标无待标注时禁用开始；批量结果按帧分组（帧头显示草稿/缺失计数或跳过），时间线事件带帧名标注；若查看的是其他对象任务会显示对象与帧标识。
 - 真实模型验证脚本：`uv run python scripts/validate_agent_real.py`（合成临时数据，默认依次执行 review、annotate_vertebra、track_frames 并检查安全断言；需通过设置或环境变量配置真实端点/模型/密钥）。
 
 ## 真实模型验证记录
@@ -74,4 +74,4 @@
   `uv run python scripts/validate_agent_real.py --base-url https://open.bigmodel.cn/api/paas/v4 --model glm-4.6v-flash --frames 2`
 - 结果：`review` 只读完成且无写入；`annotate_vertebra` 保存 1 条 L2 草稿；`track_frames` 2 帧保存 R02/R03 各 L1、L2 共 4 条草稿；所有草稿 `review_state=draft` / `source=llm`；R01 confirmed 锚点未变；批量跟踪仅作用于后续帧；`history_recorded=true` 且整批可撤销。
 - 免费/轻量视觉模型仍可能在只读复核中多轮调用读工具或被限流；验证脚本内置任务重试和间隔参数，生产建议使用稳定的支持 tool calling 的视觉模型端点。
-- 设置弹窗分“助手 / 数据”：启用开关、Base URL、模型、最大步骤、API Key、测试连接、数据目录只读展示。
+- 设置弹窗分“助手 / 数据”：启用开关、服务预设（自定义/OpenAI/BigModel/DashScope/Ollama 本地）、Base URL、模型、最大步骤、API Key、测试连接、测试图像与工具（`/api/agent/test_capabilities` 用小型合成图验证视觉 + tool calling）、数据目录与版本。

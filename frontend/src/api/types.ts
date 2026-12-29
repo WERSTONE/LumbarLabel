@@ -694,6 +694,33 @@ export interface AgentJobsResponse {
   jobs: AgentJobSnapshot[];
 }
 
+export interface AgentTrackPreflightFrame {
+  frame: string;
+  pending: string[];
+  skipped: boolean;
+  reason: '' | 'already_recorded' | 'no_template' | string;
+}
+
+export interface AgentTrackPreflight {
+  subject: string;
+  series: string;
+  frame: string;
+  requested_frame_count: number;
+  frame_count: number;
+  total_pending: number;
+  skipped_frames: number;
+  frames: AgentTrackPreflightFrame[];
+}
+
+export interface AgentCapabilityTestResult {
+  ok: boolean;
+  tool_calling: boolean;
+  vision: boolean;
+  detected_color?: string | null;
+  message?: string;
+  error?: string;
+}
+
 export interface AgentJobRequest {
   subject: string;
   series: string;

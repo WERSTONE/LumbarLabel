@@ -17,6 +17,7 @@ type NotifyTone = 'info' | 'success' | 'error';
 
 interface ReviewQueueDialogProps {
   subject: string;
+  repeatActive?: string | null;
   onClose: () => void;
   onJump: (item: ReviewQueueItem) => void;
   onChanged: (item: ReviewQueueItem) => void;
@@ -52,6 +53,7 @@ function missingLabel(item: ReviewQueueItem): string {
 
 export function ReviewQueueDialog({
   subject,
+  repeatActive,
   onClose,
   onJump,
   onChanged,
@@ -171,6 +173,11 @@ export function ReviewQueueDialog({
     >
       <div className="review-queue-toolbar">
         <div className="review-queue-chips">
+          {repeatActive ? (
+            <span className="chip chip-repeat">
+              盲标 {repeatActive} · 队列仅含原始主标注
+            </span>
+          ) : null}
           {chips.map((chip) => (
             <span key={chip.label} className={`chip ${chip.className}`}>
               {chip.label}

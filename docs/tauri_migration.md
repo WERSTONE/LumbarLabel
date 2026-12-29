@@ -86,6 +86,8 @@ applicable.
 | `/api/history/undo` / `/api/history/redo` | Restore the previous/next file snapshot for the subject; returns `action` and updated history summary. |
 | `/api/agent/config` | Read/update built-in assistant config (never returns API key). |
 | `/api/agent/test` | Test an OpenAI-compatible endpoint (`/models`). |
+| `/api/agent/track_preflight` | Read-only track target preview (`frames`, `pending`, skip reasons, `total_pending`). |
+| `/api/agent/test_capabilities` | Optional endpoint/model/key overrides; tests vision + tool calling with a tiny synthetic image, no key echo. |
 | `/api/agent/jobs` | Create/list in-memory assistant jobs (`annotate_vertebra`, `annotate_frame`, `review`, `track_frames` with `frame_count`). |
 | `/api/agent/jobs/<id>` / `cancel` / `preview` | Poll job events/results, request cancellation, fetch latest render preview. |
 

@@ -3086,6 +3086,21 @@ kbd {
   margin-bottom: 8px;
 }
 
+.qc-toolbar {
+  flex-wrap: wrap;
+}
+
+.dropdown.qc-filter {
+  width: 124px;
+  flex: none;
+}
+
+.export-scope-row {
+  display: flex;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
 .muted-inline {
   font-size: 11px;
   color: var(--muted);
@@ -4283,6 +4298,14 @@ kbd {
   flex-wrap: wrap;
   gap: 8px;
   min-height: 24px;
+}
+
+.dropdown.settings-preset-dropdown {
+  width: 100%;
+}
+
+.dropdown.settings-preset-dropdown .dropdown-trigger {
+  width: 100%;
 }
 
 .settings-test-result {

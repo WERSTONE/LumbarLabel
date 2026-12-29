@@ -1,11 +1,13 @@
 import { isTauriRuntime } from '../env';
 import type {
+  AgentCapabilityTestResult,
   AgentConfig,
   AgentConfigUpdate,
   AgentJobRequest,
   AgentJobSnapshot,
   AgentJobsResponse,
   AgentTestResult,
+  AgentTrackPreflight,
   BatchApplyRequest,
   BatchApplyResponse,
   BranchDeleteRequest,
@@ -554,6 +556,34 @@ export function testAgentConnection(overrides: {
   api_key?: string;
 }): Promise<AgentTestResult> {
   return request<AgentTestResult>('/agent/test', jsonInit('POST', overrides));
+}
+
+export function testAgentCapabilities(overrides: {
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+}): Promise<AgentCapabilityTestResult> {
+  return request<AgentCapabilityTestResult>(
+    '/agent/test_capabilities',
+    jsonInit('POST', overrides),
+  );
+}
+
+export function fetchTrackPreflight(params: {
+  subject: string;
+  series: string;
+  frame: string;
+  frame_count?: number;
+}): Promise<AgentTrackPreflight> {
+  const search = new URLSearchParams({
+    subject: params.subject,
+    series: params.series,
+    frame: params.frame,
+  });
+  if (typeof params.frame_count === 'number' && Number.isFinite(params.frame_count)) {
+    search.set('frame_count', String(params.frame_count));
+  }
+  return request<AgentTrackPreflight>(`/agent/track_preflight?${search.toString()}`);
 }
 
 export function fetchAgentJobs(subject: string, limit = 8): Promise<AgentJobsResponse> {

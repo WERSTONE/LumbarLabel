@@ -13,6 +13,7 @@ here, not by the model prompt:
 from __future__ import annotations
 
 import base64
+import io
 import json
 import logging
 import os
@@ -27,7 +28,7 @@ from urllib import error as urlerror
 from urllib import request as urlrequest
 from urllib.parse import urlparse
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from . import mcp_ops
 from .imaging import load_gray
@@ -388,6 +389,196 @@ class OpenAICompatibleProvider:
             "total_tokens": int(usage_raw.get("total_tokens") or 0),
         }
         return _normalize_message(message), usage
+
+
+def _pending_levels_for_frame(
+    subject: str,
+    series: str,
+    frame: str,
+    data_root: str | Path | None = None,
+) -> tuple[list[str], str]:
+    context = mcp_ops.get_frame_context(
+        subject,
+        series,
+        frame,
+        data_root=str(data_root) if data_root is not None else None,
+        include_annotations=True,
+    )
+    raw_unrecorded = context.get("unrecorded") or []
+    if isinstance(raw_unrecorded, (list, tuple, set)):
+        unrecorded = {str(level) for level in raw_unrecorded}
+    else:
+        unrecorded = set()
+    raw_templates = context.get("templates") or {}
+    if isinstance(raw_templates, dict):
+        template_levels = {
+            str(level)
+            for level, variants in raw_templates.items()
+            if variants
+        }
+    elif isinstance(raw_templates, (list, tuple)):
+        template_levels = {
+            str(item.get("vertebra"))
+            for item in raw_templates
+            if isinstance(item, dict) and item.get("vertebra")
+        }
+    else:
+        template_levels = set()
+    pending = [
+        level
+        for level in VERTEBRAE
+        if level in unrecorded and level in template_levels
+    ]
+    if pending:
+        return pending, ""
+    reason = "already_recorded" if not unrecorded else "no_template"
+    return [], reason
+
+
+def preview_track_frames(
+    subject: str,
+    series: str,
+    frame: str,
+    frame_count: int | None = DEFAULT_TRACK_FRAMES,
+    *,
+    data_root: str | Path | None = None,
+) -> dict[str, Any]:
+    requested = _clamp_int(
+        frame_count, 1, MAX_TRACK_FRAMES, DEFAULT_TRACK_FRAMES
+    )
+    root = mcp_ops.resolve_subject(subject, data_root)
+    entry = mcp_ops._resolve_series(root, series)
+    image_path = mcp_ops._resolve_frame(entry, frame)
+    index = entry.images.index(image_path)
+    target_images = entry.images[index + 1 : index + 1 + requested]
+    frames: list[dict[str, Any]] = []
+    total_pending = 0
+    skipped_frames = 0
+    for target in target_images:
+        pending, reason = _pending_levels_for_frame(
+            root.name, entry.name, target.name, root.parent
+        )
+        skipped = not pending
+        if skipped:
+            skipped_frames += 1
+        total_pending += len(pending)
+        frames.append(
+            {
+                "frame": target.name,
+                "pending": pending,
+                "skipped": skipped,
+                "reason": reason,
+            }
+        )
+    return {
+        "subject": root.name,
+        "series": entry.name,
+        "frame": image_path.name,
+        "requested_frame_count": requested,
+        "frame_count": len(target_images),
+        "total_pending": total_pending,
+        "skipped_frames": skipped_frames,
+        "frames": frames,
+    }
+
+
+def test_vision_tool_calling(config: AgentConfig) -> dict[str, Any]:
+    image = Image.new("RGB", (96, 96), (255, 255, 255))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((28, 28, 68, 68), fill=(255, 0, 0))
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    data_url = f"data:image/png;base64,{encoded}"
+    tools = [
+        _tool(
+            "report_shape_color",
+            "Report the color of the observed shape.",
+            {"color": {"type": "string", "enum": ["red", "green", "blue"]}},
+            ["color"],
+        )
+    ]
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are validating image input and tool calling. "
+                "You MUST call report_shape_color with the observed color."
+            ),
+        },
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": "What color is the shape? Call report_shape_color once.",
+                },
+                {
+                    "type": "image_url",
+                    "image_url": {"url": data_url, "detail": "low"},
+                },
+            ],
+        },
+    ]
+    timeout = min(45, max(10, int(config.timeout_s)))
+    try:
+        response, _usage = OpenAICompatibleProvider(config).chat(
+            messages, tools, timeout=timeout
+        )
+    except ProviderError as exc:
+        message = str(exc)
+        return {
+            "ok": False,
+            "tool_calling": False,
+            "vision": False,
+            "error": message,
+            "message": message,
+        }
+    tool_calling = False
+    color: str | None = None
+    raw_calls = response.get("tool_calls") if isinstance(response, dict) else None
+    if isinstance(raw_calls, list):
+        for call in raw_calls:
+            if not isinstance(call, dict):
+                continue
+            function = (
+                call.get("function")
+                if isinstance(call.get("function"), dict)
+                else {}
+            )
+            name = str(function.get("name") or call.get("name") or "")
+            if name != "report_shape_color":
+                continue
+            tool_calling = True
+            raw_args = function.get("arguments", call.get("arguments", "{}"))
+            args: Any = {}
+            if isinstance(raw_args, str):
+                try:
+                    args = json.loads(raw_args)
+                except (TypeError, json.JSONDecodeError):
+                    args = {}
+            elif isinstance(raw_args, dict):
+                args = raw_args
+            if isinstance(args, dict):
+                value = args.get("color")
+                if isinstance(value, str):
+                    color = value
+            break
+    vision = color == "red"
+    ok = tool_calling and vision
+    if ok:
+        message = "图像输入与工具调用正常"
+    elif not tool_calling:
+        message = "模型未调用工具，可能不支持 tool calling 或图像输入"
+    else:
+        message = "模型调用了工具，但未能正确识别测试图像颜色"
+    return {
+        "ok": ok,
+        "tool_calling": tool_calling,
+        "vision": vision,
+        "detected_color": color or None,
+        "message": message,
+    }
 
 
 def test_provider_connection(
@@ -2156,34 +2347,12 @@ class AgentManager:
                         status = "cancelled"
                         error = "已取消"
                         break
-                    context = mcp_ops.get_frame_context(
+                    pending, _skip_reason = _pending_levels_for_frame(
                         job.subject,
                         job.series,
                         frame_name,
-                        data_root=str(self.data_root),
-                        include_annotations=True,
+                        self.data_root,
                     )
-                    raw_templates = context.get("templates") or {}
-                    if isinstance(raw_templates, dict):
-                        template_levels = {
-                            level
-                            for level, variants in raw_templates.items()
-                            if isinstance(variants, list) and variants
-                        }
-                    elif isinstance(raw_templates, list):
-                        template_levels = {
-                            str(item.get("vertebra"))
-                            for item in raw_templates
-                            if isinstance(item, dict) and item.get("vertebra")
-                        }
-                    else:
-                        template_levels = set()
-                    pending = [
-                        level
-                        for level in VERTEBRAE
-                        if level in context.get("unrecorded", [])
-                        and level in template_levels
-                    ]
                     if not pending:
                         job.add_event(
                             "status",
@@ -2371,6 +2540,8 @@ __all__ = [
     "config_to_public",
     "default_config_path",
     "load_config",
+    "preview_track_frames",
     "save_config",
     "test_provider_connection",
+    "test_vision_tool_calling",
 ]
