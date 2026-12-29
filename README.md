@@ -99,8 +99,6 @@ cd src-tauri
 ../frontend/node_modules/.bin/tauri build --bundles deb,appimage
 ```
 
-推送 `v*` 标签后，[`.github/workflows/release.yml`](.github/workflows/release.yml) 会在 Windows x64 和 Linux x64 上分别构建安装包并生成 Draft Release；检查产物后手动发布即可。
-
 ## 文档
 
 - [`docs/agent.md`](docs/agent.md) — AI 助手配置、任务与安全边界
