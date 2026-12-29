@@ -27,8 +27,9 @@
   Build only; do not launch/health-check the produced executable.
 
 .PARAMETER KeepWork
-  Keep PyInstaller build/spec work files (by default they remain under
-  `src-tauri\target\pyinstaller\`, which is git-ignored anyway).
+  Keep the PyInstaller intermediate build directory. By default it is removed;
+  only the spec/launcher remain under `src-tauri\target\pyinstaller\`
+  (git-ignored).
 
 .EXAMPLE
   .\scripts\build_sidecar.ps1

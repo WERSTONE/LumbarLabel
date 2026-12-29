@@ -227,6 +227,10 @@ export function errorMessage(error: unknown): string {
 export function safeErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 409) {
+      const detail = `${error.message} ${error.detail}`;
+      if (/外部修改|external|stale/i.test(detail)) {
+        return '文件已被外部修改，请重新载入当前帧后再操作。';
+      }
       return '目标包含已确认记录，已确认内容不会被静默修改；请确认覆盖后重试。';
     }
     if (error.status === 400) {
@@ -558,8 +562,17 @@ export async function downloadExport(
   }
   if (!response.ok) throw await parseError(response);
   const disposition = response.headers.get('Content-Disposition') ?? '';
-  const match = /filename\*?=(?:UTF-8''|")?([^";]+)/i.exec(disposition);
-  const headerName = match?.[1] ? decodeURIComponent(match[1].replace(/"/g, '')) : '';
+  const starMatch = /filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i.exec(disposition);
+  const plainMatch = /filename\s*=\s*(?:"([^"]+)"|([^;]+))/i.exec(disposition);
+  const rawName = starMatch?.[1]?.trim() || plainMatch?.[1] || plainMatch?.[2]?.trim() || '';
+  let headerName = '';
+  if (rawName) {
+    try {
+      headerName = decodeURIComponent(rawName.replace(/^"|"$/g, ''));
+    } catch {
+      headerName = rawName.replace(/^"|"$/g, '');
+    }
+  }
   const filename =
     headerName && headerName !== `${subject}_export.zip`
       ? headerName

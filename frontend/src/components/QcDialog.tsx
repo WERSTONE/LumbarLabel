@@ -170,7 +170,7 @@ export function QcDialog({
       </div>
       {truncated ? (
         <div className="dialog-warning qc-truncated" role="status">
-          结果已截断：已载入 {issues.length} / 共 {total} 条；请缩小序列范围或提高查询上限后重扫。
+          结果已截断：已载入 {issues.length} / 共 {total} 条；请按序列筛选缩小范围后重扫。
         </div>
       ) : null}
       {error ? (

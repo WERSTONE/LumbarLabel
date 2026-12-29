@@ -203,12 +203,13 @@ class AgentManager:
         if job is None:
             return None
         with job.lock:
-            job.cancel_requested = True
-            job.cancel_event.set()
-            if job.status == "queued":
-                job.status = "cancelled"
-                job.finished_at = time.time()
-                job.error = "已取消"
+            if job.status in {"queued", "running"}:
+                job.cancel_requested = True
+                job.cancel_event.set()
+                if job.status == "queued":
+                    job.status = "cancelled"
+                    job.finished_at = time.time()
+                    job.error = "已取消"
         return job.snapshot()
 
     def _prune_jobs_locked(self) -> None:
@@ -411,6 +412,8 @@ class AgentManager:
                     job.status = "cancelled"
                     job.finished_at = time.time()
                     job.error = "已取消"
+                    status = "cancelled"
+                    error = "已取消"
                     return
                 job.status = "running"
                 job.started_at = time.time()
@@ -602,15 +605,8 @@ class AgentManager:
                 job.status = status
                 job.finished_at = time.time()
                 job.error = error
-                if job.cancel_event.is_set() and status == "running":
-                    job.status = "cancelled"
-                    job.error = "已取消"
 
     def _capture_write_history(self, toolbox: AgentToolbox) -> None:
         path = toolbox._write_target_path()
         if path not in toolbox.history_before:
             toolbox.history_before[path] = path.read_bytes() if path.exists() else None
-
-    @staticmethod
-    def root_for_history(toolbox: AgentToolbox) -> Path:
-        return toolbox.root

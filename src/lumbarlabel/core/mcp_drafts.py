@@ -154,6 +154,10 @@ def save_draft(
     data_root: str | None = None,
     repeat: str | None = None,
 ) -> dict:
+    if phi_deg is not None and endplate_angle_deg is not None:
+        raise ValueError(
+            "provide either phi_deg or endplate_angle_deg, not both"
+        )
     candidate: dict[str, Any] = {
         "vertebra": vertebra,
         "sign": sign,
@@ -191,7 +195,7 @@ def save_draft(
                 "phi_deg": phi_deg,
             }
         )
-        if endplate_angle_deg is not None and phi_deg is None:
+        if endplate_angle_deg is not None:
             candidate["endplate_angle_deg"] = endplate_angle_deg
             candidate.pop("phi_deg", None)
     result = save_drafts(

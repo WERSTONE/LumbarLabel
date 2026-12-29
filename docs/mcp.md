@@ -10,7 +10,7 @@ $env:LUMBARLABEL_DATA_ROOT = "D:\lumber\data\raw"
 uv run python -m lumbarlabel.mcp_server
 ```
 
-`mcp` 已包含在 dev 依赖组（也可用 `uv sync --extra mcp` 仅装 runtime 依赖）。客户端配置示例（路径按实际修改）：
+`mcp` 已包含在 dev 依赖组；不安装 dev 工具（pytest / PyInstaller）时可运行 `uv sync --extra mcp`。客户端配置示例（路径按实际修改）：
 
 ```json
 {
@@ -40,15 +40,15 @@ uv run python -m lumbarlabel.mcp_server
 | `get_annotation_guide` | 返回完整可读的视觉标注教学/流程/checklist（纯文本），任何客户端可主动获取 |
 | `get_frame_context` | 当前帧尺寸、已有标注/缺失、模板摘要、附近已标注帧；盲测用 `include_annotations=False`；可选 `repeat` 只读取该副本 |
 | `render_template` | 渲染单个模板轮廓预览 |
-| `render_template_atlas` | 把所选模板叠加到其源图（如高剂量 R01），显示 L1–S1 形状/角度/顺序；盲测安全 |
+| `render_template_atlas` | 把所选模板叠加到其源图（如高剂量 R01），显示 L1–S1 形状/角度/顺序；盲标安全 |
 | `render_frame` | 增强帧（反相+对比度增强+CLAHE 可选+坐标网格），叠加已有标注和候选，支持 crop/zoom、`auto_crop`；可选 `repeat` 只叠加/读取该副本 |
 | `render_grid` | 粗到细网格定位：返回带 `cells` bbox 的网格图，可递归放大子区域 |
 | `render_landmarks` | 在增强图上画输入点（如 S1/L5..L1 中心）校验层级顺序；只画点、不验证是否落在正确椎体 |
 | `render_vertebra` | 单椎体视觉工作台：模板预览 + 局部高倍裁剪 + 候选/质心/方向箭头/网格 + 当前参数；支持 `focus_endplate=True`；可选 `repeat` 隔离已有标注 |
 | `render_candidate_sweep` | 同一候选按角度/尺度偏移生成 contact sheet，用于生成/比较假设（非自动验收） |
 | `adjust_candidate` | 对标准候选做相对微调：`dx/dy/scale_factor/rotate_deg`，返回新候选与 deltas（不写盘） |
-| `propose_chain_from_seed` | 从单个较可靠种子候选按模板 atlas 相对几何推导整链粗略初值（只读模板，盲测安全） |
-| `propose_chain_from_seeds` | 从 >=2 个种子拟合相似变换并线性外推角度趋势，生成整链初值（盲测安全） |
+| `propose_chain_from_seed` | 从单个较可靠种子候选按模板 atlas 相对几何推导整链粗略初值（只读模板，盲标安全） |
+| `propose_chain_from_seeds` | 从 >=2 个种子拟合相似变换并线性外推角度趋势，生成整链初值（盲标安全） |
 | `track_from_previous` | 从最近前后已标注帧做局部相似变换跟踪，返回候选与置信度/守卫信息（不写盘）；`repeat` 模式下拒绝调用 |
 | `save_draft` | 把单个候选保存为草稿（`review_state="draft"`, `source="llm"`）；支持四种候选模式；默认拒绝覆盖已确认记录；可选 `repeat` 写入该副本 |
 | `save_drafts` | 批量保存多个候选，单次事务写一次 JSON；重复椎体/已确认冲突报错；不自动确认；可选 `repeat` 写入该副本 |
@@ -59,7 +59,7 @@ uv run python -m lumbarlabel.mcp_server
 
 通用语义：原图像素坐标（x 向右、y 向下），角度单位为度；`lam` 相对模板线性缩放（钳位 `[0.15, 8.0]`），`phi_deg` 相对模板旋转角；目标绝对终板角 = `wrap(template.endplate.angle_deg + phi_deg)`；`sign` 只控制方向箭头，不改变轮廓/角度。多模板变体必须显式提供 `template_version` 与 `template_source`；省略时使用当前激活模板，存在歧义会报错。
 
-```json
+```jsonc
 // 1) 标准参数（可用 endplate_angle_deg 代替 phi_deg，二者不可同时给）
 {"vertebra":"L3","cx":300.0,"cy":520.0,"lam":0.42,"phi_deg":12.5,"sign":-1,"template_version":1}
 
@@ -83,22 +83,21 @@ uv run python -m lumbarlabel.mcp_server
 
 完整分椎体解剖教学示例、合成候选示例与逐轮检查清单在 `get_annotation_guide()` 中；`mcp_server.instructions` 与其保持一致。要点：
 
-1. **上下文与模板**：`get_annotation_guide()` → `get_frame_context()`（盲测传 `include_annotations=False`）→ `list_templates` / `render_template` / `render_template_atlas` 确认模板版本与来源。
+1. **上下文与模板**：`get_annotation_guide()` → `get_frame_context()`（盲标/盲测场景传 `include_annotations=False`）→ `list_templates` / `render_template` / `render_template_atlas` 确认模板版本与来源。
 2. **先层级、后轮廓**：用 `render_frame(grid=True)` 看整帧增强图（低剂量默认 `temporal_window=8` 时域平均，可对比 `temporal_window=0`/3–5 与 `denoise`）；用 `render_landmarks` 画 S1/L5/L4/L3/L2/L1 候选中心校验顺序（S1→L5 相邻、五节完整、无 T12/L1 错位、中心沿弯曲链）。层级不清时不要保存精修轮廓。
 3. **给每节初值**：用 `bbox` / `quad` / `endplate_points` 或粗略标准参数；有可靠种子时用 `propose_chain_from_seed(s)` 生成粗链作参照；`render_grid` 可做粗到细网格定位。整帧用 `render_frame(candidates=..., auto_crop=True)`，局部用 `render_vertebra(..., zoom=3, grid_step=10–25)`；需要精修终板时用 `focus_endplate=True` 或 `endplate_points`。
 4. **逐轮观察→微调→重渲染**：依据最新图中具体可见差异，每轮做一次小幅 `adjust_candidate`（典型 dx/dy 几 px、scale 0.95–1.05、rotate 2–5°）或修正 bbox/quad/endplate_points，然后**必须重新 render 并看图**。`render_candidate_sweep` 只生成假设，`edge_score` 区分度弱，二者都不能单独作为自动验收。
 5. **停止 / 保存 / 弃权**：连续两轮无可见改善应重查层级/模板/可见性；通过标准（轮廓贴合主体四周皮质、质心在主体内、相邻顺序/间距/曲率合理、终板方向合理、模板版本正确、看过最新图）后 `save_draft` / `save_drafts` 保存草稿（始终由人工在桌面端确认）。确实出视野/遮挡/模糊/终板不可见/模板失败时用 `mark_missing(reason=...)`；证据不足时报告 unsure/needs_review，不强行补齐 6 节。
 6. **跟踪模式**：`track_from_previous` 只作初值。读取 `trusted` / `low_confidence` / `untracked` / `warnings`；`untracked` 不能保存，`low_confidence`/`trusted=false` 必须视觉核对；即使 `trusted=true` 保存前也要 render 看图。
 
-## 跟踪、盲测与安全
+## 跟踪、盲标与安全
 
 - **跟踪守卫**：相邻帧步长/累计尺度漂移超阈值会中止该椎体链并记入 `untracked`；候选附带 `confidence`、`min_confidence`、`mean_confidence`、`max_step_*`、`lam_drift_ratio`、`low_confidence`、`trusted`、`anchor_is_draft`，多椎体候选会做 bbox 重叠检查。高 NCC 不代表正确（漂移后仍可能 0.97–0.99）；`edge_score` 整体偏低且相关性弱。长序列建议每 20–30 帧确认关键帧作为新锚点，跨大运动时分段重锚，不要依赖跨全序列的单链。
-- **盲测模式（显式 repeat）**：对 `list_frames`、`get_frame_context`、`render_frame`、`render_vertebra`、`get_qc_issues`、`save_draft`、`save_drafts`、`mark_missing` 传入同一个 `repeat=<id>` 参数，服务端会严格只读写该副本文件并隐藏主标注（`render_*` 强制不叠加主标注）；`track_from_previous` 在 `repeat` 下直接拒绝。`get_qc_issues` 的 `repeat` 只扫描副本。无 `repeat` 的调用保持传统主标注行为；盲测宿主必须显式传 `repeat`，不要把 `include_annotations=False` 当作唯一隔离手段。`render_template_atlas`、`render_landmarks`、`render_grid`、`propose_chain_*` 只读图像/模板，盲测安全。不要读取 GT 或参考标注文件。
+- **盲标副本模式（显式 repeat）**：对 `list_frames`、`get_frame_context`、`render_frame`、`render_vertebra`、`get_qc_issues`、`save_draft`、`save_drafts`、`mark_missing` 传入同一个 `repeat=<id>` 参数，服务端会严格只读写该副本文件并隐藏主标注（`render_*` 强制不叠加主标注）；`track_from_previous` 在 `repeat` 下直接拒绝。`get_qc_issues` 的 `repeat` 只扫描副本。无 `repeat` 的调用保持传统主标注行为；盲标客户端必须显式传 `repeat`，不要把 `include_annotations=False` 当作唯一隔离手段。`render_template_atlas`、`render_landmarks`、`render_grid`、`propose_chain_*` 只读图像/模板，盲标安全。不要读取 GT 或参考标注文件。
 - **写入安全**：所有写操作只生成草稿（`review_state="draft"`, `source="llm"`），沿用 `Session` 事务/备份/回滚，不自动确认；默认拒绝覆盖 `review_state="confirmed"` 的人工标注/缺失记录，只有显式 `overwrite_confirmed=True` 才允许，除非用户明确要求不要传。`mark_missing` 的 `reason` 支持 `out_of_view`、`occluded`、`blurred`、`endplate_not_visible`、`template_fail`、`other`。缺失记录也区分草稿/确认，AI 写入的缺失同样需人工确认。
-- **图像模型要求**：宿主 LLM 必须支持图像输入；工具返回 MCP 图片内容与元数据（含渲染 PNG 的 `path`）。不支持展示工具图片的客户端仍可从 `path` 打开本地渲染 PNG。
+- **图像模型要求**：宿主 LLM 必须支持图像输入；工具返回 MCP 图片内容与元数据（含渲染 PNG 的 `path`）。不支持展示工具图片的客户端仍可从 `path` 打开本地渲染 PNG；渲染预览位于系统临时目录 `lumbarlabel_mcp`，只保留最近约 200 张，不是数据目录内文件。
 
-## 盲测与评测
+## 评测说明
 
-- 当前多轮提示词对照报告：[`scripts/llm_visual_multiturn_eval_report.md`](../scripts/llm_visual_multiturn_eval_report.md)；锁定结果 JSON：[`scripts/llm_visual_multiturn_eval_results.json`](../scripts/llm_visual_multiturn_eval_results.json)；复现脚本：`scripts/llm_visual_multiturn_eval.py`（`run` 阶段只读干净副本、不接触 GT，`evaluate` 阶段才读取参考）。
-- 本轮实验固定模型/模板/输入帧，对比 baseline 与当前精简 guide：改进 guide 改善了层级锚定与 S1 弃权，但单帧视觉定位、主体边界与终板角度仍不可靠；所有保存候选仍需人工修正。`edge_score` 不能作自动验收门槛；`bbox` 省略 `endplate_angle_deg` 默认 `phi_deg=0` 是已观察到的高风险接口行为。
-- 跟踪实测与分段策略见 `scripts/tracker_full_bench.py`（真实低剂量长序列；高 NCC/漂移风险与内置守卫说明见上节）。
+- 早期多轮提示词评测为历史探索（单模型/少量帧），不适合作为当前准确率结论；相关历史结果与脚本已从仓库移除，避免提交真实参考标注派生数据。
+- 本地跟踪基准脚本 `scripts/tracker_full_bench.py` 保持只读对象数据，需显式指定 `--subject/--series/--anchor`，默认输出到系统临时目录；高 NCC/漂移风险与内置守卫说明见上节。

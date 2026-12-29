@@ -193,7 +193,6 @@ def render_frame(
                     "angle_deg": round(float(angle), 4),
                     "sign": int(sign),
                     "bbox": resolved["bbox"],
-                    "endplate_angle_deg": resolved["endplate_angle_deg"],
                     "contour_bbox": [
                         round(float(low[0]), 3),
                         round(float(low[1]), 3),

@@ -12,9 +12,9 @@
     1. Local npm CLI at frontend/node_modules/.bin/tauri(.cmd) (if @tauri-apps/cli is installed)
     2. cargo tauri (requires: cargo install tauri-cli --version "^2")
 
-  The Tauri CLI runs `npm --prefix frontend run dev`
-  and starts the Rust app, which in turn spawns the Python API sidecar on 127.0.0.1:8765
-  unless a healthy server is already listening there.
+  The Tauri CLI runs `npm --prefix frontend run dev` and starts the Rust app,
+  which spawns its own Python API sidecar on a free loopback port (preferring 8765)
+  with a fresh per-launch token; it never reuses an existing server.
 
 .PARAMETER DataRoot
   Sets LUMBARLABEL_DATA_ROOT for the sidecar (default in Rust: D:/lumber/data/raw).

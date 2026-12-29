@@ -16,7 +16,6 @@ from collections import OrderedDict
 import json
 import math
 from pathlib import Path
-import statistics
 import sys
 import tempfile
 import time

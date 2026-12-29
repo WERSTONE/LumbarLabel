@@ -387,6 +387,16 @@ def test_invalid_bbox_angle_and_candidate_errors_are_clear(tmp_path: Path):
             quad=quad,
             cx=110.0,
         )
+    with pytest.raises(ValueError, match="phi_deg or endplate_angle_deg"):
+        mcp_ops.save_draft(
+            str(root),
+            "low_dose",
+            "f0001",
+            "L3",
+            phi_deg=5.0,
+            endplate_angle_deg=30.0,
+            template_version=1,
+        )
     # Nothing was written by any failed call.
     session = Session(root)
     image = next(s for s in scan_subject(root) if s.kind == "low_dose").images[0]
@@ -644,6 +654,26 @@ def test_propose_chain_from_seed_uses_template_relative_geometry(tmp_path: Path)
     assert by_vertebra["L4"]["phi_deg"] == pytest.approx(90.0)
     assert by_vertebra["L4"]["input_mode"] == "chain_seed"
     assert by_vertebra["L3"]["is_seed"] is True
+    # Candidate-embedded template version/source are honored when top-level
+    # template params are omitted, even with multiple variants present.
+    _save_template(root, "L3", version=2, source="高剂量X线/R02.jpg")
+    via_candidate = mcp_ops.propose_chain_from_seed(
+        str(root),
+        "low_dose",
+        "f0001",
+        "L3",
+        candidate={
+            "vertebra": "L3",
+            "cx": 120,
+            "cy": 100,
+            "lam": 1.5,
+            "phi_deg": 90.0,
+            "template_version": 1,
+            "template_source": "高剂量X线/R01.jpg",
+        },
+    )
+    assert via_candidate["found"] is True
+    assert via_candidate["source_image"] == "高剂量X线/R01.jpg"
     # Rendered frame accepts chain candidates and grid cells include centers
     meta = mcp_ops.render_frame(
         str(root),

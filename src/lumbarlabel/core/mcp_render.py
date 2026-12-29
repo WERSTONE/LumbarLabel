@@ -1,7 +1,6 @@
 """Template, landmark, grid and candidate-sweep rendering operations."""
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 from typing import Sequence
 

@@ -39,6 +39,7 @@ import {
   fetchSubjects,
   markMissing,
   redoHistory,
+  safeErrorMessage,
   saveBranch,
   saveMeasurement,
   startAgentJob,
@@ -387,6 +388,38 @@ describe('phase 2 API surface', () => {
       vertebra: 'L3',
       overwrite_confirmed: true,
     });
+  });
+
+  it('parses RFC 5987 filename* for non-ASCII subjects and keeps confirmed_only', async () => {
+    const blob = new Blob(['zip-bytes'], { type: 'application/zip' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        ({
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          headers: {
+            get: (name: string) =>
+              name.toLowerCase() === 'content-disposition'
+                ? "attachment; filename=\"_export.zip\"; filename*=UTF-8''%E9%AB%98%E5%89%82%E9%87%8F%E5%AF%B9%E8%B1%A1_confirmed_all.zip"
+                : null,
+          },
+          blob: async () => blob,
+          text: async () => '',
+        }) as unknown as Response,
+      ),
+    );
+    const result = await downloadExport('高剂量对象', 'all', true);
+    expect(result.filename).toBe('高剂量对象_confirmed_all.zip');
+    expect(result.blob).toBe(blob);
+  });
+
+  it('distinguishes external-modification 409 from confirmed conflicts', () => {
+    const external = new ApiError(409, '标注文件已被外部修改，无法撤销/重做', '外部修改');
+    expect(safeErrorMessage(external)).toContain('外部修改');
+    const confirmed = new ApiError(409, 'refusing to overwrite confirmed annotation', 'pass overwrite_confirmed=true');
+    expect(safeErrorMessage(confirmed)).toContain('已确认');
   });
 
   it('builds export download URLs and parses filename', async () => {

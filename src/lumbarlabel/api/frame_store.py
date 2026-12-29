@@ -94,7 +94,7 @@ def _load_frame_session(
 def _repeat_payload_fields(session: Session) -> dict[str, Any]:
     return {
         "active_repeat": session.active_repeat,
-        "repeat_ids": session.repeat_ids(),
+        "repeat_ids": session.store.list_subject_repeats(),
     }
 
 

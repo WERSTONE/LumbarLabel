@@ -19,7 +19,6 @@ export type IconName =
   | 'trash'
   | 'target'
   | 'help'
-  | 'film'
   | 'folder'
   | 'refresh'
   | 'alert'
@@ -117,12 +116,6 @@ const PATHS: Record<IconName, ReactNode> = {
       <circle cx="8" cy="8" r="5.8" />
       <path d="M6.3 6.2a1.8 1.8 0 1 1 2.8 1.5c-.7.5-1.1.9-1.1 1.8" />
       <circle cx="8" cy="11.7" r="0.7" fill="currentColor" stroke="none" />
-    </>
-  ),
-  film: (
-    <>
-      <rect x="2" y="3" width="12" height="10" rx="1.6" />
-      <path d="M5 3v10M11 3v10M2 6h3M2 10h3M11 6h3M11 10h3" />
     </>
   ),
   folder: <path d="M2 4.5a1 1 0 0 1 1-1h3l1.2 1.4H13a1 1 0 0 1 1 1v5.6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.5Z" />,

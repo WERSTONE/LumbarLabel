@@ -12,7 +12,8 @@
   mode the background API server is stopped in a finally block.
 
 .PARAMETER Port
-  API port used by the Python server (default 8765). Must match the Vite proxy / Tauri config.
+  API port used by the Python server (default 8765). In -Dev mode it is also passed
+  to the Vite proxy via LUMBARLABEL_API_PORT.
 
 .PARAMETER DataRoot
   Subject data root. Defaults to $env:LUMBARLABEL_DATA_ROOT, then D:/lumber/data/raw.
@@ -143,6 +144,7 @@ $data = Resolve-DataRoot
 
 if ($Dev) {
     Ensure-FrontendDeps
+    $env:LUMBARLABEL_API_PORT = "$Port"
     $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
     $tempDir = if ($env:TEMP) { $env:TEMP } else { Split-Path -Parent $root }
     $apiOut = Join-Path $tempDir "lumbarlabel-api-$Port-$stamp.out.log"

@@ -9,7 +9,7 @@ responsibility in the neighboring ``mcp_*`` modules.
 """
 from __future__ import annotations
 
-from typing import Any, Sequence
+from typing import Sequence
 
 from .tracking import track_similarity
 

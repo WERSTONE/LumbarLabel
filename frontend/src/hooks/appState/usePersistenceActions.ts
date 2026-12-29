@@ -60,8 +60,9 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
           showToast('草稿已保存，但重新载入上下文失败', 'error');
         }
       } catch (error) {
+        const detail = `${error instanceof ApiError ? error.message : ''} ${error instanceof ApiError ? error.detail : ''}`;
         const message =
-          error instanceof ApiError && error.status === 409
+          error instanceof ApiError && error.status === 409 && !/外部修改|external|stale/i.test(detail)
             ? '该椎体已有已确认记录，草稿不能直接覆盖；请使用“确认”覆盖并确认，或先取消编辑。'
             : safeErrorMessage(error);
         showToast(`保存草稿失败：${message}`, 'error');
@@ -170,11 +171,7 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
             });
             showToast(`草稿已保存，但确认失败：${safeErrorMessage(error)}`, 'error');
           } else {
-            const detail =
-              error instanceof ApiError && error.status === 409
-                ? '目标包含已确认记录，已确认标注不会被静默覆盖；请确认覆盖后重试。'
-                : safeErrorMessage(error);
-            showToast(`确认失败：${detail}`, 'error');
+            showToast(`确认失败：${safeErrorMessage(error)}`, 'error');
           }
         } finally {
           endBusy();

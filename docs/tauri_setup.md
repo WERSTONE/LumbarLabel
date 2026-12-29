@@ -25,7 +25,7 @@ sidecar with `std::process::Command` and a Windows Job Object for cleanup.
 ## Key files
 
 - `src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json`, `src-tauri/src/{main,lib}.rs`
-- `src-tauri/icons/` (placeholder app icons)
+- `src-tauri/icons/` — application icons (32/128/256/512 PNG and multi-size ICO)
 - `scripts/build_sidecar.ps1` — builds and verifies `src-tauri/bin/lumbarlabel-api.exe` (git-ignored)
 - `run-web.ps1` — browser mode (API + built frontend, or Vite dev server)
 - `run-tauri.ps1` — Tauri desktop dev mode
@@ -66,7 +66,7 @@ shown immediately and the frontend handles API startup errors.
 | --- | --- |
 | `LUMBARLABEL_API_SIDECAR` | Explicit sidecar executable path (overrides bundled/dev resolution). |
 | `LUMBARLABEL_PYTHON` | Dev Python interpreter path/name (also honored by `run-web.ps1`). |
-| `LUMBARLABEL_DATA_ROOT` | Subject data root (default `D:/lumber/data/raw`). |
+| `LUMBARLABEL_DATA_ROOT` | Subject data root (Tauri default `D:/lumber/data/raw`; Python API falls back to cwd when the default path does not exist). |
 | `LUMBARLABEL_REPO_ROOT` | Explicit repository root containing `src/lumbarlabel` (dev fallback). |
 | `LUMBARLABEL_API_TOKEN` | Generated per launch by Rust and passed to the sidecar (overrides any inherited value for the child). For browser/`run-web.ps1` mode, setting it enables token auth on the backend. |
 
@@ -88,7 +88,7 @@ default `false`.
 ```powershell
 # 1. From repo root: build + verify standalone sidecar
 .\scripts\build_sidecar.ps1
-# Options: -DataRoot D:/lumber/data/raw, -SkipVerify, -OutDir <dir>, -Name <name>
+# Options: -DataRoot D:/lumber/data/raw, -SkipVerify, -OutDir <dir>, -Name <name>, -KeepWork
 
 # 2. From src-tauri: build frontend + release binary + NSIS installer
 cd src-tauri
@@ -134,13 +134,7 @@ Tauri CLI `dev`. In dev, the debug binary has no bundled sidecar next to it, so 
 Python unless `LUMBARLABEL_API_SIDECAR` points to one. `run-web.ps1` prefers repo `.venv`, runs
 `uv sync` if missing, and stops a background API in `-Dev` mode via `finally`.
 
-> **Current status (verified):** per-launch token auth, dynamic loopback port selection,
-> `get_api_config`, CORS allow-listing, repeat-aware batch/carry, undo/redo history and the
-> guidance/export-summary endpoints are implemented. The standalone sidecar and NSIS installer
-> were rebuilt from current sources. Launching `src-tauri\target\release\lumbarlabel.exe` with a
-> temp data root started the bundled sidecar on `127.0.0.1:8765`; `/api/health` returned 200 and
-> unauthenticated `/api/subjects` returned 401. The rebuilt sidecar was also smoke-tested with token
-> auth for repeat-scoped frames and export summary. Frontend/backend tests: 95 frontend + 163 Python.
+> 验证状态与测试数量不写入本开发文档；发布前请以仓库测试与构建结果为准。
 
 ## Security and known limitations
 
@@ -159,7 +153,7 @@ Python unless `LUMBARLABEL_API_SIDECAR` points to one. `run-web.ps1` prefers rep
 - The app never reuses an existing server: if `8765` is busy it launches on `8766+` (or an
   ephemeral port) and never stops a server it did not spawn. Stale servers from older builds must
   be stopped manually (`taskkill /PID <pid> /T /F`).
-- No image files are written by the shell; persistence goes through the Python API store rules.
+- Source images are never modified; annotation persistence goes through the Python API store rules. MCP render previews are written only to the system temp directory and pruned automatically.
 
 ## Troubleshooting
 
@@ -177,7 +171,7 @@ Python unless `LUMBARLABEL_API_SIDECAR` points to one. `run-web.ps1` prefers rep
 | `401 unauthorized` / frontend can't call API | Frontend must fetch `get_api_config` and send `X-LumbarLabel-Token` (or `?token=`) on every `/api/*` request except `/api/health`; ensure the sidecar/installer were rebuilt after backend changes. In browser mode set `LUMBARLABEL_API_TOKEN` consistently for server + client. If the token is unset, auth is disabled for local development. |
 | Port `8765` already in use | Expected if another app/dev server owns it: the launcher probes and picks `8766+` or an ephemeral port, and the frontend uses the returned `api_base`. Nothing to fix; check logs for the chosen port. |
 | Wrong data root in app | The app always launches its own sidecar (no reuse); verify `LUMBARLABEL_DATA_ROOT` in the environment and restart. |
-| Vite dev server port mismatch | `devUrl` is fixed at `http://localhost:5173` (`strictPort: true`); avoid running two dev servers. |
+| Vite dev server port mismatch | `devUrl` is fixed at `http://localhost:5173` (`strictPort: true`); `run-web.ps1 -Dev -Port <n>` passes the API port to Vite via `LUMBARLABEL_API_PORT`. Avoid running two dev servers. |
 | `scripts/build_sidecar.ps1` fails: `uv not found` | Install uv, run `uv sync --dev` at repo root (PyInstaller is a dev dependency). |
 | PowerShell execution policy blocks scripts | `powershell -ExecutionPolicy Bypass -File .\scripts\build_sidecar.ps1` (or `Set-ExecutionPolicy -Scope Process Bypass`). |
 | `tauri.conf.json` icon errors | Ensure `src-tauri/icons/` contains `32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.png`, `icon.ico` (RGBA). |

@@ -257,28 +257,10 @@ export function transformTemplateGeometry(
   };
 }
 
-/** Transform endplate arc points for a candidate template. */
-export function transformEndplate(
-  template: Pick<TemplateVariant, 'centroid' | 'endplate'>,
-  transform: Transform,
-): Point[] {
-  return similarityApply(
-    template.endplate?.arc_points ?? [],
-    template.centroid,
-    [transform.cx, transform.cy],
-    transform.lam,
-    transform.phi_deg,
-  );
-}
-
 export function fmtSigned(value: number, digits = 1): string {
   const rounded = Number(value.toFixed(digits));
   const sign = rounded > 0 ? '+' : '';
   return `${sign}${rounded.toFixed(digits)}`;
-}
-
-export function fmtLambda(value: number): string {
-  return `×${Number(value).toFixed(3)}`;
 }
 
 // ---------------------------------------------------------------------------

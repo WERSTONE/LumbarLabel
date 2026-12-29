@@ -29,10 +29,6 @@ class Session:
     def subject_name(self) -> str:
         return self.root.name
 
-    @property
-    def storage_dir(self) -> Path:
-        return self.store.anno_dir
-
     def series_meta_for(self, series: str) -> SeriesMeta:
         if series not in self.series_meta:
             self.series_meta[series] = SeriesMeta(series=series)

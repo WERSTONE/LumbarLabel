@@ -16,9 +16,9 @@ jobs:
           enable-cache: true
           python-version: "3.11"
       - name: Install Python dependencies
-        run: uv sync --extra mcp --dev
+        run: uv sync --dev
       - name: Run pytest
-        run: uv run pytest -q
+        run: uv run pytest
 
   frontend:
     runs-on: ubuntu-latest
@@ -50,5 +50,10 @@ jobs:
         run: |
           npm ci --prefix frontend
           npm --prefix frontend run build
+      - name: Create sidecar placeholder for cargo check
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path src-tauri/bin | Out-Null
+          New-Item -ItemType File -Force -Path src-tauri/bin/lumbarlabel-api.exe | Out-Null
       - name: Cargo check
         run: cargo check --manifest-path src-tauri/Cargo.toml

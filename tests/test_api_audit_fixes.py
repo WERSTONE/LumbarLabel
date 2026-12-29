@@ -302,9 +302,17 @@ def test_review_queue_global_series_repeat_pagination(api):
     filtered = client.get("/api/review/queue", {"subject": "0001", "series": "high"}).json()
     assert filtered["items"] == []
     assert filtered["total"] == 0
-    assert filtered["counts"]["all"] == 3
+    assert filtered["counts"] == {
+        "all": 0,
+        "ai_drafts": 0,
+        "manual_drafts": 0,
+        "missing_drafts": 0,
+        "frames": 0,
+    }
     low_only = client.get("/api/review/queue", {"subject": "0001", "series": "low"}).json()
     assert low_only["total"] == 3
+    assert low_only["counts"]["all"] == 3
+    assert low_only["counts"]["frames"] == 2
 
     # Pagination with offset/limit and total/truncated.
     page1 = client.get("/api/review/queue", {"subject": "0001", "limit": 2, "offset": 0}).json()
@@ -529,6 +537,12 @@ def test_repeats_endpoint_lists_subject_wide_repeat_ids_across_frames(api):
     )
     assert on_empty_frame.status == 200
     assert on_empty_frame.json()["repeat_ids"] == ["R2"]
+    ctx_empty = client.get(
+        "/api/context",
+        {"subject": "0001", "series": "low", "frame": "f0002.jpg"},
+    )
+    assert ctx_empty.status == 200
+    assert ctx_empty.json()["repeat_ids"] == ["R2"]
 
     on_other_series = client.get(
         "/api/repeats",

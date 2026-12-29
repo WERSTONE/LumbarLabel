@@ -1,108 +1,139 @@
 # LumbarLabel
 
-LumbarLabel 用于腰椎侧位 X 线片的模板化标注、人工复核与多模态 LLM 多轮辅助标注。当前主界面为 **Tauri v2 + React/TypeScript + Python API sidecar**，核心算法、存储、几何、MCP 与盲测逻辑共用 `src/lumbarlabel/core/`。
+LumbarLabel 是面向腰椎侧位 X 线片的桌面标注与复核工具：支持模板化椎体标注、人工确认与 QC、盲标重复性、批量导出，以及可选的多模态 LLM 辅助标注（内置助手与 MCP）。桌面端采用 **Tauri v2 + React/TypeScript**，本地 Python API sidecar 负责几何、存储、导出与模型调用。
 
-## 功能
+## 主要功能
 
-- 对象 / 序列（高剂量、低剂量、其他）/ 帧导航与状态（未标注、部分、草稿、已确认）
-- 增强显示、缩放/平移/适合窗口，轮廓、质心、方向箭头与读数叠加
-- 模板创建与编辑：多边形轮廓、顶点拖动、Alt 插入/删除顶点、上终板两端点定向、短/长弧切换、多模板变体
-- 标注放置/移动/旋转/缩放；支持标准参数及 bbox / quad / endplate_points 自动反推
-- 完整缺失与仅方向缺失、原因/备注、恢复；草稿与确认流程；已确认记录保护（含删除需显式确认）
-- 批量应用/沿用上一帧（锚点插值）、动作分支管理、QC 可疑帧检查、CSV / LabelMe / 分支 ZIP 导出
-- 当前会话撤销/重做（标注、模板、分支、盲标副本删除）；低剂量图像处理切换（增强/去噪/时域平均/原图）；胶片可折叠
-- 读图与复核辅助：洋葱皮（上一帧轮廓，盲标作用域隔离）、边缘贴合建议（只读提示，需按 A/点击应用）、侧栏 AI 草稿筛选与计数
-- 批量应用支持“全部已有模板”并以单次撤销回滚；导出前显示 confirmed/draft/AI 草稿质控摘要，支持仅导出已确认记录
-- 盲标重复性：副本切换/删除、当前帧对比、全对象重复性汇总；块状态/计数与上下文均按 repeat 作用域读取
-- MCP/LLM 辅助标注：视觉工作台、候选 sweep、链式初值、网格定位、草稿保存；可视化工具可按显式 `repeat` 盲标隔离或传统主标注模式运行；外部写入与撤销/重做具备外部修改检测（冲突返回 409）
-- 内置视觉助手：检查器“助手”页按任务发起（当前椎体/当前帧标注、当前帧复核、批量跟踪后续帧），OpenAI 兼容端点，只写草稿、单次运行/整批可整体撤销、运行预览与结果定位；批量结果按帧分组、跟踪前显示目标帧与待标注/跳过摘要；设置页支持服务预设、测试连接与测试图像/工具调用
-- 待复核队列：标题栏入口与角标汇总全项目未确认草稿（AI/人工/缺失），支持对象/序列/类型筛选、分页加载、跳转、接受与拒绝；QC 支持按序列/类型筛选并可按盲标副本扫描；盲标下队列/QC/Agent/导出均按副本隔离或禁用主标注入口；批量跟踪启动前显示目标帧数、待标注数与跳过数；盲标状态下切换对象/序列前确认并保留盲标记录
-- 确认整帧前显示草稿摘要确认（含 AI 标记）；显示偏好持久化；标题栏设置入口（Ctrl/⌘ + ,）
+- **标注工作流**：对象、序列、帧浏览与状态管理；模板创建/编辑/多来源变体；放置、移动、旋转、缩放、边缘贴合建议；草稿保存、人工确认、删除、整椎/方向缺失、撤销/重做。
+- **影像查看**：缩放/平移、适合窗口、1:1、反色、十字参考线、洋葱皮、轮廓标签密度，以及低剂量增强/去噪/时域平均预设。
+- **复核与质控**：可疑帧检查（QC，可按序列筛选）、待复核队列（全项目游标/分页、对象/序列/类型筛选、跳转、接受/拒绝）、确认整帧前草稿摘要。
+- **盲标与重复性**：盲标副本创建/切换/删除、当前帧对比、全对象重复性汇总；副本数据与主标注隔离，盲标下禁止修改共享模板与导出主标注。
+- **导出**：CSV、LabelMe、动作分支与全部结果 ZIP；支持“仅导出已确认记录”。导出只统计/包含主标注；全部结果包含 `summary.json`，LabelMe 使用相对路径；也可用命令行批量导出（见下）。
+- **内置助手与 MCP**：内置助手按任务生成草稿（当前椎体/当前帧标注、只读复核、批量跟踪后续帧），支持 OpenAI 兼容服务、能力测试、运行预览与分组撤销；MCP 暴露完整的视觉标注工具，所有写入只生成 draft，由人工确认。
 
 ## 架构
 
 ```text
 frontend/                 React 19 + TypeScript + Vite（macOS 风格深色界面）
-        │  HTTP JSON / 图像（127.0.0.1:8765）
+        │  HTTP JSON / 图像（loopback；默认 8765，桌面模式动态端口）
         ▼
-src/lumbarlabel/api/      Python 标准库 HTTP sidecar（复用 core）
+src/lumbarlabel/api/      本地 Python API sidecar（标准库 HTTP，复用 core）
+src/lumbarlabel/core/     几何、模板、Session/Store、导出、QC、跟踪、盲标、MCP ops、内置助手
         ▲
-src/lumbarlabel/core/     几何、模板、Session、Store、导出、QC、跟踪、盲测
-        ▲
-src-tauri/                Tauri v2 外壳：启动/清理 Python sidecar，打包前端与 sidecar
+src-tauri/                Tauri v2 外壳：启动/清理 sidecar、加载前端并打包
 ```
 
-- `src/lumbarlabel/mcp_server.py` + `core/mcp_ops.py`：stdio MCP 工具与视觉标注流程
-- `scripts/`：sidecar 构建、跟踪评测、多轮盲测；`tests/`：pytest（核心、API、MCP、安全、导出等）
+- `sidecar` 指随桌面应用启动的本地 Python API 进程；仅绑定 `127.0.0.1`，桌面模式每次启动生成随机 token 与端口，不复用已有服务。
+- 前端源码按 `components/`、`hooks/appState/`、`styles/`、`api/types/` 分域组织；后端 API、MCP 与助手均按职责拆分模块，旧导入入口保留兼容门面。
 
 ## 快速开始
 
-需要 Python 3.11（由 uv 管理）与 Node.js 20+；桌面模式另需 Rust stable、VS Build Tools 2022（MSVC C++）与 WebView2。当前主要验证环境为 Windows x64。
+环境要求：Python 3.11（使用 uv）、Node.js 20+。桌面开发/打包还需要 Rust stable、VS Build Tools 2022（C++）与 WebView2。
 
 ```powershell
 uv sync --dev
 
-# 浏览器模式：Python API + 构建后的 React 前端（http://127.0.0.1:8765/）
+# 浏览器模式：Python API + 构建后的前端（http://127.0.0.1:8765/）
 .\run-web.ps1
 
-# Tauri 桌面模式（开发）
+# Tauri 桌面开发模式
 .\run-tauri.ps1
 ```
 
-数据根目录默认 `D:/lumber/data/raw`，可用 `-DataRoot` / `LUMBARLABEL_DATA_ROOT` 指定。`run-web.ps1` 支持 `-Dev`（Vite 5173）、`-Build`、`-Port`、`-NoBrowser`；Tauri 与 `run-web.ps1` 默认使用仓库 `.venv`，缺失时自动执行 `uv sync`。详见 [`docs/tauri_setup.md`](docs/tauri_setup.md)。
+`run-web.ps1` 支持 `-Dev`（Vite 5173）、`-Build`、`-Port`、`-NoBrowser`、`-DataRoot`；`-Dev` 会把 `-Port` 传给 Vite 代理。`run-tauri.ps1` 支持 `-DataRoot`、`-Python`、`-NoInstall`。开发脚本会优先使用仓库 `.venv` 和 `frontend/node_modules`，缺失时自动准备。
 
-## 打包 Windows 安装包
+## 数据目录与存储
+
+数据根目录下按 `<对象>/<序列>/<图像文件>` 组织；支持的图像格式为 `.jpg/.jpeg/.png/.bmp/.tif/.tiff/.webp`。标注写入每个对象下的 `.anno/`：
+
+```text
+<data-root>/<subject>/<series>/<image>
+<data-root>/<subject>/.anno/templates.json          模板与变体
+<data-root>/<subject>/.anno/frames/<series>__<stem>.json   主标注
+<data-root>/<subject>/.anno/repeats/...             盲标副本
+```
+
+- 原始图像不会被修改；写入采用临时文件替换、备份与损坏 JSON 隔离。
+- 盲标 ID 允许 `[A-Za-z0-9._-]{1,64}`。
+- **数据根目录解析**：`LUMBARLABEL_DATA_ROOT` → Python/脚本默认 `D:/lumber/data/raw`（存在时）→ 当前工作目录（仅 Python 默认）；Tauri 桌面模式默认固定为 `D:/lumber/data/raw`，安装版请通过环境变量 `LUMBARLABEL_DATA_ROOT` 指定实际数据目录。`run-web.ps1` 可用 `-DataRoot` 覆盖。
+- 同一序列内避免使用同名不同扩展名的图像（当前按 `<series>__<stem>` 作为标注键）。
+
+## 安装与打包
 
 ```powershell
-# 1. 构建独立 Python API sidecar（PyInstaller onefile）
+# 1. 构建并验证独立 sidecar（PyInstaller onefile）
 .\scripts\build_sidecar.ps1
 
-# 2. 构建前端 + Tauri release + NSIS 安装包
+# 2. 构建前端、Tauri release 与 NSIS 安装包
 cd src-tauri
 ..\frontend\node_modules\.bin\tauri.cmd build --bundles nsis
 ```
 
 产物：
 
-- `src-tauri\bin\lumbarlabel-api.exe`（独立 sidecar，不依赖目标机 Python）
-- `src-tauri\target\release\lumbarlabel.exe`
-- `src-tauri\target\release\bundle\nsis\LumbarLabel_0.1.0_x64-setup.exe`
+| 产物 | 路径 |
+| --- | --- |
+| 独立 sidecar | `src-tauri\bin\lumbarlabel-api.exe` |
+| Release 主程序 | `src-tauri\target\release\lumbarlabel.exe` |
+| Windows 安装包 | `src-tauri\target\release\bundle\nsis\LumbarLabel_0.1.0_x64-setup.exe` |
 
-打包应用优先启动内置 sidecar，开发模式回退到 `.venv` Python；可用 `LUMBARLABEL_API_SIDECAR` 显式指定 sidecar。安装包未做 Authenticode 签名。
+- 安装包为当前用户安装，包含 `lumbarlabel.exe`、`lumbarlabel-api.exe` 与卸载程序；安装版无需 Python。
+- 安装版优先启动内置 sidecar；开发模式回退到 `.venv` Python。可用 `LUMBARLABEL_API_SIDECAR` 显式指定 sidecar。
+- 当前安装包未做 Authenticode 代码签名，Windows SmartScreen 可能提示；仅提供 Windows x64 构建。
 
-## 测试
+## 导出
+
+界面标题栏导出入口提供：测量表 CSV、LabelMe JSON、动作分支 CSV、全部结果 ZIP；ZIP 均包含对应 CSV/JSON，全部结果另含 `summary.json`（帧/测量/缺失/分支统计）。开启“仅导出已确认记录”后会排除草稿、AI 草稿与 AI 缺失草稿，并跳过无已确认记录的帧。盲标模式下禁止导出主标注；所有导出仅针对主标注，不含盲标副本与助手运行记录。
+
+命令行批量导出（暂不支持 `confirmed_only`）：
 
 ```powershell
-uv run pytest -q
+uv run python -m lumbarlabel export D:/data/objects/0001 --out D:/tmp/export --format all
+```
+
+## 内置助手（Agent）
+
+在标题栏设置（`Ctrl/⌘ + ,`）→ 助手 中配置服务预设、Base URL、模型、API Key、最大步骤，并可“测试连接”“测试图像与工具”。设置页支持 OpenAI 兼容协议及 OpenAI / BigModel / DashScope / Ollama 本地预设；切换 Base URL 会清空旧 Key，错误信息会脱敏 Key。
+
+也可用环境变量配置（优先于界面配置）：`LUMBARLABEL_AGENT_ENABLED`、`LUMBARLABEL_AGENT_BASE_URL`、`LUMBARLABEL_AGENT_MODEL`、`LUMBARLABEL_AGENT_API_KEY`、`LUMBARLABEL_AGENT_MAX_STEPS`、`LUMBARLABEL_AGENT_TIMEOUT_S`、`LUMBARLABEL_CONFIG_DIR`。助手写入永远为 draft，不自动确认；详细任务、API 与安全边界见 [`docs/agent.md`](docs/agent.md)。
+
+真实模型验证脚本（使用临时合成数据，需要配置端点/模型/Key）：
+
+```powershell
+uv run python scripts/validate_agent_real.py --base-url https://api.openai.com/v1 --model <vision-model> --frames 2
+```
+
+## MCP
+
+```powershell
+$env:LUMBARLABEL_DATA_ROOT = "D:\lumber\data\raw"
+uv run python -m lumbarlabel.mcp_server
+```
+
+默认使用 stdio，不开放端口。工具支持四种候选模式、渲染工作台、批量草稿保存与可选的显式 `repeat` 盲标作用域；无 `repeat` 调用保持主标注兼容语义。工具清单、候选格式与安全约束见 [`docs/mcp.md`](docs/mcp.md)。
+
+## 测试与 CI
+
+```powershell
+uv run pytest
 npm --prefix frontend run test
 npm --prefix frontend run build
 ```
 
-## MCP / LLM 辅助标注
+GitHub Actions 配置见 `.github/workflows/ci.yml`（Python / 前端 / Tauri `cargo check`）。
 
-```powershell
-$env:LUMBARLABEL_DATA_ROOT = "D:\lumber\data\raw"
-uv run python -m lumbarlabel.mcp_server   # 默认 stdio，不开放端口
-```
+## 文档
 
-- 工具表、候选模式与安全约束：[`docs/mcp.md`](docs/mcp.md)
-- 完整多轮流程、分椎体解剖示例与检查清单由 `get_annotation_guide()` 提供；所有写入只生成 **draft**，由人工确认
-- 多轮提示词对照报告：[`scripts/llm_visual_multiturn_eval_report.md`](scripts/llm_visual_multiturn_eval_report.md)（结果 JSON：`scripts/llm_visual_multiturn_eval_results.json`）
-  - 结论摘要：改进 guide 改善层级锚定与 S1 弃权，但单帧视觉定位/终板角度仍不可靠；`edge_score` 不能作为自动验收门槛
-
-## 相关文档
-
-- [`docs/tauri_setup.md`](docs/tauri_setup.md) — 开发环境、运行、sidecar/安装包构建与故障排查
-- [`docs/tauri_migration.md`](docs/tauri_migration.md) — 架构与本地 API 契约
-- [`docs/mcp.md`](docs/mcp.md) — MCP 工具与多轮标注参考
-- [`docs/agent.md`](docs/agent.md) — 内置视觉助手配置、安全边界、API 与前端交互
+- [`docs/agent.md`](docs/agent.md) — 内置助手配置、任务、安全边界与 API
+- [`docs/mcp.md`](docs/mcp.md) — MCP 工具、候选模式与使用流程
+- [`docs/tauri_setup.md`](docs/tauri_setup.md) — 桌面构建、打包、运行与故障排查（英文开发参考）
+- [`docs/tauri_migration.md`](docs/tauri_migration.md) — 架构与本地 API 契约（英文开发参考）
 
 ## 已知限制
 
-- API sidecar 仅监听 loopback；每次启动生成随机 token，前端经 Tauri `get_api_config` 获取动态端口与 token，`/api/health` 保持开放，CORS 仅允许 loopback/Tauri 来源。浏览器模式 `run-web.ps1` 默认无 token，除非手动设置 `LUMBARLABEL_API_TOKEN`。
-- NSIS 安装包未做代码签名；目前仅验证 Windows x64
-- PyInstaller onefile sidecar 首次启动解压约 2–3 秒（健康检查等待最长 25s）
-- 盲测覆盖单模型/少量帧，不能外推跨对象准确率；多对象/多姿势评测仍待补充
-- 撤销/重做历史保存在 API sidecar 内存（每对象最近 30 次修改），重启 sidecar 后清空；只能撤销通过 sidecar 执行的修改，外部 MCP 写入不进入撤销栈
-- 跨平台 macOS/Linux 的 Tauri 构建与系统材质尚未实机验证
-- 内置助手当前只支持 OpenAI 兼容接口；设置页保存的 API Key 存于本地配置文件（优先建议用环境变量），尚未接入系统凭据存储；运行记录/预览仅保存在 sidecar 内存中，重启后清空；切换 Base URL 时会清除旧 Key（重新输入后才能用于新端点）
+- 仅验证 Windows x64；macOS/Linux 需各自构建 sidecar 与对应打包目标。
+- API 仅监听 loopback；桌面模式依赖每次启动随机 token，浏览器模式仅在手动设置 `LUMBARLABEL_API_TOKEN` 时启用 token。
+- 撤销/重做历史保存在 sidecar 内存中（每对象最近 30 次修改），重启后清空；外部 MCP 写入不进入撤销栈，检测到外部文件修改时返回 409。
+- 盲标副本的模板为对象级共享，盲标模式下禁止修改模板；导出与队列统计不包含盲标副本数据。
+- 内置助手只支持 OpenAI 兼容端点；API Key 默认保存在本地配置文件（建议使用环境变量），尚未接入系统凭据存储；任务、预览与最近运行仅保存在 sidecar 内存中。
+- 多轮视觉评测仅覆盖历史单模型/少量帧样本，不能外推跨对象准确率；`edge_score` 与跟踪置信度仅作辅助，不作为自动验收门槛。

@@ -53,6 +53,11 @@ def propose_chain_from_seed(
     entry = _resolve_series(root, series)
     image_path = _resolve_frame(entry, frame)
     session = Session(root)
+    if isinstance(candidate, dict):
+        if template_version is None:
+            template_version = candidate.get("template_version")
+        if template_source is None:
+            template_source = candidate.get("template_source")
     seed_template = _pick_template(
         session, vertebra, template_version, template_source
     )

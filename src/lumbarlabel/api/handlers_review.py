@@ -184,13 +184,6 @@ def _review_queue_payload(
         )
         response_subject = None
 
-    counts = {
-        "all": 0,
-        "ai_drafts": 0,
-        "manual_drafts": 0,
-        "missing_drafts": 0,
-        "frames": 0,
-    }
     all_items: list[dict[str, Any]] = []
     for root in roots:
         store = SubjectStore(root)
@@ -199,18 +192,8 @@ def _review_queue_payload(
                 frame_items = _review_queue_item_records(
                     root, store, series, image, repeat
                 )
-                if not frame_items:
-                    continue
-                counts["frames"] += 1
-                for item in frame_items:
-                    counts["all"] += 1
-                    if item["ai"]:
-                        counts["ai_drafts"] += 1
-                    else:
-                        counts["manual_drafts"] += 1
-                    if item["record_type"] == "missing":
-                        counts["missing_drafts"] += 1
-                all_items.extend(frame_items)
+                if frame_items:
+                    all_items.extend(frame_items)
 
     if series_filter:
         filtered_items = [
@@ -218,6 +201,20 @@ def _review_queue_payload(
         ]
     else:
         filtered_items = all_items
+    counts = {
+        "all": len(filtered_items),
+        "ai_drafts": sum(1 for item in filtered_items if item["ai"]),
+        "manual_drafts": sum(1 for item in filtered_items if not item["ai"]),
+        "missing_drafts": sum(
+            1 for item in filtered_items if item["record_type"] == "missing"
+        ),
+        "frames": len(
+            {
+                (item["subject"], item["series"], item["frame"])
+                for item in filtered_items
+            }
+        ),
+    }
     total = len(filtered_items)
     page = filtered_items[offset : offset + limit]
     return {

@@ -29,10 +29,14 @@ src-tauri/ (Tauri v2 shell: serves frontend/dist, spawns/cleans sidecar)
 python -m lumbarlabel.api --host 127.0.0.1 --port 8765 --data-root <dir> [--static frontend/dist]
 ```
 
-With `--static`, the server serves `frontend/dist` and SPA fallback at `/`. Data root defaults to
-`LUMBARLABEL_DATA_ROOT`, else `D:/lumber/data/raw` when present. Subjects must reside under the
-data root unless `LUMBARLABEL_ALLOW_ANY_PATH=1`. No image files are written; persistence goes
-through `Session` / `SubjectStore` under `.anno/`.
+With `--static`, the server serves `frontend/dist` and SPA fallback at `/`. Data root lookup for
+the Python API is `LUMBARLABEL_DATA_ROOT` → `D:/lumber/data/raw` when present → current working
+directory for direct Python/MCP usage; `run-web.ps1` defaults to `D:/lumber/data/raw` unless
+`-DataRoot`/env is given; the Tauri shell defaults to `D:/lumber/data/raw` and can be overridden
+with `LUMBARLABEL_DATA_ROOT`. Subjects must reside under the data root unless
+`LUMBARLABEL_ALLOW_ANY_PATH=1`. Source images are never modified; annotation persistence goes
+through `Session` / `SubjectStore` under `.anno/`. MCP render previews live in the system temp
+directory (`lumbarlabel_mcp`, auto-pruned), and exports generate temporary/output ZIP files.
 
 ## HTTP API contract
 
@@ -40,8 +44,8 @@ All endpoints are under `/api`. When token auth is enabled, send `X-LumbarLabel-
 `?token=`) except for `/api/health`. `context`, `image`, `measurements/save|confirm|delete`,
 `measurements/batch_apply`, `measurements/carry`, `missing`, and `missing/clear` accept optional
 `repeat=<id>` for blind repeat copies (uses `Session.open_repeat`; context returns
-`active_repeat` and `repeat_ids`). Mutating endpoints return updated `frame_detail` where
-applicable.
+`active_repeat` and object-wide `repeat_ids`). Mutating endpoints return updated `frame_detail`
+where applicable.
 
 ### GET
 
@@ -57,9 +61,9 @@ applicable.
 | `/api/branches?subject=&series=` | Series action branches |
 | `/api/qc?subject=&series=&repeat=&limit=` | QC issues from `scan_subject_qc` (`limit` 1–5000, default 1000; repeat scope scans repeat frames only); response `{subject, count, total, truncated, issues}` |
 | `/api/export/summary?subject=` | Read-only preflight counts for frames/measurements/missing, confirmed vs draft and AI draft counts (primary annotations only) |
-| `/api/review/queue?subject=&repeat=&series=&limit=&offset=` | Pending draft queue; `subject` omitted = global across subjects (items carry `subject`), `repeat` requires `subject` and scans only that repeat; `limit` 1–2000 default 500, `offset` >= 0; response has `counts`, sorted `items`, `offset`, `total`, `truncated` |
+| `/api/review/queue?subject=&repeat=&series=&limit=&offset=` | Pending draft queue; `subject` omitted = global across subjects (items carry `subject`), `repeat` requires `subject` and scans only that repeat; `limit` 1–2000 default 500, `offset` >= 0; `counts` reflect the current subject/repeat + series filter; response has `items`, `offset`, `total`, `truncated` |
 | `/api/export?subject=&format=csv\|labelme\|branches\|all&confirmed_only=0\|1` | ZIP download (`Export`/`LabelMe`/branch files); `confirmed_only=1` excludes draft/AI records and skips frames with no confirmed records; `format=all` includes `summary.json`; LabelMe `imagePath` is relative POSIX path; `frame_index` falls back to 1-based series order |
-| `/api/repeats?subject=&series=&frame=` | Object-wide repeat IDs (any frame in subject; series/frame kept for compatibility) |
+| `/api/repeats?subject=&series=&frame=` | Object-wide repeat IDs across all frames of the subject; `series` and `frame` remain required for compatibility but do not limit the list |
 | `/api/repeats/compare?subject=&series=&frame=&repeat=` | Frame comparison primary vs repeat; object-level repeat with no file on this frame compares as empty copy |
 | `/api/repeats/aggregate?subject=` | Subject repeatability aggregate |
 | `/api/history?subject=` | Undo/redo availability and labels for the subject (sidecar session history); undo/redo return 409 if files changed externally since the snapshot |
@@ -107,8 +111,7 @@ applicable.
   `template_version` + `template_source`.
 - Confirmed annotations are protected; `overwrite_confirmed: true` is required to overwrite,
   update, replace, or delete any confirmed measurement/missing record. MCP/Agent writes are
-  always `source="llm"` or `source="llm:repeat"` and `review_state="draft"`; only human/Web confirm
-  promotes them.
+  always `source="llm"` and `review_state="draft"`; only human/Web confirm promotes them.
 - Blind/repeat isolation is enforced end-to-end: `/api/frames`, `/api/context`, onion skin, writes,
   review queue, QC, Agent tool allowlist/preflight, and MCP tools with explicit `repeat` read/write
   only that repeat and never fall back to primary annotations. Frontend disables main export and

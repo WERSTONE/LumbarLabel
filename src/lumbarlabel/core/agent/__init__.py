@@ -16,8 +16,6 @@ all existing module-level names remain importable from ``lumbarlabel.core.agent`
 """
 from __future__ import annotations
 
-import logging
-
 from .config import (
     DEFAULT_BASE_URL,
     DEFAULT_MAX_STEPS,
@@ -64,8 +62,6 @@ from .tools import (
     _tool,
     _tool_event_detail,
 )
-
-logger = logging.getLogger("lumbarlabel.agent")
 
 __all__ = [
     "AgentConfig",

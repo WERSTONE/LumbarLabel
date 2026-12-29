@@ -32,10 +32,6 @@ def _gradients(gray: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return gx, gy, magnitude
 
 
-def gradient_magnitude(gray: np.ndarray) -> np.ndarray:
-    return _gradients(gray)[2]
-
-
 def edge_score(gray: np.ndarray, contour) -> float:
     """0..1 alignment of contour samples with image gradient normals."""
     points = _closed_points(contour)

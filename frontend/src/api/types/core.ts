@@ -3,7 +3,6 @@ export type Vertebra = (typeof VERTEBRAE)[number];
 
 export type FrameStatus = 'none' | 'partial' | 'draft' | 'confirmed';
 export type ReviewState = 'draft' | 'confirmed';
-export type VisibilityStatus = 'measured' | 'missing' | 'not_attempted';
 export type Point = [number, number];
 
 export interface HealthResponse {

@@ -123,15 +123,6 @@ class SeriesMeta:
                 matches.append(branch)
         return matches
 
-    def branch_at(
-        self,
-        frame_stem: str,
-        index: int = 0,
-        order: Mapping[str, int] | None = None,
-    ) -> Branch | None:
-        matches = self.branches_for(frame_stem, order=order)
-        return matches[index] if 0 <= index < len(matches) else None
-
 
 def alpha_for_frame(frame) -> float | None:
     """L1-minus-S1 upper-endplate direction difference, if both are measured."""

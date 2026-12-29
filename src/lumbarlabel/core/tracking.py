@@ -47,7 +47,6 @@ def _bilinear(image: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
 def _contour_mask(shape: tuple[int, int], contour: np.ndarray, bbox) -> np.ndarray:
     h, w = shape
     x0, y0, x1, y1 = bbox
-    local = np.zeros((h, w), dtype=np.uint8)
     img = Image.new("L", (w, h), 0)
     pts = [(float(p[0] - x0), float(p[1] - y0)) for p in contour]
     ImageDraw.Draw(img).polygon(pts, fill=255)

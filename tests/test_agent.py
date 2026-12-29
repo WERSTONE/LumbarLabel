@@ -1285,3 +1285,55 @@ def test_agent_step_limit_flag_only_set_when_steps_actually_exhausted(agent_api)
     assert done2["step"] == 2
     assert done2["step_limit_reached"] is True
     assert any("达到最大步骤上限" in w for w in done2["result"]["warnings"])
+
+
+def test_agent_cancel_queued_job_stays_cancelled_and_terminal_cancel_is_noop(agent_api):
+    from lumbarlabel.core.agent import AgentJob
+
+    client = agent_api["client"]
+    _configure(client)
+    manager = agent_api["state"].agent_manager
+    config = manager.config()
+    job = AgentJob(
+        id="queued-cancel-test",
+        subject="0001",
+        series="高剂量X线",
+        frame="R01.jpg",
+        repeat=None,
+        task="review",
+        vertebra=None,
+        created_at=time.time(),
+        max_steps=4,
+    )
+    with manager._jobs_lock:
+        manager._jobs[job.id] = job
+    # Cancel while queued, then run the worker body; finally must not turn it
+    # into a completed job.
+    snap = manager.cancel_job(job.id)
+    assert snap is not None and snap["status"] == "cancelled"
+    manager._run_job(job, config)
+    done = manager.get_job(job.id)
+    assert done is not None
+    assert done["status"] == "cancelled"
+    assert done["error"] == "已取消"
+
+    # Cancelling an already completed job is an idempotent no-op.
+    terminal = AgentJob(
+        id="completed-cancel-test",
+        subject="0001",
+        series="高剂量X线",
+        frame="R01.jpg",
+        repeat=None,
+        task="review",
+        vertebra=None,
+        created_at=time.time(),
+        max_steps=4,
+        status="completed",
+        finished_at=time.time(),
+    )
+    with manager._jobs_lock:
+        manager._jobs[terminal.id] = terminal
+    terminal_snap = manager.cancel_job(terminal.id)
+    assert terminal_snap is not None
+    assert terminal_snap["status"] == "completed"
+    assert terminal_snap["cancel_requested"] is False

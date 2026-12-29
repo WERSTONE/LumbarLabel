@@ -83,14 +83,6 @@ class AgentToolbox:
     def _frame_scoped_data_root(self) -> str:
         return self.data_root
 
-    def _capture_before(self, path: Path) -> None:
-        if path in self.history_before:
-            return
-        try:
-            self.history_before[path] = path.read_bytes() if path.exists() else None
-        except OSError:
-            self.history_before[path] = None
-
     def _write_target_path(self) -> Path:
         session = Session(self.root)
         if self.repeat:
@@ -325,6 +317,7 @@ class AgentToolbox:
             auto_crop=bool(args.get("auto_crop", False)),
             output_path=str(path),
             data_root=self._frame_scoped_data_root(),
+            repeat=self.repeat,
         )
         return self._image_result(meta, path)
 
@@ -360,6 +353,7 @@ class AgentToolbox:
             max_size=768,
             output_path=str(path),
             data_root=self._frame_scoped_data_root(),
+            repeat=self.repeat,
         )
         return self._image_result(meta, path)
 

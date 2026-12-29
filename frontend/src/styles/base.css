@@ -1,12 +1,9 @@
 :root {
   color-scheme: dark;
   --bg: #161617;
-  --bg-deep: #0f1011;
   --bg-canvas: #0b0c0d;
   --panel: rgba(28, 28, 30, 0.82);
   --panel-solid: #1c1c1e;
-  --card: #1f1f22;
-  --card-elev: #262629;
   --elev: #303033;
   --hover: #3a3a3d;
   --border: rgba(255, 255, 255, 0.11);
@@ -19,15 +16,11 @@
   --accent-hover: #409cff;
   --accent-soft: rgba(10, 132, 255, 0.17);
   --green: #30d158;
-  --cyan: #64d2ff;
   --yellow: #ffd60a;
   --orange: #ff9f0a;
   --red: #ff453a;
-  --pink: #ff375f;
-  --purple: #bf5af2;
   --radius-card: 12px;
   --radius-control: 8px;
-  --radius-sm: 6px;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
     "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
