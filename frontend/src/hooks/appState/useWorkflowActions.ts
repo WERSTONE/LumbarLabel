@@ -53,6 +53,7 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
   const {
     candidateRef, templateDraftRef, busyRef, subjectRef, seriesRef, frameRef,
     framesRef, contextRef, selectedRef, activeRepeatRef, repeatIdsRef, branchesRef,
+    subjectTokenRef, framesTokenRef, contextTokenRef,
     setSubject, setSeriesList, setSeries, setFrames, setFrame, setContext, setContextError,
     setFramesLoading, setFramesError,
     showToast, beginBusy, endBusy, applyCandidate, applyTemplateDraft,
@@ -603,55 +604,59 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
         const currentSubject = subjectRef.current;
         if (!currentSubject) return;
         const targetSubject = target.subject ?? currentSubject;
-        let subjectName = currentSubject;
-        if (targetSubject !== currentSubject) {
-          const seriesResponse = await fetchSeries(targetSubject);
-          setSeriesList(normalizeSeriesList(seriesResponse.series));
-          subjectRef.current = targetSubject;
-          setSubject(targetSubject);
-          subjectName = targetSubject;
-          framesRef.current = [];
-          setFrames([]);
-          contextRef.current = null;
-          setContext(null);
-          setContextError(null);
-          selectedRef.current = null;
-          setSelection(null);
-        }
+        const targetRepeat = target.repeat ?? null;
         const targetSeries = target.series || seriesRef.current;
         if (!targetSeries) return;
-        const targetRepeat = target.repeat ?? null;
-        if (targetSeries !== seriesRef.current) {
-          seriesRef.current = targetSeries;
-          setSeries(targetSeries);
-          framesRef.current = [];
-          setFrames([]);
-          setFramesLoading(true);
+        // Prefetch before mutating the workspace so a failed jump leaves the
+        // current view intact instead of a stuck loading/empty state.
+        let nextSeriesList: ReturnType<typeof normalizeSeriesList> | null = null;
+        if (targetSubject !== currentSubject) {
+          const seriesResponse = await fetchSeries(targetSubject);
+          nextSeriesList = normalizeSeriesList(seriesResponse.series);
         }
-        applyCandidate(null);
-        applyTemplateDraft(null);
         const framesResponse = await fetchFrames({
-          subject: subjectName,
+          subject: targetSubject,
           series: targetSeries,
           offset: 0,
           limit: 5000,
           repeat: targetRepeat ?? undefined,
         });
         const list = normalizeFrameList(framesResponse.frames);
+        const match = list.find(
+          (item) => item.name === target.frame || item.stem === target.frame,
+        );
+        if (!match) {
+          showToast(`无法跳转：未找到帧 ${target.frame}`, 'error');
+          return;
+        }
+        const frameName = match.name;
+        // Invalidate any in-flight navigation before committing the jump.
+        subjectTokenRef.current += 1;
+        framesTokenRef.current += 1;
+        contextTokenRef.current += 1;
+        if (nextSeriesList) {
+          setSeriesList(nextSeriesList);
+          subjectRef.current = targetSubject;
+          setSubject(targetSubject);
+        }
+        if (targetSeries !== seriesRef.current) {
+          seriesRef.current = targetSeries;
+          setSeries(targetSeries);
+        }
+        applyCandidate(null);
+        applyTemplateDraft(null);
         framesRef.current = list;
         setFrames(list);
         setFramesLoading(false);
         setFramesError(null);
-        const match = list.find(
-          (item) => item.name === target.frame || item.stem === target.frame,
-        );
-        const frameName = match?.name ?? target.frame;
         frameRef.current = frameName;
         setFrame(frameName);
         contextRef.current = null;
         setContext(null);
         setContextError(null);
-        const loaded = await loadContextFor(subjectName, targetSeries, frameName, {
+        selectedRef.current = null;
+        setSelection(null);
+        const loaded = await loadContextFor(targetSubject, targetSeries, frameName, {
           repeat: targetRepeat,
           preserveSelection: false,
         });
@@ -673,6 +678,7 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
           }
         }
       } catch (error) {
+        setFramesLoading(false);
         showToast(`跳转失败：${safeErrorMessage(error)}`, 'error');
       } finally {
         endBusy();
@@ -682,7 +688,10 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
       applyCandidate,
       applyTemplateDraft,
       beginBusy,
+      contextTokenRef,
       endBusy,
+      framesTokenRef,
+      subjectTokenRef,
       loadContextFor,
       setActiveVertebra,
       setContext,

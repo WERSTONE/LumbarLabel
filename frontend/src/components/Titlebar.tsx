@@ -212,9 +212,11 @@ export function Titlebar({
               reviewCount > 0 ? `待复核队列（${reviewCount} 条）` : '待复核队列'
             }
             title={
-              reviewCount > 0
-                ? `待复核队列（全项目 ${reviewCount} 条草稿）`
-                : '待复核队列'
+              repeatActive
+                ? `盲标 ${repeatActive} 内 ${reviewCount} 条草稿`
+                : reviewCount > 0
+                  ? `全项目 ${reviewCount} 条草稿`
+                  : '待复核队列'
             }
             onClick={onOpenReviewQueue}
           >

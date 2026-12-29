@@ -89,12 +89,36 @@ class AgentManager:
         return test_provider_connection(self.config(), overrides or {})
 
     # -- jobs ----------------------------------------------------------------
-    def active_job_for_subject(self, subject: str) -> dict[str, Any] | None:
+    def active_job_for_subject(
+        self, subject: str, *, root: str | Path | None = None
+    ) -> dict[str, Any] | None:
+        target_root = Path(root).resolve() if root is not None else None
         with self._jobs_lock:
             for job in self._jobs.values():
-                if job.subject == subject and job.status in {"queued", "running"}:
-                    return job.snapshot()
+                if job.subject != subject or job.status not in {"queued", "running"}:
+                    continue
+                if (
+                    target_root is not None
+                    and job.subject_root is not None
+                    and Path(job.subject_root).resolve() != target_root
+                ):
+                    continue
+                return job.snapshot()
         return None
+
+    def cancel_active_jobs(self) -> None:
+        """Request cancellation for every queued/running job."""
+        with self._jobs_lock:
+            jobs = list(self._jobs.values())
+        for job in jobs:
+            with job.lock:
+                if job.status in {"queued", "running"}:
+                    job.cancel_requested = True
+                    job.cancel_event.set()
+                    if job.status == "queued":
+                        job.status = "cancelled"
+                        job.finished_at = time.time()
+                        job.error = "已取消"
 
     def start_job(self, payload: dict[str, Any]) -> dict[str, Any]:
         config = self.config()
@@ -150,11 +174,18 @@ class AgentManager:
             max_steps=max_steps,
             frame_count=frame_count,
             target_frames=target_frames,
+            subject_root=root.resolve(),
         )
         with self._jobs_lock:
             for existing in self._jobs.values():
-                if existing.subject == root.name and existing.status in {"queued", "running"}:
-                    raise RuntimeError("该对象已有 AI 助手任务正在运行")
+                if existing.subject != root.name or existing.status not in {"queued", "running"}:
+                    continue
+                if (
+                    existing.subject_root is not None
+                    and Path(existing.subject_root).resolve() != root.resolve()
+                ):
+                    continue
+                raise RuntimeError("该对象已有 AI 助手任务正在运行")
             self._jobs[job.id] = job
             self._prune_jobs_locked()
         thread = threading.Thread(
@@ -422,6 +453,7 @@ class AgentManager:
                 provider.cancel_event = job.cancel_event
             if job.task == "track_frames":
                 frames = list(job.target_frames)
+                bound_root = Path(job.subject_root).resolve() if job.subject_root is not None else self.data_root
                 per_frame_steps = _track_steps_per_frame(config)
                 for frame_name in frames:
                     if job.cancel_event.is_set():
@@ -429,10 +461,10 @@ class AgentManager:
                         error = "已取消"
                         break
                     pending, _skip_reason = _pending_levels_for_frame(
-                        job.subject,
+                        bound_root.name,
                         job.series,
                         frame_name,
-                        self.data_root,
+                        bound_root.parent,
                     )
                     if not pending:
                         job.add_event(
@@ -500,7 +532,8 @@ class AgentManager:
                 if status == "completed":
                     total_drafts = sum(len(tb.drafts) for tb in toolboxes)
                     total_missing = sum(len(tb.missing) for tb in toolboxes)
-                    message = f"已处理 {len(frames)} 帧：草稿 {total_drafts}"
+                    processed = len(frame_summaries)
+                    message = f"已处理 {processed}/{len(frames)} 帧：草稿 {total_drafts}"
                     if total_missing:
                         message += f" · 缺失 {total_missing}"
                     with job.lock:

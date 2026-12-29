@@ -8,7 +8,6 @@ Layout created inside a subject folder:
 from __future__ import annotations
 
 from contextlib import contextmanager
-import hashlib
 import json
 import os
 from dataclasses import dataclass
@@ -16,7 +15,6 @@ from datetime import datetime
 from pathlib import Path
 import re
 import shutil
-import tempfile
 import time
 from typing import Any
 import uuid
@@ -82,8 +80,20 @@ def file_lock(path: Path, timeout: float = 5.0):
         else:
             import fcntl
 
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-            acquired = True
+            start = time.monotonic()
+            while True:
+                try:
+                    fcntl.flock(
+                        handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB
+                    )
+                    acquired = True
+                    break
+                except OSError:
+                    if time.monotonic() - start > timeout:
+                        raise OSError(
+                            f"timeout waiting for annotation lock: {lock_path}"
+                        )
+                    time.sleep(0.01)
         yield
     finally:
         if acquired:
@@ -215,13 +225,12 @@ class SubjectStore:
             (candidate / "frames").mkdir(parents=True, exist_ok=True)
             probe.write_text("ok", encoding="utf-8")
             return candidate
-        except OSError:
-            self.fallback = True
-            base = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "lumbarlabel"
-            digest = hashlib.sha1(str(self.root).encode("utf-8")).hexdigest()[:8]
-            target = base / f"{self.root.name}-{digest}"
-            (target / "frames").mkdir(parents=True, exist_ok=True)
-            return target
+        except OSError as exc:
+            # Annotations must stay inside the object's .anno directory; never
+            # silently redirect them to a temp/local-app-data fallback.
+            raise OSError(
+                f"无法在对象目录创建标注目录 {candidate}: {exc}"
+            ) from exc
         finally:
             try:
                 probe.unlink()
@@ -473,10 +482,30 @@ class SubjectStore:
         """All blind-repeat ids present on any frame of this subject."""
         if not self.repeats_dir.exists():
             return []
+        prefixes = [
+            self._repeat_prefix(image)
+            for series in scan_subject(self.root)
+            for image in series.images
+        ]
+        if not prefixes:
+            return []
+        names = [
+            path.name
+            for path in self.repeats_dir.iterdir()
+            if path.is_file() and path.suffix == ".json"
+        ]
         ids: set[str] = set()
-        for series in scan_subject(self.root):
-            for image in series.images:
-                ids.update(self.list_repeats(image))
+        for name in names:
+            for prefix in prefixes:
+                if (
+                    len(name) > len(prefix) + len(".json")
+                    and name.startswith(prefix)
+                    and name.endswith(".json")
+                ):
+                    repeat_id = name[len(prefix) : -len(".json")]
+                    if REPEAT_ID_PATTERN.fullmatch(repeat_id):
+                        ids.add(repeat_id)
+                    break
         return sorted(ids, key=natural_key)
 
     def load_repeat(

@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { VERTEBRAE, type ContextResponse, type GuidanceSuggestion, type Measurement, type MissingRecord, type Point, type TemplateVariant, type Vertebra } from '../api/types';
 import {
   boundingBox,
@@ -12,6 +13,7 @@ import {
   isTemplateMismatch,
   normalizeSourcePath,
   repeatScopeSuffix,
+  resolveTemplateVariant,
   variantLabel,
   type Candidate,
   type FrameStats,
@@ -29,6 +31,7 @@ interface InspectorProps {
   activeTemplate: TemplateVariant | null;
   variants: TemplateVariant[];
   templateChoice: TemplateChoice | null;
+  templateChoices?: Partial<Record<Vertebra, TemplateChoice>>;
   frameStats: FrameStats;
   canPlaceTemplate: boolean;
   canSaveDraft: boolean;
@@ -219,6 +222,7 @@ export function Inspector({
   activeTemplate,
   variants,
   templateChoice,
+  templateChoices = {},
   frameStats,
   canPlaceTemplate,
   canSaveDraft,
@@ -261,9 +265,14 @@ export function Inspector({
   const detail = context?.frame_detail;
   const vertebrae = detail?.vertebrae ?? {};
   const missing = detail?.missing ?? {};
+  const selectedTemplate = useMemo(() => {
+    if (!selected || !context) return null;
+    const variants = context.templates?.[selected] ?? [];
+    return resolveTemplateVariant(variants, templateChoices[selected] ?? null);
+  }, [context, selected, templateChoices]);
   const selectedMeasurement = selected ? vertebrae[selected] ?? null : null;
   const selectedMissing = selected ? missing[selected] ?? null : null;
-  const selectedMismatch = isTemplateMismatch(selectedMeasurement, activeTemplate);
+  const selectedMismatch = isTemplateMismatch(selectedMeasurement, selectedTemplate);
   const locked = Boolean(busy);
   const templatesLocked = Boolean(repeatId);
 
@@ -363,6 +372,11 @@ export function Inspector({
               </div>
             ) : null}
           </div>
+          {!readout ? (
+            <div className="dialog-hint readout-hint">
+              点击画布轮廓或下方表格行查看读数。
+            </div>
+          ) : null}
           {guidance && candidate ? (
             <div className="guidance-row" role="status" aria-live="polite">
               <span className="guidance-title">贴合建议</span>
@@ -405,7 +419,7 @@ export function Inspector({
                   title="确认本帧所有草稿（未记录的椎体保持未记录）"
                   onClick={onConfirmFrame}
                 >
-                  确认整帧
+                  整帧确认 ({frameStats.drafts})
                 </button>
               ) : null}
               <span className="chip chip-muted" title={`本帧已记录 ${frameStats.recorded}/6 椎体`}>
@@ -440,11 +454,16 @@ export function Inspector({
                       const directionMissing =
                         measurement.direction_status != null &&
                         measurement.direction_status !== 'measured';
-                      const mismatch = isTemplateMismatch(measurement, activeTemplate);
+                      const levelVariants = context?.templates?.[level] ?? [];
+                      const levelTemplate = resolveTemplateVariant(
+                        levelVariants,
+                        templateChoices[level] ?? null,
+                      );
+                      const mismatch = isTemplateMismatch(measurement, levelTemplate);
                       const lam = measurement.transform?.lam ?? 1;
                       const ai = Boolean(measurement.source?.toLowerCase().startsWith('llm'));
-                      const activeName = activeTemplate
-                        ? `v${activeTemplate.version} · ${basename(activeTemplate.source_image)}`
+                      const activeName = levelTemplate
+                        ? `v${levelTemplate.version} · ${basename(levelTemplate.source_image)}`
                         : '无当前模板';
                       return (
                         <tr
@@ -572,13 +591,13 @@ export function Inspector({
                       ? selectedMeasurement.edge_score.toFixed(2)
                       : '—'}
                   </div>
-                  {selectedMismatch && activeTemplate ? (
+                  {selectedMismatch && selectedTemplate ? (
                     <div className="detail-warning">
                       <Icon name="alert" size={13} />
                       <span>
                         测量模板 v{selectedMeasurement.template_version ?? 1}（
                         {basename(selectedMeasurement.template_source)}）与当前模板 v
-                        {activeTemplate.version}（{basename(activeTemplate.source_image)}）不一致
+                        {selectedTemplate.version}（{basename(selectedTemplate.source_image)}）不一致
                       </span>
                     </div>
                   ) : null}

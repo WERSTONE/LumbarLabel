@@ -103,7 +103,7 @@ export function RepeatsDialog({
   };
 
   return (
-    <Modal title="盲标与重复性" onClose={onClose} width={430}>
+    <Modal title="盲标与重复性" onClose={onClose} width={430} closeDisabled={busy || deleting}>
       <div className="repeat-dialog">
         <div className="repeat-scope-banner">
           <Icon name="layers" size={14} />
@@ -123,10 +123,12 @@ export function RepeatsDialog({
             value={activeRepeat ?? ''}
             options={selectorOptions}
             onChange={(value) => {
+              if (busy || deleting) return;
               onSwitch(value || null);
               onClose();
             }}
             ariaLabel="切换盲标副本"
+            disabled={busy || deleting}
             dataAutofocus
           />
         </div>
@@ -234,14 +236,19 @@ export function RepeatsDialog({
           <button
             type="button"
             className="btn"
-            disabled={!compareTarget}
+            disabled={!compareTarget || busy || deleting}
             title={compareTarget ? `对比主标注与 ${compareTarget}` : '还没有盲标副本可对比'}
             onClick={() => compareTarget && onOpenCompare(compareTarget)}
           >
             <Icon name="layers" size={14} />
             对比当前帧
           </button>
-          <button type="button" className="btn" onClick={onOpenAggregate}>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy || deleting}
+            onClick={onOpenAggregate}
+          >
             <Icon name="qc" size={14} />
             汇总全部盲标
           </button>
@@ -337,7 +344,7 @@ export function RepeatCompareDialog({
         <div className="dialog-loading">
           <span className="spinner spinner-sm" /> 正在计算对比…
         </div>
-      ) : !data ? (
+      ) : error ? null : !data ? (
         <div className="dialog-empty">
           <Icon name="alert" size={20} />
           <span>暂无对比结果</span>
@@ -509,7 +516,7 @@ export function RepeatAggregateDialog({
         <div className="dialog-loading">
           <span className="spinner spinner-sm" /> 正在汇总全部盲标…
         </div>
-      ) : !data ? (
+      ) : error ? null : !data ? (
         <div className="dialog-empty">
           <Icon name="alert" size={20} />
           <span>暂无汇总结果</span>

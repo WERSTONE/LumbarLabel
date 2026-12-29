@@ -234,6 +234,23 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
         )
         self.send_header("Access-Control-Max-Age", "86400")
 
+    def _authorize_mutation_request(self) -> None:
+        """Reject cross-origin or non-JSON POSTs (blocks simple CSRF writes)."""
+        origin = self.headers.get("Origin")
+        if origin and not _is_allowed_origin(origin):
+            raise ApiError(
+                403,
+                "cross-origin request rejected",
+                f"origin not allowed: {origin}",
+            )
+        content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            raise ApiError(
+                415,
+                "Content-Type must be application/json",
+                f"got {content_type or 'missing'}",
+            )
+
     def _send_bytes(
         self,
         status: int,
@@ -417,6 +434,7 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
                 self._authorize_api_request("POST", path, parsed)
                 raise ApiError(404, "not found", f"unknown API endpoint: {path}")
             self._authorize_api_request("POST", path, parsed)
+            self._authorize_mutation_request()
             body = self._read_json_body()
             self._handle_api_post(path, body)
         except (BrokenPipeError, ConnectionResetError):
@@ -667,7 +685,9 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
 
 class ApiHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # On Windows SO_REUSEADDR lets a second server bind the same live port,
+    # which would silently split requests between instances.
+    allow_reuse_address = os.name != "nt"
 
     def __init__(self, server_address, RequestHandlerClass, state: ApiState):
         self.api_state = state

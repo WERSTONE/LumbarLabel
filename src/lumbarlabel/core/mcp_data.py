@@ -40,6 +40,10 @@ def resolve_subject(subject: str | Path, data_root: str | Path | None = None) ->
         "yes",
         "on",
     }
+    if candidate == root:
+        raise ValueError(
+            "subject must be a subject folder inside the data root, not the data root itself"
+        )
     if not allow_any:
         try:
             candidate.relative_to(root)
@@ -48,6 +52,10 @@ def resolve_subject(subject: str | Path, data_root: str | Path | None = None) ->
                 f"subject must be inside data root {root}: {candidate}; "
                 "set LUMBARLABEL_ALLOW_ANY_PATH=1 to allow other paths"
             ) from exc
+        if candidate.parent != root:
+            raise ValueError(
+                f"subject must be a direct child folder of data root {root}: {candidate}"
+            )
     return candidate
 
 
@@ -94,8 +102,16 @@ def list_subjects(data_root: str | Path | None = None) -> list[dict]:
     if not root.is_dir():
         raise FileNotFoundError(f"data root not found: {root}")
     results = []
+    root_resolved = root.resolve()
     for child in sorted(root.iterdir()):
         if not child.is_dir() or child.name.startswith("."):
+            continue
+        try:
+            resolved_child = child.resolve()
+        except OSError:
+            continue
+        # Reject symlinks/junctions that escape the data root.
+        if resolved_child.parent != root_resolved:
             continue
         series = scan_subject(child)
         if not series:

@@ -27,7 +27,7 @@ if [ ! -d "$ROOT/frontend/node_modules" ]; then
   npm --prefix "$ROOT/frontend" install
 fi
 if [ ! -x "$ROOT/.venv/bin/python" ] && [ ! -x "$ROOT/.venv/Scripts/python.exe" ]; then
-  uv sync --dev
+  (cd "$ROOT" && uv sync --dev)
 fi
 export LUMBARLABEL_REPO_ROOT="$ROOT"
 export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"

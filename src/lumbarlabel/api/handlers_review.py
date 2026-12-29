@@ -133,6 +133,13 @@ def _review_queue_payload(
 ) -> dict[str, Any]:
     subject = _query_value(query, "subject", required=False, default=None)
     series_filter = _query_value(query, "series", required=False, default=None)
+    kind_filter = (_query_value(query, "kind", required=False, default=None) or "all").strip().lower()
+    if kind_filter not in {"all", "ai", "manual", "missing"}:
+        raise ApiError(
+            400,
+            "query parameter 'kind' must be one of: all, ai, manual, missing",
+            f"got kind={kind_filter!r}",
+        )
     repeat = _parse_repeat(
         _query_value(query, "repeat", required=False, default=None),
         "query parameter 'repeat'",
@@ -170,24 +177,29 @@ def _review_queue_payload(
         response_subject: str | None = root.name
     else:
         data_root = Path(state.data_root)
-        roots = (
-            sorted(
-                (
-                    child
-                    for child in data_root.iterdir()
-                    if child.is_dir() and not child.name.startswith(".")
-                ),
-                key=lambda p: p.name,
-            )
-            if data_root.is_dir()
-            else []
-        )
+        resolved_root = data_root.resolve() if data_root.is_dir() else None
+        roots = []
+        if resolved_root is not None:
+            for child in sorted(data_root.iterdir(), key=lambda p: p.name):
+                if not child.is_dir() or child.name.startswith("."):
+                    continue
+                try:
+                    resolved_child = child.resolve()
+                except OSError:
+                    continue
+                # Never walk into junctions/symlinks outside the data root.
+                if resolved_child.parent != resolved_root:
+                    continue
+                roots.append(resolved_child)
         response_subject = None
 
     all_items: list[dict[str, Any]] = []
     for root in roots:
+        series_list = scan_subject(root)
+        if not series_list:
+            continue
         store = SubjectStore(root)
-        for series in scan_subject(root):
+        for series in series_list:
             for image in series.images:
                 frame_items = _review_queue_item_records(
                     root, store, series, image, repeat
@@ -215,8 +227,18 @@ def _review_queue_payload(
             }
         ),
     }
-    total = len(filtered_items)
-    page = filtered_items[offset : offset + limit]
+    if kind_filter == "ai":
+        type_items = [item for item in filtered_items if item["ai"]]
+    elif kind_filter == "manual":
+        type_items = [item for item in filtered_items if not item["ai"]]
+    elif kind_filter == "missing":
+        type_items = [
+            item for item in filtered_items if item["record_type"] == "missing"
+        ]
+    else:
+        type_items = filtered_items
+    total = len(type_items)
+    page = type_items[offset : offset + limit]
     return {
         "subject": response_subject,
         "count": len(page),

@@ -34,6 +34,7 @@ interface AgentPanelProps {
   configLoading: boolean;
   configError: string | null;
   job: AgentJobSnapshot | null;
+  activeJob?: AgentJobSnapshot | null;
   starting: boolean;
   error: string | null;
   pollError: string | null;
@@ -386,6 +387,7 @@ export function AgentPanel({
   configLoading,
   configError,
   job,
+  activeJob = null,
   starting,
   error,
   pollError,
@@ -413,7 +415,19 @@ export function AgentPanel({
   }, [repeat, task]);
 
   const configured = Boolean(config?.configured);
-  const running = isRunning(job);
+  const activeRunning =
+    activeJob !== null &&
+    (activeJob.status === 'queued' || activeJob.status === 'running');
+  const activeSameScope = Boolean(
+    activeJob &&
+      activeJob.subject === subject &&
+      (activeJob.repeat ?? null) === (repeat ?? null),
+  );
+  const foreignActive = activeRunning && !activeSameScope ? activeJob : null;
+  const running = isRunning(job) || (activeRunning && activeSameScope);
+  const activeCancelRequested = Boolean(
+    (activeSameScope ? activeJob : job)?.cancel_requested,
+  );
   const trackActive = task === 'track_frames' && !repeat;
   const currentIndex = frame
     ? frames.findIndex((item) => item.name === frame || item.stem === frame)
@@ -491,6 +505,7 @@ export function AgentPanel({
   const disabledRun =
     starting ||
     running ||
+    Boolean(foreignActive) ||
     !configured ||
     !subject ||
     !series ||
@@ -565,32 +580,75 @@ export function AgentPanel({
   };
 
   if (!configured) {
+    const showActive = Boolean(job || foreignActive || running);
     return (
       <div className="agent-panel">
-        <div className="agent-empty">
-          <div className="agent-empty-icon" aria-hidden="true">
-            <Icon name="sparkles" size={22} />
+        <div className="agent-scroll">
+          <div className="agent-empty">
+            <div className="agent-empty-icon" aria-hidden="true">
+              <Icon name="sparkles" size={22} />
+            </div>
+            <div className="agent-empty-text">
+              {configLoading
+                ? '正在载入配置…'
+                : configError
+                  ? '无法读取 AI 助手配置'
+                  : config && !config.enabled
+                    ? 'AI 助手未启用'
+                    : '请配置模型服务'}
+            </div>
+            {configError ? (
+              <button type="button" className="btn btn-sm" onClick={onRetryConfig}>
+                <Icon name="refresh" size={13} />
+                重试
+              </button>
+            ) : null}
+            {!configLoading ? (
+              <button type="button" className="btn btn-primary" onClick={onOpenSettings}>
+                <Icon name="settings" size={14} />
+                配置 AI 助手
+              </button>
+            ) : null}
           </div>
-          <div className="agent-empty-text">
-            {configLoading
-              ? '正在载入配置…'
-              : configError
-                ? '无法读取 AI 助手配置'
-                : config && !config.enabled
-                  ? 'AI 助手未启用'
-                  : '请配置模型服务'}
-          </div>
-          {configError ? (
-            <button type="button" className="btn btn-sm" onClick={onRetryConfig}>
-              <Icon name="refresh" size={13} />
-              重试
-            </button>
+          {showActive ? (
+            <div className="agent-controls">
+              {foreignActive ? (
+                <div className="dialog-scope-banner agent-foreign-job">
+                  <span>
+                    其他范围任务运行中：{foreignActive.subject} · {foreignActive.frame}
+                    {foreignActive.repeat ? ` · 盲标 ${foreignActive.repeat}` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    disabled={Boolean(foreignActive.cancel_requested)}
+                    onClick={onCancel}
+                  >
+                    <Icon name="stop" size={12} />
+                    {foreignActive.cancel_requested ? '停止中' : '停止'}
+                  </button>
+                </div>
+              ) : running ? (
+                <button
+                  type="button"
+                  className="btn agent-run-btn"
+                  disabled={activeCancelRequested}
+                  onClick={onCancel}
+                >
+                  <Icon name="stop" size={12} />
+                  {activeCancelRequested ? '停止中' : '停止任务'}
+                </button>
+              ) : null}
+            </div>
           ) : null}
-          {!configLoading ? (
-            <button type="button" className="btn btn-primary" onClick={onOpenSettings}>
-              <Icon name="settings" size={14} />
-              配置 AI 助手
-            </button>
+          {job ? (
+            <JobView
+              job={job}
+              currentSubject={subject}
+              canUndoJob={canUndoJob}
+              onJump={onJump}
+              onUndoJob={onUndoJob}
+            />
           ) : null}
         </div>
       </div>
@@ -614,6 +672,23 @@ export function AgentPanel({
         </div>
 
         <div className="agent-controls">
+          {foreignActive ? (
+            <div className="dialog-scope-banner agent-foreign-job">
+              <span>
+                其他范围任务运行中：{foreignActive.subject} · {foreignActive.frame}
+                {foreignActive.repeat ? ` · 盲标 ${foreignActive.repeat}` : ''}
+              </span>
+              <button
+                type="button"
+                className="btn btn-xs"
+                disabled={Boolean(foreignActive.cancel_requested)}
+                onClick={onCancel}
+              >
+                <Icon name="stop" size={12} />
+                {foreignActive.cancel_requested ? '停止中' : '停止'}
+              </button>
+            </div>
+          ) : null}
           <Dropdown
             value={task}
             options={taskOptions}
@@ -630,7 +705,7 @@ export function AgentPanel({
             <button
               type="button"
               className="btn agent-run-btn"
-              disabled={Boolean(job?.cancel_requested)}
+              disabled={Boolean(job?.cancel_requested) || activeCancelRequested}
               onClick={onCancel}
             >
               <Icon name="stop" size={12} />

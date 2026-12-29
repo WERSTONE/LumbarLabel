@@ -22,6 +22,14 @@ while [ $# -gt 0 ]; do
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
+if [ ! -x "$ROOT/.venv/bin/python" ] && [ ! -x "$ROOT/.venv/Scripts/python.exe" ]; then
+  if command -v uv >/dev/null 2>&1; then
+    echo "[run-web] Syncing Python environment (uv sync)..."
+    (cd "$ROOT" && uv sync --dev)
+  fi
+fi
+export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONNOUSERSITE=1
 if [ -z "$PYTHON_PATH" ]; then
   if [ -x "$ROOT/.venv/bin/python" ]; then
     PYTHON_PATH="$ROOT/.venv/bin/python"

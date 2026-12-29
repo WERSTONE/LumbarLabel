@@ -63,6 +63,11 @@ export default function App() {
   dialogRef.current = dialog;
   const [inspectorTab, setInspectorTab] = useState<'annotate' | 'agent'>('annotate');
 
+  useEffect(() => {
+    // Entering or leaving a blind repeat always returns to the annotation view.
+    setInspectorTab('annotate');
+  }, [state.activeRepeat]);
+
   const handleAgentFinished = useCallback((finished: AgentJobSnapshot) => {
     const current = stateRef.current;
     const total = finished.result.drafts.length + finished.result.missing.length;
@@ -263,6 +268,10 @@ export default function App() {
     if (current.busy) return;
     const cand = current.candidate;
     if (cand) {
+      if (cand.stage !== 'transform') {
+        current.showToast('请先在画布上单击定位模板中心，再保存或确认', 'info');
+        return;
+      }
       const detail = current.context?.frame_detail;
       const existingConfirmed =
         detail?.vertebrae?.[cand.vertebra]?.review_state === 'confirmed' ||
@@ -360,7 +369,11 @@ export default function App() {
   const handleChooseDataRoot = useCallback(async (): Promise<boolean> => {
     const current = stateRef.current;
     const selected = await pickDataDirectory(current.dataRoot);
-    if (!selected || selected === current.dataRoot) return false;
+    if (!selected) return false;
+    if (selected === current.dataRoot) {
+      current.showToast('当前已是该数据目录', 'info');
+      return false;
+    }
     try {
       await current.changeDataRoot(selected);
       current.showToast('已切换数据目录', 'success');
@@ -368,6 +381,29 @@ export default function App() {
     } catch (error) {
       current.showToast(safeErrorMessage(error), 'error');
       return false;
+    }
+  }, []);
+
+  const handleCopyDataRoot = useCallback(async () => {
+    const current = stateRef.current;
+    const root = current.dataRoot;
+    if (!root) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(root);
+      } else {
+        const input = document.createElement('textarea');
+        input.value = root;
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand('copy');
+        input.remove();
+      }
+      current.showToast('已复制数据目录', 'success');
+    } catch {
+      current.showToast('复制失败，请手动选择路径', 'error');
     }
   }, []);
 
@@ -387,34 +423,65 @@ export default function App() {
     state.frames.find((item) => item.name === state.frame)?.status ??
     null;
 
+  const overlays = (
+    <>
+      <Toast toast={state.toast} onDismiss={state.dismissToast} />
+      <AppDialogs
+        dialog={dialog}
+        setDialog={setDialog}
+        state={state}
+        stateRef={stateRef}
+        agent={agent}
+        onReviewJump={handleReviewJump}
+        onReviewChanged={handleReviewChanged}
+        onReviewNotify={handleReviewNotify}
+      />
+    </>
+  );
+
   if (state.phase === 'booting') {
     return (
-      <div className="app-shell app-shell-message">
-        <Titlebar contextText={contextText} />
-        <div className="message-area">
-          <EmptyCard
-            icon="folder"
-            title="正在载入数据…"
-            message="正在初始化本地连接并扫描对象目录。"
-            loading
-          />
+      <>
+        <div className="app-shell app-shell-message">
+          <Titlebar contextText={contextText} />
+          <div className="message-area">
+            <EmptyCard
+              icon="folder"
+              title="正在载入数据…"
+              message="正在初始化本地连接并扫描对象目录。"
+              loading
+            />
+          </div>
         </div>
-      </div>
+        {overlays}
+      </>
     );
   }
 
   if (state.phase === 'boot-error') {
     const unauthorized = state.bootErrorStatus === 401;
+    const badDataRoot =
+      !unauthorized &&
+      state.bootErrorStatus !== null &&
+      state.bootErrorStatus >= 400 &&
+      state.bootErrorStatus < 500;
     const apiBase = getApiBase();
     const tokenLoaded = hasApiToken();
     const configError = getApiConfigError();
     return (
-      <div className="app-shell app-shell-message">
-        <Titlebar contextText={contextText} />
-        <div className="message-area">
-          <EmptyCard
-            icon={unauthorized ? 'lock' : 'alert'}
-            title={unauthorized ? 'API 认证失败' : '无法连接本地服务'}
+      <>
+        <div className="app-shell app-shell-message">
+          <Titlebar contextText={contextText} />
+          <div className="message-area">
+            <EmptyCard
+              icon={unauthorized ? 'lock' : 'alert'}
+            title={
+              unauthorized
+                ? 'API 认证失败'
+                : badDataRoot
+                  ? '无法读取数据目录'
+                  : '无法连接本地服务'
+            }
             message={
               unauthorized
                 ? state.bootError ?? '本地 API 拒绝了请求：token 缺失或无效。'
@@ -461,47 +528,64 @@ export default function App() {
             }
           />
         </div>
-      </div>
+        </div>
+        {overlays}
+      </>
     );
   }
 
   if (state.phase === 'empty') {
     return (
-      <div className="app-shell app-shell-message">
-        <Titlebar contextText={contextText} />
-        <div className="message-area">
-          <EmptyCard
-            icon="folder"
-            title="还没有可标注的对象"
-            message="数据目录中没有找到包含图像的采集对象。"
-            hint={
-              <div className="empty-hint-block">
-                <div>当前数据目录</div>
-                <code className="code-block">{state.dataRoot ?? '—'}</code>
-                <div>将对象文件夹放入数据目录，或选择已有的数据目录。</div>
-              </div>
-            }
-            actions={
-              <>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => void handleChooseDataRoot()}
-                >
-                  <Icon name="folder" size={15} /> 选择数据目录
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => void state.initialize()}
-                >
-                  <Icon name="refresh" size={15} /> 刷新
-                </button>
-              </>
-            }
-          />
+      <>
+        <div className="app-shell app-shell-message">
+          <Titlebar contextText={contextText} />
+          <div className="message-area">
+            <EmptyCard
+              icon="folder"
+              title="还没有可标注的对象"
+              message="数据目录中没有找到包含图像的采集对象。"
+              hint={
+                <div className="empty-hint-block">
+                  <div>当前数据目录</div>
+                  <code className="code-block">{state.dataRoot ?? '—'}</code>
+                  <div>
+                    请按「数据目录 / 对象 / 序列 / 图像文件」结构放入数据，例如
+                    <code>&lt;数据目录&gt;/0001/高剂量X线/R01.jpg</code>，或选择已有的数据目录。
+                    目录选择会自动记住，下次启动继续使用。
+                  </div>
+                </div>
+              }
+              actions={
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void handleChooseDataRoot()}
+                  >
+                    <Icon name="folder" size={15} /> 选择数据目录
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => void state.initialize()}
+                  >
+                    <Icon name="refresh" size={15} /> 刷新
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={!state.dataRoot}
+                    onClick={() => void handleCopyDataRoot()}
+                  >
+                    复制路径
+                  </button>
+                </>
+              }
+            />
+          </div>
         </div>
-      </div>
+        {overlays}
+      </>
     );
   }
 
@@ -517,8 +601,10 @@ export default function App() {
   const canPlaceTemplate = Boolean(
     hasFrame && state.activeTemplate && !candidateActive && !templateActive && !busy,
   );
-  const canSaveDraft = Boolean(state.candidate) && !busy;
-  const canConfirmAny = !busy && Boolean(state.candidate || selectedDraft);
+  const candidateReady = state.candidate?.stage === 'transform';
+  const canSaveDraft = candidateReady && !busy;
+  const canConfirmAny =
+    !busy && Boolean(candidateReady || (!state.candidate && selectedDraft));
   const canConfirmFrame =
     !busy && !candidateActive && !templateActive && state.stats.drafts > 0;
   const canDelete =
@@ -566,6 +652,7 @@ export default function App() {
   );
 
   return (
+    <>
     <div className="app-shell">
       <Titlebar
         contextText={contextText}
@@ -726,6 +813,7 @@ export default function App() {
             candidate={state.candidate}
             activeTemplate={state.activeTemplate}
             variants={state.activeVariants}
+            templateChoices={state.templateChoices}
             templateChoice={state.templateChoices[state.vertebra] ?? null}
             frameStats={state.stats}
             canPlaceTemplate={canPlaceTemplate}
@@ -778,6 +866,7 @@ export default function App() {
               configLoading={agent.configLoading}
               configError={agent.configError}
               job={agent.job}
+              activeJob={agent.activeJob}
               starting={agent.starting}
               error={agent.startError}
               pollError={agent.pollError}
@@ -799,6 +888,7 @@ export default function App() {
 
       {state.subject && state.series && state.frames.length > 0 ? (
         <Filmstrip
+          key={`${state.subject}\u0000${state.series}\u0000${state.activeRepeat ?? ''}`}
           subject={state.subject}
           series={state.series}
           frames={state.frames}
@@ -812,19 +902,8 @@ export default function App() {
           onManageBranches={requestBranches}
         />
       ) : null}
-
-      <Toast toast={state.toast} onDismiss={state.dismissToast} />
-
-      <AppDialogs
-        dialog={dialog}
-        setDialog={setDialog}
-        state={state}
-        stateRef={stateRef}
-        agent={agent}
-        onReviewJump={handleReviewJump}
-        onReviewChanged={handleReviewChanged}
-        onReviewNotify={handleReviewNotify}
-      />
     </div>
+    {overlays}
+    </>
   );
 }

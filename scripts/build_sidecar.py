@@ -5,7 +5,7 @@ Run from the repository root (or through scripts/build_sidecar.ps1 / .sh):
 
     uv run python scripts/build_sidecar.py
     uv run python scripts/build_sidecar.py --skip-verify
-    uv run python scripts/build_sidecar.py --data-root D:/lumber/data/raw
+    uv run python scripts/build_sidecar.py --data-root D:/data/objects
 """
 from __future__ import annotations
 

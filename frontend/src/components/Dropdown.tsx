@@ -126,7 +126,7 @@ export function Dropdown({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       event.stopPropagation();
       closeMenu(true);
@@ -180,6 +180,7 @@ export function Dropdown({
 
   const handleTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (disabled) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     const { key } = event;
     if (!open) {
       if (key === 'ArrowDown' || key === 'ArrowUp') {

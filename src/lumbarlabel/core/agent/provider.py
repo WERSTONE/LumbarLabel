@@ -118,7 +118,10 @@ def _http_json(
             detail.strip().replace("\n", " ")[:400], api_key
         )
         if exc.code in {401, 403}:
-            message = "模型服务认证失败，请检查 API Key"
+            if not api_key:
+                message = "模型服务要求认证，但当前未填写 API Key"
+            else:
+                message = "模型服务认证失败，请检查 API Key"
         elif exc.code == 404:
             message = "模型服务返回 404，请检查 Base URL 与模型名称"
         elif exc.code == 429:

@@ -9,6 +9,7 @@ export interface HealthResponse {
   ok: boolean;
   version?: string;
   data_root?: string;
+  data_root_error?: string | null;
 }
 
 export interface SeriesInfo {

@@ -112,9 +112,11 @@ export function SettingsDialog({
   const [dataRoot, setDataRoot] = useState<string>(dataRootProp ?? '');
   const [version, setVersion] = useState<string>('');
   const [dataRootError, setDataRootError] = useState(false);
+  const [dataRootProblem, setDataRootProblem] = useState<string | null>(null);
   const [dataRootChangeError, setDataRootChangeError] = useState<string | null>(null);
   const [changingRoot, setChangingRoot] = useState(false);
   const [copiedRoot, setCopiedRoot] = useState(false);
+  const [copiedMcp, setCopiedMcp] = useState(false);
   const customValuesRef = useRef<{ baseUrl: string; model: string } | null>(null);
 
   useEffect(() => {
@@ -145,13 +147,16 @@ export function SettingsDialog({
     if (dataRootProp !== undefined) {
       setDataRoot(dataRootProp);
       setDataRootError(false);
+      setDataRootProblem(null);
     }
     void fetchHealth()
       .then((health) => {
         if (cancelled) return;
         if (dataRootProp === undefined) setDataRoot(health.data_root ?? '');
         setVersion(health.version ?? '');
-        setDataRootError(false);
+        const problem = health.data_root_error ?? null;
+        setDataRootProblem(problem);
+        setDataRootError(Boolean(problem));
       })
       .catch(() => {
         if (!cancelled && dataRootProp === undefined) setDataRootError(true);
@@ -307,10 +312,36 @@ export function SettingsDialog({
     }
   };
 
+  const handleCopyMcp = async () => {
+    try {
+      const command = 'python -m lumbarlabel.mcp_server';
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(command);
+      } else {
+        const input = document.createElement('textarea');
+        input.value = command;
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand('copy');
+        input.remove();
+      }
+      setCopiedMcp(true);
+      window.setTimeout(() => setCopiedMcp(false), 1600);
+    } catch {
+      setCopiedMcp(false);
+    }
+  };
+
   const handleChangeRoot = async () => {
     if (!onChangeDataRoot || changingRoot) return;
     const selected = await pickDataDirectory(dataRoot);
     if (!selected) return;
+    if (selected === dataRoot) {
+      setDataRootChangeError('当前已是该数据目录');
+      return;
+    }
     setChangingRoot(true);
     setDataRootChangeError(null);
     try {
@@ -581,17 +612,45 @@ export function SettingsDialog({
               </button>
             ) : null}
           </div>
+          {dataRootProblem ? (
+            <span className="settings-key-notice" role="alert">
+              {dataRootProblem}
+            </span>
+          ) : null}
           {dataRootChangeError ? (
             <span className="settings-key-notice" role="alert">
               {dataRootChangeError}
             </span>
           ) : null}
+          <div className="dialog-hint">
+            更改数据目录立即生效并自动记住；当前未保存的 AI 设置不会丢失。
+          </div>
           {version ? (
             <div className="settings-data-row">
               <span className="field-label">版本</span>
               <span className="settings-version">{version}</span>
             </div>
           ) : null}
+        </section>
+
+        <section className="settings-section" aria-label="MCP 服务">
+          <span className="settings-title">MCP 服务</span>
+          <div className="settings-data-row">
+            <span className="field-label">stdio 命令</span>
+            <code tabIndex={0} aria-label="MCP 启动命令">
+              python -m lumbarlabel.mcp_server
+            </code>
+            <button
+              type="button"
+              className="btn btn-xs settings-copy-btn"
+              onClick={() => void handleCopyMcp()}
+            >
+              {copiedMcp ? '已复制' : '复制'}
+            </button>
+          </div>
+          <div className="dialog-hint">
+            MCP 面向外部客户端（Claude Desktop / Cursor 等，开发环境），共 21 个工具；配置方式见 docs/mcp.md。
+          </div>
         </section>
 
         {saveError ? (

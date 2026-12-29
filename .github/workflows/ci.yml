@@ -20,6 +20,19 @@ jobs:
       - name: Run pytest
         run: uv run pytest
 
+  python-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - name: Install Python dependencies
+        run: uv sync --dev
+      - name: Run pytest
+        run: uv run pytest
+
   frontend:
     runs-on: ubuntu-latest
     steps:

@@ -439,6 +439,7 @@ export function fetchReviewQueue(params: ReviewQueueQuery): Promise<ReviewQueueR
   if (params.subject) search.set('subject', params.subject);
   if (params.repeat) search.set('repeat', params.repeat);
   if (params.series) search.set('series', params.series);
+  if (params.kind && params.kind !== 'all') search.set('kind', params.kind);
   search.set('limit', String(params.limit ?? 500));
   if (typeof params.offset === 'number' && params.offset > 0) {
     search.set('offset', String(params.offset));

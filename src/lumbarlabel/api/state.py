@@ -24,12 +24,14 @@ class ApiState:
     ) -> None:
         root = data_root if data_root is not None else mcp_ops.default_data_root()
         self.data_root = Path(root).expanduser().resolve()
+        self.data_root_error: str | None = None
         try:
             self.data_root.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            # Leave the error to the API/UI layer so the user can pick another
-            # directory instead of crashing the sidecar at startup.
-            pass
+            if not self.data_root.is_dir():
+                self.data_root_error = f"数据目录不可用：{self.data_root}"
+        except OSError as exc:
+            # Surface the problem instead of pretending the root is empty.
+            self.data_root_error = f"无法创建或访问数据目录：{exc}"
         self.static_dir = (
             Path(static_dir).expanduser().resolve() if static_dir else None
         )
@@ -56,9 +58,13 @@ class ApiState:
             raise ValueError(f"无法创建数据目录：{exc}") from exc
         if not root.is_dir():
             raise ValueError(f"数据目录不可用：{root}")
-        write_data_root_setting(root)
         with self.mutation_lock:
+            # Persist before switching state so a failed write leaves the
+            # current root untouched, and serialize concurrent switches.
+            write_data_root_setting(root)
+            self.agent_manager.cancel_active_jobs()
             self.data_root = root
+            self.data_root_error = None
             self.agent_manager.data_root = root
             with self._cache_lock:
                 self._image_cache.clear()

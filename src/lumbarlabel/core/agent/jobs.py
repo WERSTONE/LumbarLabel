@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 import threading
 import time
 from typing import Any
@@ -18,6 +19,7 @@ class AgentJob:
     created_at: float
     max_steps: int
     frame_count: int = 1
+    subject_root: Path | None = field(default=None, repr=False)
     target_frames: list[str] = field(default_factory=list)
     status: str = "queued"
     started_at: float | None = None

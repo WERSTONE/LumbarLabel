@@ -127,6 +127,7 @@ export interface ReviewQueueQuery {
   subject?: string;
   repeat?: string;
   series?: string;
+  kind?: 'all' | 'ai' | 'manual' | 'missing';
   limit?: number;
   offset?: number;
 }

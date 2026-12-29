@@ -371,8 +371,27 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       );
     };
     const down = (event: KeyboardEvent) => {
-      if (event.code !== 'Space' || isTyping(event.target)) return;
+      if (event.code !== 'Space' || event.defaultPrevented) return;
+      if (event.isComposing || isTyping(event.target)) return;
       if (!hoverCanvasRef.current) return;
+      // Space-to-pan must not steal Space from focused buttons/controls or
+      // from an open dialog.
+      if (document.querySelector('.modal-backdrop')) return;
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        active !== canvasRef.current &&
+        active !== document.body &&
+        active.matches('input, textarea, select, button, a, [role="combobox"], [contenteditable="true"]')
+      ) {
+        return;
+      }
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.matches('input, textarea, select, button, a, [role="combobox"], [contenteditable="true"]')
+      ) {
+        return;
+      }
       event.preventDefault();
       spaceDownRef.current = true;
       setSpaceDown(true);

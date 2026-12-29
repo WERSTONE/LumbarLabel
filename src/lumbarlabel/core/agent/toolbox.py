@@ -38,7 +38,11 @@ class AgentToolbox:
         self.config = config
         self.workdir = Path(workdir)
         self.workdir.mkdir(parents=True, exist_ok=True)
-        self.root = mcp_ops.resolve_subject(job.subject, manager.data_root)
+        self.root = (
+            Path(job.subject_root).resolve()
+            if getattr(job, "subject_root", None) is not None
+            else mcp_ops.resolve_subject(job.subject, manager.data_root)
+        )
         self.data_root = str(self.root.parent)
         self.subject_name = self.root.name
         entry = mcp_ops._resolve_series(self.root, job.series)

@@ -37,9 +37,9 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
 
 function isComboboxOrListboxTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  return Boolean(
-    target.closest('[role="combobox"], [role="listbox"], [role="option"], .dropdown-menu'),
-  );
+  if (target.closest('[role="listbox"], [role="option"], .dropdown-menu')) return true;
+  const combobox = target.closest('[role="combobox"]');
+  return Boolean(combobox && combobox.getAttribute('aria-expanded') === 'true');
 }
 
 export function useAppShortcuts({
@@ -57,6 +57,7 @@ export function useAppShortcuts({
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
+      if (event.isComposing || event.keyCode === 229) return;
       const s = stateRef.current;
       const key = event.key;
       const lower = key.toLowerCase();

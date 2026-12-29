@@ -171,6 +171,9 @@ export function useFrameNavigation(core: AppCore) {
       setFrames([]);
       clearOpenFrame();
       applyCandidate(null);
+      setRepeatState(null);
+      setRepeatIdsBoth([]);
+      applyBranches([]);
       setFramesError(null);
       setTemplateChoices({});
       templateChoicesRef.current = {};
@@ -195,7 +198,15 @@ export function useFrameNavigation(core: AppCore) {
         setFramesError(errorMessage(error));
       }
     },
-    [applyCandidate, applyHistory, clearOpenFrame, loadFramesFor],
+    [
+      applyBranches,
+      applyCandidate,
+      applyHistory,
+      clearOpenFrame,
+      loadFramesFor,
+      setRepeatIdsBoth,
+      setRepeatState,
+    ],
   );
 
   const initialize = useCallback(async (): Promise<void> => {
@@ -211,7 +222,10 @@ export function useFrameNavigation(core: AppCore) {
       // The Tauri shell shows the window immediately while the Python
       // sidecar is still starting. Retry transient connection failures for a
       // few seconds before surfacing the boot-error screen.
-      const retryDelays = [350, 500, 700, 900, 1200, 1500, 2000, 2500, 3000, 3000, 3000];
+      const retryDelays = [
+        350, 500, 700, 900, 1200, 1500, 2000, 2500, 3000, 3000, 3000, 3500,
+        3500, 4000,
+      ];
       let response: Awaited<ReturnType<typeof fetchSubjects>> | null = null;
       let lastError: unknown = null;
       for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
@@ -529,6 +543,8 @@ export function useFrameNavigation(core: AppCore) {
       const ctxData = contextRef.current;
       if (ctxData && frameSignatureHas(ctxData.frame_detail, next)) {
         setSelection(next);
+      } else {
+        setSelection(null);
       }
     },
     [setActiveVertebra, setSelection, showToast],

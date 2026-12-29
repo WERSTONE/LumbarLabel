@@ -14,7 +14,9 @@ DEFAULT_BASE_URL = "https://api.openai.com/v1"
 _AUTH_HEADER_RE = re.compile(
     r"(?i)(authorization\s*[:=]\s*)(?:bearer\s+)?[^\s\"',;]+"
 )
-_BEARER_RE = re.compile(r"(?i)\b(bearer)\s+[^\s\"',;]+")
+_BEARER_RE = re.compile(
+    r"(?i)\b(bearer)\s+(?!(?:token|auth|authentication|credentials?)\b)[^\s\"',;]+"
+)
 
 
 def redact_secrets(text: Any, *secrets: str) -> str:
@@ -102,12 +104,16 @@ def load_config(path: Path | None = None) -> AgentConfig:
     data = _read_config_file(path)
     env_enabled = _env_bool("LUMBARLABEL_AGENT_ENABLED")
     enabled = env_enabled if env_enabled is not None else bool(data.get("enabled", False))
-    base_url = os.environ.get("LUMBARLABEL_AGENT_BASE_URL") or str(
-        data.get("base_url") or DEFAULT_BASE_URL
-    )
+    file_base_url = str(data.get("base_url") or DEFAULT_BASE_URL).strip().rstrip("/")
+    env_base_url = os.environ.get("LUMBARLABEL_AGENT_BASE_URL") or ""
+    base_url = (env_base_url or file_base_url).strip().rstrip("/") or DEFAULT_BASE_URL
     model = os.environ.get("LUMBARLABEL_AGENT_MODEL") or str(data.get("model") or "")
     env_key = os.environ.get("LUMBARLABEL_AGENT_API_KEY") or ""
     file_key = str(data.get("api_key") or "")
+    # Never forward a key saved for the file-configured endpoint to a different
+    # endpoint selected through the environment.
+    if env_base_url and env_base_url.strip().rstrip("/") != file_base_url:
+        file_key = ""
     api_key = env_key or file_key
     key_source = "env" if env_key else ("file" if file_key else "none")
     max_steps = _clamp_int(

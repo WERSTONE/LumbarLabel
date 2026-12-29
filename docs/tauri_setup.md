@@ -54,8 +54,9 @@ know this launch's token). For every launch it:
    2. Bundled executable `lumbarlabel-api.exe` (Windows) or `lumbarlabel-api` (Linux),
       searched next to the app executable, in `resource_dir`, and in `bin/` / `resources/`
       subfolders of those.
-   3. Dev fallback: `LUMBARLABEL_PYTHON`, then `<repo>/.venv/Scripts/python.exe` (from `uv sync`),
-      then `python` on `PATH`; repo root comes from `LUMBARLABEL_REPO_ROOT`, exe ancestors, or cwd.
+   3. Dev fallback: `LUMBARLABEL_PYTHON`, then `<repo>/.venv/bin/python` (Linux) or
+      `<repo>/.venv/Scripts/python.exe` (Windows) (from `uv sync`), then `python3`/`python` on `PATH`;
+      repo root comes from `LUMBARLABEL_REPO_ROOT`, exe ancestors, or cwd.
 4. Spawns it with `--host 127.0.0.1 --port <chosen-port> --data-root <root>` and environment
    `LUMBARLABEL_API_TOKEN=<token>`. Bundled/explicit sidecars run without Python args and without
    `PYTHONPATH`/`PYTHONHOME`; the dev fallback runs
@@ -79,14 +80,15 @@ shown immediately and the frontend handles API startup errors.
 | `LUMBARLABEL_DATA_ROOT` | Subject data root override. Without it, the app uses the directory selected in Settings (persisted in `~/.lumbarlabel/settings.json`), otherwise `~/Documents/LumbarLabel` on both Windows and Linux. |
 | `LUMBARLABEL_CONFIG_DIR` | Config directory override (default `~/.lumbarlabel`); holds agent config and selected data directory. |
 | `LUMBARLABEL_REPO_ROOT` | Explicit repository root containing `src/lumbarlabel` (dev fallback). |
-| `LUMBARLABEL_API_TOKEN` | Generated per launch by Rust and passed to the sidecar (overrides any inherited value for the child). For browser/`run-web.ps1` mode, setting it enables token auth on the backend. |
+| `LUMBARLABEL_API_TOKEN` | Generated per launch by Rust and passed to the sidecar (overrides any inherited value for the child). For browser/`run-web` mode, setting it enables backend token auth for direct API clients; the browser frontend has no token input, so do not set it when using `run-web` in a browser (otherwise `/api/*` returns 401), or use the desktop app for token-protected operation. |
 
 Tauri config highlights: `productName`/`identifier` = `LumbarLabel` / `com.lumbarlabel.desktop`,
 version `0.1.1`; window `main` 1440x920 (min 1024x640, `decorations: false`, custom titlebar);
 `frontendDist: ../frontend/dist`; `devUrl: http://localhost:5173`; bundle resource copies
 `bin/lumbarlabel-api.exe` (Windows) or `bin/lumbarlabel-api` (Linux) into the installed
 app resources. Capabilities grant only `main` window controls
-(minimize/maximize/unmaximize/toggle-maximize/close/start-dragging) plus `core:default`; the app
+(minimize/maximize/unmaximize/toggle-maximize/close/start-dragging), the native directory picker
+(`dialog:allow-open`), plus `core:default`; the app
 command `get_api_config` is a custom `invoke_handler` command and needs no extra capability. No
 shell/filesystem/HTTP plugin permissions. Production CSP allows `'self'`, Tauri IPC
 (`ipc: http://ipc.localhost`), any loopback API port (`http://127.0.0.1:*`, `http://localhost:*`)
@@ -171,8 +173,10 @@ Python unless `LUMBARLABEL_API_SIDECAR` points to one. `run-web.ps1` prefers rep
   `LUMBARLABEL_API_TOKEN` to the sidecar. `/api/health` stays open for the launcher probe; all
   other `/api/*` endpoints require `X-LumbarLabel-Token` or `?token=` .
   The frontend obtains `{ api_base, token }` only through the Tauri `get_api_config` command; the
-  token is not logged. Backend CORS is restricted to loopback/Tauri origins .  Browser
-  mode (`run-web.ps1`) has no token unless `LUMBARLABEL_API_TOKEN` is exported manually.
+  token is not logged. Backend CORS is restricted to loopback/Tauri origins. Browser mode
+  (`run-web.ps1`/`.sh`) has no token and is intended for local development only: keep it bound to
+  `127.0.0.1` and do not browse untrusted sites while it is running. Write requests require
+  `Content-Type: application/json` and reject disallowed `Origin` values.
 - Production CSP is strict (scripts `'self'` + Tauri hashes; connect/img only self, IPC and any
   loopback port); `devCsp` (Vite HMR) is dev-only. `freezePrototype` stays `false`.
 - Installer is unsigned (no Authenticode certificate / signing command configured); SmartScreen
@@ -196,7 +200,7 @@ Python unless `LUMBARLABEL_API_SIDECAR` points to one. `run-web.ps1` prefers rep
 | `failed to spawn Python API sidecar` (dev) | Run `uv sync --dev`; test `uv run python -c "import PIL, numpy"`; or set `LUMBARLABEL_PYTHON`. |
 | Window opens but frontend says API unavailable | Check stderr lines prefixed `[lumbarlabel][api]` and the logged `selected loopback API port <N>`; `curl http://127.0.0.1:<N>/api/health`; verify sidecar resolution. |
 | API health timeout (25s) | Run `uv run python -m lumbarlabel.api --host 127.0.0.1 --port 8765 --data-root <data-dir>` (add `--log-level DEBUG`) or the frozen exe manually and read the traceback; check the logged chosen port. |
-| `401 unauthorized` / frontend can't call API | Frontend must fetch `get_api_config` and send `X-LumbarLabel-Token` (or `?token=`) on every `/api/*` request except `/api/health`; ensure the sidecar/installer were rebuilt after backend changes. In browser mode set `LUMBARLABEL_API_TOKEN` consistently for server + client. If the token is unset, auth is disabled for local development. |
+| `401 unauthorized` / frontend can't call API | Desktop: frontend must fetch `get_api_config` and send `X-LumbarLabel-Token` (or `?token=`) on every `/api/*` request except `/api/health`; ensure the sidecar/installer were rebuilt after backend changes. Browser mode (`run-web`) has no client token input: leave `LUMBARLABEL_API_TOKEN` unset for the browser UI. To test a token-protected backend directly, pass `X-LumbarLabel-Token` with curl/scripts. |
 | Port `8765` already in use | Expected if another app/dev server owns it: the launcher probes and picks `8766+` or an ephemeral port, and the frontend uses the returned `api_base`. Nothing to fix; check logs for the chosen port. |
 | Wrong data root in app | The app always launches its own sidecar (no reuse); check `LUMBARLABEL_DATA_ROOT`, the path shown in Settings, and restart. |
 | Vite dev server port mismatch | `devUrl` is fixed at `http://localhost:5173` (`strictPort: true`); `run-web.ps1 -Dev -Port <n>` passes the API port to Vite via `LUMBARLABEL_API_PORT`. Avoid running two dev servers. |

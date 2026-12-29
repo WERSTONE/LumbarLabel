@@ -1,4 +1,4 @@
-import { act } from 'react';
+import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initializeApiConfig } from './api/client';
 import { useAgent } from './hooks/useAgent';
@@ -184,6 +184,67 @@ describe('useAgent polling failure recovery', () => {
     });
     expect(agent.pollError).toBeNull();
     expect(agent.job?.status).toBe('completed');
+    unmount();
+  });
+
+  it('keeps a just-started job visible as activeJob when scope changes during start', async () => {
+    const calls: Array<{ url: string; method: string }> = [];
+    let resolveCreate: (response: Response) => void = () => undefined;
+    const createPromise = new Promise<Response>((resolve) => {
+      resolveCreate = resolve;
+    });
+    const job = makeJob();
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push({ url, method });
+      if (url === '/api/agent/config') return mockResponse(config);
+      if (url.startsWith('/api/agent/jobs?')) return mockResponse({ jobs: [] });
+      if (url === '/api/agent/jobs' && method === 'POST') return createPromise;
+      if (url.includes('/cancel')) {
+        return mockResponse(makeJob({ status: 'cancelled', cancel_requested: true }));
+      }
+      return mockResponse({ ok: true });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    let agent!: ReturnType<typeof useAgent>;
+    let setScope!: (value: { subject: string; repeat: string }) => void;
+    function Harness() {
+      const [scope, updateScope] = useState({ subject: '0001', repeat: 'R1' });
+      setScope = updateScope;
+      agent = useAgent({ subject: scope.subject, repeat: scope.repeat });
+      return null;
+    }
+    const { unmount } = render(<Harness />);
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+    });
+    let startPromise!: Promise<string | null>;
+    await act(async () => {
+      startPromise = agent.startJob({
+        subject: '0001',
+        series: 'high',
+        frame: 'f1.jpg',
+        task: 'annotate_vertebra',
+        vertebra: 'L3',
+        repeat: 'R1',
+      });
+      await Promise.resolve();
+    });
+    act(() => {
+      setScope({ subject: '0002', repeat: 'R9' });
+    });
+    await act(async () => {
+      resolveCreate(mockResponse(job));
+      await startPromise;
+    });
+    expect(agent.job).toBeNull();
+    expect(agent.activeJob?.id).toBe('job_1');
+    await act(async () => {
+      await agent.cancelJob();
+    });
+    expect(calls.some((call) => call.url === '/api/agent/jobs/job_1/cancel')).toBe(true);
+    expect(agent.activeJob).toBeNull();
     unmount();
   });
 

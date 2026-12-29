@@ -17,6 +17,17 @@ const FOCUSABLE =
 
 // Track open modals so nested dialogs (e.g. confirm overwrite) only close the top one.
 const modalStack: symbol[] = [];
+const backdropStack: HTMLElement[] = [];
+
+function syncBackdropInert(): void {
+  backdropStack.forEach((element, index) => {
+    if (index === backdropStack.length - 1) {
+      element.removeAttribute('inert');
+    } else {
+      element.setAttribute('inert', '');
+    }
+  });
+}
 
 function visibleFocusable(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
@@ -35,6 +46,7 @@ export function Modal({
   role = 'dialog',
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
   const modalIdRef = useRef<symbol>(Symbol('modal'));
   const titleId = useId();
   const onCloseRef = useRef(onClose);
@@ -49,6 +61,11 @@ export function Modal({
     if (shell) shell.setAttribute('inert', '');
     const modalId = modalIdRef.current;
     modalStack.push(modalId);
+    const backdrop = backdropRef.current;
+    if (backdrop) {
+      backdropStack.push(backdrop);
+      syncBackdropInert();
+    }
 
     const frame = window.requestAnimationFrame(() => {
       const panel = panelRef.current;
@@ -69,6 +86,7 @@ export function Modal({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (modalStack[modalStack.length - 1] !== modalId) return;
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
         // An open dropdown owns Escape first; its document listener closes the menu.
         if (document.querySelector('.dropdown-menu')) return;
@@ -104,6 +122,12 @@ export function Modal({
       document.removeEventListener('keydown', handleKeyDown, true);
       const index = modalStack.indexOf(modalId);
       if (index >= 0) modalStack.splice(index, 1);
+      if (backdrop) {
+        const backdropIndex = backdropStack.indexOf(backdrop);
+        if (backdropIndex >= 0) backdropStack.splice(backdropIndex, 1);
+        backdrop.removeAttribute('inert');
+        syncBackdropInert();
+      }
       if (shell && !hadInert) shell.removeAttribute('inert');
       if (previous && previous.isConnected) {
         window.requestAnimationFrame(() => previous.focus());
@@ -113,6 +137,7 @@ export function Modal({
 
   return createPortal(
     <div
+      ref={backdropRef}
       className="modal-backdrop"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !closeDisabled) onClose();

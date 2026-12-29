@@ -31,3 +31,11 @@ src-tauri/bin/
 # OS metadata
 .DS_Store
 Thumbs.db
+
+# local secrets and stray build output
+.env
+.env.*
+*.pem
+*.key
+/dist/
+/build/

@@ -1,3 +1,4 @@
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initializeApiConfig } from './api/client';
 import { ExportDialog } from './components/ExportDialog';
@@ -131,6 +132,39 @@ describe('MissingDialog confirmed protection and draft/confirm paths', () => {
     unmount();
   });
 
+  it('locks the overwrite confirmation while the request is in flight', async () => {
+    let resolveSubmit: (value: null) => void = () => undefined;
+    const onSubmit = vi.fn(
+      () => new Promise<null>((resolve) => {
+        resolveSubmit = resolve;
+      }),
+    );
+    const onClose = vi.fn();
+    const { unmount } = render(
+      <MissingDialog
+        vertebra="L3"
+        record={{ reason: 'occluded', review_state: 'confirmed', source: 'human' }}
+        measurement={null}
+        onClose={onClose}
+        onSubmit={onSubmit}
+        onClear={vi.fn(async () => null)}
+      />,
+    );
+    click(findButton('保存草稿'));
+    expect(document.body.textContent).toContain('覆盖 L3 已确认记录？');
+    click(findButton('确认覆盖'));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(findButton('确认覆盖')).toBeNull();
+    pressKey('Escape');
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => {
+      resolveSubmit(null);
+      await Promise.resolve();
+    });
+    expect(onClose).toHaveBeenCalled();
+    unmount();
+  });
+
   it('offers an unconfirmed confirm path that saves directly as confirmed', async () => {
     const onSubmit = vi.fn(async () => null);
     const { unmount } = render(
@@ -224,7 +258,7 @@ describe('ExportDialog isolation and disabled states', () => {
 });
 
 describe('QcDialog scope, truncation and labels', () => {
-  it('requests the selected series, shows repeat/truncation hints and localizes references', async () => {
+  it('defaults to all series, can request a selected series, shows repeat/truncation hints and localizes references', async () => {
     const response: QCResponse = {
       subject: '0001',
       count: 1,
@@ -256,6 +290,16 @@ describe('QcDialog scope, truncation and labels', () => {
       />,
     );
     await flush();
+    expect(loadIssues).toHaveBeenCalledWith({ series: undefined });
+    const seriesTrigger = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="按序列筛选可疑记录"]',
+    );
+    click(seriesTrigger);
+    const highOption = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
+      (element) => element.textContent?.trim() === 'high',
+    );
+    click(highOption ?? null);
+    await flush();
     expect(loadIssues).toHaveBeenCalledWith({ series: 'high' });
     expect(document.body.textContent).toContain('仅检查该副本标注');
     expect(document.body.textContent).toContain('结果已截断');
@@ -267,6 +311,26 @@ describe('QcDialog scope, truncation and labels', () => {
     expect(duplicateCell).toBeTruthy();
     click(findButton('跳转'));
     expect(onJump).toHaveBeenCalledWith(response.issues[0]);
+    unmount();
+  });
+
+  it('shows an error and retry instead of a fake empty QC result', async () => {
+    const loadIssues = vi.fn(async () => {
+      throw new Error('扫描失败');
+    });
+    const { unmount } = render(
+      <QcDialog
+        subject="0001"
+        series="high"
+        onClose={() => undefined}
+        loadIssues={loadIssues}
+        onJump={vi.fn()}
+      />,
+    );
+    await flush();
+    expect(document.body.textContent).toContain('扫描失败');
+    expect(document.body.textContent).not.toContain('未发现可疑帧');
+    expect(findButton('重试')).not.toBeNull();
     unmount();
   });
 });

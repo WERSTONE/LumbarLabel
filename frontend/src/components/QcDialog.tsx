@@ -35,9 +35,7 @@ export function QcDialog({
   const [response, setResponse] = useState<QCResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [seriesFilter, setSeriesFilter] = useState(() =>
-    series && series.trim() ? series : 'all',
-  );
+  const [seriesFilter, setSeriesFilter] = useState('all');
   const [kindFilter, setKindFilter] = useState('all');
   const requestIdRef = useRef(0);
 
@@ -66,6 +64,7 @@ export function QcDialog({
         }
       } catch (err) {
         if (requestId !== requestIdRef.current) return;
+        setResponse(null);
         setError(safeErrorMessage(err));
       } finally {
         if (requestId === requestIdRef.current) setLoading(false);
@@ -122,7 +121,9 @@ export function QcDialog({
   const truncated = Boolean(response?.truncated);
   const countText = loading
     ? '正在扫描可疑帧…'
-    : `共 ${total} 条可疑记录${filtered.length !== issues.length ? ` · 当前筛选 ${filtered.length} 条` : ''}`;
+    : error
+      ? '扫描失败'
+      : `共 ${total} 条可疑记录${filtered.length !== issues.length ? ` · 当前筛选 ${filtered.length} 条` : ''}`;
   const valueHeader = qcValueColumnLabel(filtered);
 
   const handleSeriesChange = (next: string) => {
@@ -175,14 +176,17 @@ export function QcDialog({
       ) : null}
       {error ? (
         <div className="dialog-error" role="alert">
-          {error}
+          <span>{error}</span>
+          <button type="button" className="btn btn-xs" onClick={() => void load() }>
+            重试
+          </button>
         </div>
       ) : null}
       {loading ? (
         <div className="dialog-loading">
           <span className="spinner spinner-sm" /> 正在扫描可疑帧…
         </div>
-      ) : issues.length === 0 ? (
+      ) : error ? null : issues.length === 0 ? (
         <div className="dialog-empty">
           <Icon name="qc" size={22} />
           <span>未发现可疑帧。</span>

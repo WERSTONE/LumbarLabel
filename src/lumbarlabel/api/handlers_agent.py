@@ -136,7 +136,7 @@ def _agent_job_create_payload(
     root = mcp_ops.resolve_subject(subject, state.data_root)
     entry = mcp_ops._resolve_series(root, series)
     image_path = mcp_ops._resolve_frame(entry, frame)
-    active = state.agent_manager.active_job_for_subject(root.name)
+    active = state.agent_manager.active_job_for_subject(root.name, root=root)
     if active is not None:
         raise ApiError(
             409,

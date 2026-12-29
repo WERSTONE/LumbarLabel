@@ -31,6 +31,10 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
       const seriesName = seriesRef.current;
       const frameName = frameRef.current;
       if (!cand || !subjectName || !seriesName || !frameName) return;
+      if (cand.stage !== 'transform') {
+        showToast('请先在画布上单击定位模板中心，再保存草稿', 'info');
+        return;
+      }
       if (!beginBusy('save')) return;
       try {
         await saveMeasurement({
@@ -96,6 +100,10 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
       const cand = candidateRef.current;
 
       if (cand) {
+        if (cand.stage !== 'transform') {
+          showToast('请先在画布上单击定位模板中心，再确认', 'info');
+          return;
+        }
         const existing = contextRef.current?.frame_detail?.vertebrae?.[cand.vertebra];
         const existingMissing = contextRef.current?.frame_detail?.missing?.[cand.vertebra];
         const existingConfirmed =

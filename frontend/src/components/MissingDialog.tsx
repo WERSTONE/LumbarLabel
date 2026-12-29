@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import type { Measurement, MissingRecord, ReviewState, Vertebra } from '../api/types';
 import {
   DIRECTION_VISIBILITY_OPTIONS,
@@ -55,6 +55,7 @@ export function MissingDialog({
   );
   const [note, setNote] = useState(record?.note ?? measurement?.missing_note ?? '');
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingAction>(null);
 
@@ -69,7 +70,8 @@ export function MissingDialog({
   const canClear = Boolean(record) || hasPartialFlags;
 
   const performSubmit = async (reviewState: ReviewState, overwriteConfirmed: boolean) => {
-    if (submitting) return;
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     const result = await onSubmit(
@@ -81,6 +83,7 @@ export function MissingDialog({
       },
       { reviewState, overwriteConfirmed },
     );
+    submittingRef.current = false;
     setSubmitting(false);
     setPending(null);
     if (result) {
@@ -91,10 +94,12 @@ export function MissingDialog({
   };
 
   const performClear = async (overwriteConfirmed: boolean) => {
-    if (submitting) return;
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     const result = await onClear(overwriteConfirmed);
+    submittingRef.current = false;
     setSubmitting(false);
     setPending(null);
     if (result) {
@@ -287,12 +292,18 @@ export function MissingDialog({
           }
           confirmLabel={pending.kind === 'clear' ? '确认清除' : '确认覆盖'}
           danger={pending.kind === 'clear'}
-          onCancel={() => setPending(null)}
+          onCancel={() => {
+            if (submittingRef.current) return;
+            setPending(null);
+          }}
           onConfirm={() => {
-            if (pending.kind === 'clear') {
+            const action = pending;
+            if (!action || submittingRef.current) return;
+            setPending(null);
+            if (action.kind === 'clear') {
               void performClear(true);
             } else {
-              void performSubmit(pending.reviewState, true);
+              void performSubmit(action.reviewState, true);
             }
           }}
         />

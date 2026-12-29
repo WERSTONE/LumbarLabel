@@ -91,6 +91,7 @@ export function ReviewQueueDialog({
       else {
         setLoading(true);
         setItems([]);
+        setData(null);
       }
       setError(null);
       try {
@@ -98,6 +99,7 @@ export function ReviewQueueDialog({
           subject: repeatActive ? subject : subjectFilter || undefined,
           repeat: repeatActive ?? undefined,
           series: seriesFilter === 'all' ? undefined : seriesFilter,
+          kind: filter,
           limit: PAGE_SIZE,
           offset,
         });
@@ -142,7 +144,7 @@ export function ReviewQueueDialog({
         }
       }
     },
-    [repeatActive, seriesFilter, subject, subjectFilter],
+    [filter, repeatActive, seriesFilter, subject, subjectFilter],
   );
 
   useEffect(() => {
@@ -154,19 +156,6 @@ export function ReviewQueueDialog({
     data && typeof data.total === 'number'
       ? items.length < data.total
       : Boolean(data?.truncated);
-
-  const filtered = useMemo(() => {
-    switch (filter) {
-      case 'ai':
-        return items.filter((item) => item.ai);
-      case 'manual':
-        return items.filter((item) => !item.ai);
-      case 'missing':
-        return items.filter((item) => item.record_type === 'missing');
-      default:
-        return items;
-    }
-  }, [items, filter]);
 
   const subjectOptions = useMemo(() => {
     if (repeatActive) return [{ value: subject, label: subject }];
@@ -275,10 +264,7 @@ export function ReviewQueueDialog({
     onClose();
   };
 
-  const totalLabel =
-    filtered.length === items.length
-      ? `共 ${total} 条 · 已载入 ${items.length} 条`
-      : `显示 ${filtered.length} / 已载入 ${items.length} · 共 ${total} 条`;
+  const totalLabel = `共 ${total} 条 · 已载入 ${items.length} 条`;
 
   const queueTitle = repeatActive
     ? `待复核队列 · 盲标 ${repeatActive}`
@@ -365,15 +351,13 @@ export function ReviewQueueDialog({
         {error ? (
           <div className="dialog-error review-queue-error" role="alert">
             <span>{error}</span>
-            {!data ? (
-              <button
-                type="button"
-                className="btn btn-xs"
-                onClick={() => void loadPage(0, false)}
-              >
-                重试
-              </button>
-            ) : null}
+            <button
+              type="button"
+              className="btn btn-xs"
+              onClick={() => void loadPage(0, false)}
+            >
+              重试
+            </button>
           </div>
         ) : null}
 
@@ -381,15 +365,10 @@ export function ReviewQueueDialog({
           <div className="dialog-loading">
             <span className="spinner spinner-sm" /> 正在载入待复核草稿…
           </div>
-        ) : !data ? null : items.length === 0 ? (
+        ) : error && items.length === 0 ? null : !data ? null : items.length === 0 ? (
           <div className="dialog-empty">
             <Icon name="inbox" size={22} />
             <span>没有待复核草稿</span>
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className="dialog-empty">
-            <Icon name="inbox" size={22} />
-            <span>没有匹配的待复核草稿</span>
           </div>
         ) : (
           <div className="data-table-wrap review-queue-wrap">
@@ -407,7 +386,7 @@ export function ReviewQueueDialog({
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((item) => {
+                {items.map((item) => {
                   const key = itemKey(item);
                   const missing = item.record_type === 'missing';
                   return (

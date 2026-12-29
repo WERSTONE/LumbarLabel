@@ -247,6 +247,16 @@ describe('frame transforms and stats', () => {
     expect(updateFrameStatus(frames, 'unknown.jpg', 'draft')).toBe(frames);
   });
 
+  it('matches the displayed padded frame number in search', () => {
+    const named: FrameInfo[] = [
+      { name: 'R01.jpg', stem: 'R01', status: 'confirmed' },
+      { name: 'R02.jpg', stem: 'R02', status: 'none' },
+      { name: 'R03.jpg', stem: 'R03', status: 'none' },
+    ];
+    expect(filterFrames(named, '002', false).map((f) => f.name)).toEqual(['R02.jpg']);
+    expect(filterFrames(named, '3', false).map((f) => f.name)).toEqual(['R03.jpg']);
+  });
+
   it('filters AI draft frames and updates draft counts', () => {
     const withAi: FrameInfo[] = [
       { ...frames[0], ai_drafts: 0, drafts: 0 },

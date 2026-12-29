@@ -76,15 +76,17 @@ def render_frame(
     session = Session(root)
     with Image.open(image_path) as im:
         width, height = im.size
-    if repeat_id is not None:
-        annotation = session.open_repeat(
-            image_path, repeat_id, width, height
-        )
-    else:
-        annotation = session.open_image(image_path, width, height)
+    annotation = None
+    if show_existing:
+        if repeat_id is not None:
+            annotation = session.open_repeat(
+                image_path, repeat_id, width, height
+            )
+        else:
+            annotation = session.open_image(image_path, width, height)
 
     overlays: list[OverlayShape] = []
-    if show_existing:
+    if show_existing and annotation is not None:
         for level, measurement in annotation.vertebrae.items():
             is_draft = measurement.review_state != "confirmed"
             is_ai = str(measurement.source).lower().startswith("llm")
@@ -257,7 +259,7 @@ def render_frame(
             crop_source = "candidates" if candidate_overlays else "existing"
 
     missing_notes = []
-    if show_existing:
+    if show_existing and annotation is not None:
         for level, record in annotation.missing.items():
             state = record.review_state
             if str(record.source).lower().startswith("llm"):
@@ -291,13 +293,20 @@ def render_frame(
             "frame": image_path.name,
             "frame_stem": image_path.stem,
             "repeat": repeat_id,
-            "frame_status": frame_status(annotation) if show_existing else "hidden",
+            "frame_status": (
+                frame_status(annotation)
+                if show_existing and annotation is not None
+                else "hidden"
+            ),
             "crop_source": crop_source,
             "temporal_window": temporal,
             "candidates": candidate_meta,
             "missing": (
-                {level: record.to_dict() for level, record in annotation.missing.items()}
-                if show_existing
+                {
+                    level: record.to_dict()
+                    for level, record in annotation.missing.items()
+                }
+                if show_existing and annotation is not None
                 else {}
             ),
         }
@@ -356,15 +365,25 @@ def render_vertebra(
     session = Session(root)
     with Image.open(image_path) as im:
         width, height = im.size
-    if repeat_id is not None:
-        annotation = session.open_repeat(
-            image_path, repeat_id, width, height
-        )
-    else:
-        annotation = session.open_image(image_path, width, height)
+    annotation = None
+    if show_existing:
+        if repeat_id is not None:
+            annotation = session.open_repeat(
+                image_path, repeat_id, width, height
+            )
+        else:
+            annotation = session.open_image(image_path, width, height)
 
-    existing_measurement = annotation.vertebrae.get(vertebra) if show_existing else None
-    existing_missing = annotation.missing.get(vertebra) if show_existing else None
+    existing_measurement = (
+        annotation.vertebrae.get(vertebra)
+        if show_existing and annotation is not None
+        else None
+    )
+    existing_missing = (
+        annotation.missing.get(vertebra)
+        if show_existing and annotation is not None
+        else None
+    )
     if candidate is not None and not isinstance(candidate, dict):
         raise ValueError("candidate must be an object")
 
@@ -426,7 +445,7 @@ def render_vertebra(
     area = float(template.area_px2) * lam * lam
 
     overlays: list[OverlayShape] = []
-    if show_existing:
+    if show_existing and annotation is not None:
         for level, measurement in annotation.vertebrae.items():
             is_draft = measurement.review_state != "confirmed"
             is_ai = str(measurement.source).lower().startswith("llm")

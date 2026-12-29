@@ -6,7 +6,7 @@
 
 ```powershell
 uv sync --dev
-$env:LUMBARLABEL_DATA_ROOT = "D:\lumber\data\raw"
+$env:LUMBARLABEL_DATA_ROOT = "D:\path\to\data"
 uv run python -m lumbarlabel.mcp_server
 ```
 
@@ -41,7 +41,7 @@ uv run python -m lumbarlabel.mcp_server
 | `get_frame_context` | 当前帧尺寸、已有标注/缺失、模板摘要、附近已标注帧；盲评/盲标场景用 `include_annotations=False`；可选 `repeat` 只读取该副本 |
 | `render_template` | 渲染单个模板轮廓预览 |
 | `render_template_atlas` | 把所选模板叠加到其源图（如高剂量 R01），显示 L1–S1 形状/角度/顺序；盲标安全 |
-| `render_frame` | 增强帧（反相+对比度增强+CLAHE 可选+坐标网格），叠加已有标注和候选，支持 crop/zoom、`auto_crop`；可选 `repeat` 只叠加/读取该副本 |
+| `render_frame` | 增强帧（反相+对比度增强+CLAHE 可选+坐标网格），叠加已有标注和候选，支持 crop/zoom、`auto_crop`；可选 `repeat` 只叠加/读取该副本。`show_existing=False` 时完全跳过读取主标注文件，也不会改动/隔离任何标注文件 |
 | `render_grid` | 粗到细网格定位：返回带 `cells` bbox 的网格图，可递归放大子区域 |
 | `render_landmarks` | 在增强图上画输入点（如 S1/L5..L1 中心）校验层级顺序；只画点、不验证是否落在正确椎体 |
 | `render_vertebra` | 单椎体视觉工作台：模板预览 + 局部高倍裁剪 + 候选/质心/方向箭头/网格 + 当前参数；支持 `focus_endplate=True`；可选 `repeat` 隔离已有标注 |

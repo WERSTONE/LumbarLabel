@@ -436,13 +436,16 @@ export function filterFrames(
   onlyAiDrafts = false,
 ): FrameInfo[] {
   const needle = query.trim().toLowerCase();
-  return frames.filter((frame) => {
+  return frames.filter((frame, index) => {
     if (onlyIncomplete && frame.status === 'confirmed') return false;
     if (onlyAiDrafts && !((frame.ai_drafts ?? 0) > 0)) return false;
     if (!needle) return true;
+    const displayedNumber = String(index + 1).padStart(3, '0');
     return (
       frame.name.toLowerCase().includes(needle) ||
-      frame.stem.toLowerCase().includes(needle)
+      frame.stem.toLowerCase().includes(needle) ||
+      displayedNumber.includes(needle) ||
+      String(index + 1) === needle
     );
   });
 }

@@ -17,7 +17,7 @@
   with a fresh per-launch token; it never reuses an existing server.
 
 .PARAMETER DataRoot
-  Sets LUMBARLABEL_DATA_ROOT for the sidecar (default in Rust: D:/lumber/data/raw).
+  Sets LUMBARLABEL_DATA_ROOT for the sidecar (default: saved data directory, otherwise Documents/LumbarLabel).
 
 .PARAMETER Python
   Sets LUMBARLABEL_PYTHON for the sidecar. Must be an existing executable path.
@@ -29,7 +29,7 @@
   .\run-tauri.ps1
 
 .EXAMPLE
-  .\run-tauri.ps1 -DataRoot D:/lumber/data/raw
+  .\run-tauri.ps1 -DataRoot D:/data/objects
 #>
 param(
     [string]$DataRoot = "",

@@ -52,7 +52,7 @@ where applicable.
 
 | Endpoint | Purpose / key params |
 | --- | --- |
-| `/api/health` | `{ ok, version, data_root }` |
+| `/api/health` | `{ ok, version, data_root, data_root_error }`（数据目录不可访问时 `ok:false` 并给出错误） |
 | `/api/subjects` | Subjects with series summaries and image counts |
 | `/api/series?subject=` | Series list (`name`, `kind`, `count`, `first`, `last`) |
 | `/api/frames?subject=&series=&offset=&limit=&status=&repeat=` | Paged frame list + status (`none/partial/draft/confirmed`) and `drafts`/`ai_drafts` counts; with `repeat`, reads repeat-scoped statuses only |
@@ -62,7 +62,7 @@ where applicable.
 | `/api/branches?subject=&series=` | Series action branches |
 | `/api/qc?subject=&series=&repeat=&limit=` | QC issues from `scan_subject_qc` (`limit` 1–5000, default 1000; repeat scope scans repeat frames only); response `{subject, count, total, truncated, issues}` |
 | `/api/export/summary?subject=` | Read-only preflight counts for frames/measurements/missing, confirmed vs draft and AI draft counts (primary annotations only) |
-| `/api/review/queue?subject=&repeat=&series=&limit=&offset=` | Pending draft queue; `subject` omitted = global across subjects (items carry `subject`), `repeat` requires `subject` and scans only that repeat; `limit` 1–2000 default 500, `offset` >= 0; `counts` reflect the current subject/repeat + series filter; response has `items`, `offset`, `total`, `truncated` |
+| `/api/review/queue?subject=&repeat=&series=&kind=&limit=&offset=` | Pending draft queue; `subject` omitted = global across subjects (items carry `subject`), `repeat` requires `subject` and scans only that repeat; `kind` is `all` / `ai` / `manual` / `missing` and filters before pagination; `limit` 1–2000 default 500, `offset` >= 0; `counts` reflect the current subject/repeat + series filter; response has `items`, `offset`, `total`, `truncated` |
 | `/api/export?subject=&format=csv\|labelme\|branches\|all&confirmed_only=0\|1` | ZIP download (`Export`/`LabelMe`/branch files); `confirmed_only=1` excludes draft/AI records and skips frames with no confirmed records; `format=all` includes `summary.json`; LabelMe `imagePath` is relative POSIX path; `frame_index` falls back to 1-based series order |
 | `/api/repeats?subject=&series=&frame=` | Object-wide repeat IDs across all frames of the subject; `series` and `frame` remain required for compatibility but do not limit the list |
 | `/api/repeats/compare?subject=&series=&frame=&repeat=` | Frame comparison primary vs repeat; object-level repeat with no file on this frame compares as empty copy |
@@ -75,6 +75,8 @@ where applicable.
 | `/api/agent/track_preflight?subject=&series=&frame=&frame_count=` | Read-only track target preview; non-empty `repeat` returns 400 (blind mode disables batch tracking) |
 
 ### POST
+
+All `POST /api/*` requests must use `Content-Type: application/json`. Requests carrying a disallowed `Origin` are rejected (403); requests with no `Origin` (local scripts/tests) are allowed when token auth permits them.
 
 | Endpoint | Purpose / body highlights |
 | --- | --- |

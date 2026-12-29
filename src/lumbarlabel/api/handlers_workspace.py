@@ -31,18 +31,20 @@ from .history import _history_summary
 
 def _health_payload(state: ApiState) -> dict[str, Any]:
     return {
-        "ok": True,
+        "ok": state.data_root_error is None,
         "version": str(__version__),
         "data_root": str(state.data_root),
+        "data_root_error": state.data_root_error,
     }
 
 
 def _subjects_payload(state: ApiState) -> dict[str, Any]:
     root = state.data_root
+    if state.data_root_error is not None or not root.is_dir():
+        detail = state.data_root_error or f"数据目录不可用：{root}"
+        raise ApiError(400, "数据目录不可用", detail)
     return {
-        "subjects": (
-            mcp_ops.list_subjects(data_root=str(root)) if root.is_dir() else []
-        ),
+        "subjects": mcp_ops.list_subjects(data_root=str(root)),
         "data_root": str(root),
     }
 

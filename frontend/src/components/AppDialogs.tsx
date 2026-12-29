@@ -309,7 +309,6 @@ export function AppDialogs({
         onChangeDataRoot={async (path) => {
           await stateRef.current.changeDataRoot(path);
           stateRef.current.showToast('已切换数据目录', 'success');
-          setDialog(null);
         }}
         config={agent.config}
         configLoading={agent.configLoading}
