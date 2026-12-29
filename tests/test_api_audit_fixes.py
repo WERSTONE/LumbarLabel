@@ -334,6 +334,7 @@ def test_review_queue_global_series_repeat_pagination(api):
     assert client.get("/api/review/queue", {"limit": 2001}).status == 400
     assert client.get("/api/review/queue", {"offset": -1}).status == 400
     assert client.get("/api/review/queue", {"limit": 0}).status == 400
+    assert client.get("/api/review/queue", {"limit": "abc"}).status == 400
 
 
 def test_qc_scope_repeat_series_and_pagination(api):

@@ -39,16 +39,12 @@ def test_series_meta_roundtrip(tmp_path: Path):
     assert loaded["low"].branches[0].action == "extension"
     assert loaded["low"].branches[0].phase == "return"
 
-
-def test_session_series_meta(tmp_path: Path):
-    root = tmp_path / "0001"
-    (root / "low").mkdir(parents=True)
     session = Session(root)
-    meta = session.series_meta_for("low")
-    meta.branches.append(Branch("flexion", "outbound", "f0001", "f0010"))
-    session.save_series_meta(meta)
+    session_meta = session.series_meta_for("low")
+    session_meta.branches.append(Branch("flexion", "outbound", "f0001", "f0010"))
+    session.save_series_meta(session_meta)
     again = Session(root)
-    assert again.series_meta["low"].branches[0].start == "f0001"
+    assert again.series_meta["low"].branches[1].start == "f0001"
 
 
 def test_branch_membership_uses_real_frame_indices_when_order_given():

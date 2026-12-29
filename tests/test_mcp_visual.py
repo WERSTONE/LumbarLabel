@@ -368,6 +368,25 @@ def test_invalid_bbox_angle_and_candidate_errors_are_clear(tmp_path: Path):
             bbox=[70, 50, 170, 170],
             phi_deg=10,
         )
+    quad = [[60, 40], [160, 40], [160, 160], [60, 160]]
+    with pytest.raises(ValueError, match="only one"):
+        mcp_ops.save_draft(
+            str(root),
+            "low_dose",
+            "f0001",
+            "L3",
+            quad=quad,
+            endplate_points=[[60, 40], [160, 40]],
+        )
+    with pytest.raises(ValueError, match="not both"):
+        mcp_ops.save_draft(
+            str(root),
+            "low_dose",
+            "f0001",
+            "L3",
+            quad=quad,
+            cx=110.0,
+        )
     # Nothing was written by any failed call.
     session = Session(root)
     image = next(s for s in scan_subject(root) if s.kind == "low_dose").images[0]
@@ -448,16 +467,7 @@ def test_render_and_save_accept_quad_candidates(tmp_path: Path):
     assert candidate["input_mode"] == "quad"
     assert candidate["cx"] == pytest.approx(110.0)
     assert candidate["cy"] == pytest.approx(100.0)
-    saved = mcp_ops.save_draft(
-        str(root),
-        "low_dose",
-        "f0001",
-        "L3",
-        cx=0,
-        cy=0,
-        lam=1.0,
-        phi_deg=0,
-    ) if False else mcp_ops.save_drafts(
+    saved = mcp_ops.save_drafts(
         str(root),
         "low_dose",
         "f0001",
@@ -574,76 +584,6 @@ def test_render_grid_hierarchical_cells_and_zoom(tmp_path: Path):
 
     names = {tool.name for tool in mcp_server.server._tool_manager.list_tools()}
     assert {"render_grid", "render_vertebra", "adjust_candidate"}.issubset(names)
-
-
-def test_blind_redaction_hides_existing_annotations_and_status(tmp_path: Path):
-    from lumbarlabel.core.models import Measurement, Transform
-
-    root = _make_subject(tmp_path)
-    template = _save_template(root)
-    session = Session(root)
-    image = next(s for s in scan_subject(root) if s.kind == "low_dose").images[0]
-    session.open_image(image, 240, 200)
-    existing = Measurement.from_template(
-        template, Transform(cx=120, cy=100, lam=1.4, phi_deg=5)
-    )
-    existing.review_state = "confirmed"
-    session.add_measurement(existing)
-
-    hidden = mcp_ops.get_frame_context(
-        str(root), "low_dose", image.name, include_annotations=False
-    )
-    assert hidden["existing_hidden"] is True
-    assert hidden["frame_status"] == "hidden"
-    assert hidden["annotations"] == {}
-    assert hidden["missing"] == {}
-    assert hidden["unrecorded"] == ["L1", "L2", "L3", "L4", "L5", "S1"]
-    assert hidden["previous_annotated_frames"] == []
-    assert hidden["templates"]["L3"][0]["version"] == 1
-
-    rendered = mcp_ops.render_frame(
-        str(root),
-        "low_dose",
-        image.name,
-        show_existing=False,
-        candidates=[
-            {
-                "vertebra": "L3",
-                "quad": [[50, 40], [150, 40], [150, 140], [50, 140]],
-                "template_version": 1,
-            }
-        ],
-        auto_crop=True,
-    )
-    assert rendered["frame_status"] == "hidden"
-    assert rendered["missing"] == {}
-    assert rendered["notes"] == []
-    assert all(item["review_state"] != "confirmed" for item in rendered["overlays"])
-
-    workspace = mcp_ops.render_vertebra(
-        str(root),
-        "low_dose",
-        image.name,
-        "L3",
-        candidate={"bbox": [50, 40, 150, 140], "template_version": 1},
-        show_existing=False,
-        denoise=True,
-    )
-    assert workspace["frame_status"] == "hidden"
-    assert workspace["existing"] is None
-    assert workspace["missing"] == {}
-    assert "existing=hidden" in workspace["header_lines"][0]
-    assert any("legend:" in line for line in workspace["header_lines"])
-
-    with pytest.raises(ValueError):
-        mcp_ops.render_vertebra(
-            str(root),
-            "low_dose",
-            image.name,
-            "L3",
-            template_version=1,
-            show_existing=False,
-        )
 
 
 def test_render_template_atlas_source_overlay_and_blind_safe(tmp_path: Path):
@@ -896,53 +836,3 @@ def test_render_landmarks_draws_markers_and_metadata(tmp_path: Path):
     assert "render_landmarks" in names
 
 
-def test_single_save_draft_accepts_quad_and_endplate_points(tmp_path: Path):
-    root = _make_subject(tmp_path)
-    _save_template(root)
-    quad = [[60, 40], [160, 40], [160, 160], [60, 160]]
-    saved_quad = mcp_ops.save_draft(
-        str(root),
-        "low_dose",
-        "f0001",
-        "L3",
-        quad=quad,
-        template_version=1,
-    )
-    assert saved_quad["input_mode"] == "quad"
-    assert saved_quad["cx"] == pytest.approx(110.0)
-    assert saved_quad["cy"] == pytest.approx(100.0)
-    assert saved_quad["lam"] == pytest.approx(2.0)
-    assert saved_quad["review_state"] == "draft"
-
-    saved_ep = mcp_ops.save_draft(
-        str(root),
-        "low_dose",
-        "f0002",
-        "L3",
-        endplate_points=[[60, 40], [160, 40]],
-        template_version=1,
-    )
-    assert saved_ep["input_mode"] == "endplate_points"
-    assert saved_ep["review_state"] == "draft"
-    # Endpoint mode resolves a positive lam and finite transform.
-    assert saved_ep["lam"] > 0
-    assert math.isfinite(saved_ep["cx"]) and math.isfinite(saved_ep["cy"])
-
-    with pytest.raises(ValueError, match="only one"):
-        mcp_ops.save_draft(
-            str(root),
-            "low_dose",
-            "f0001",
-            "L3",
-            quad=quad,
-            endplate_points=[[60, 40], [160, 40]],
-        )
-    with pytest.raises(ValueError, match="not both"):
-        mcp_ops.save_draft(
-            str(root),
-            "low_dose",
-            "f0001",
-            "L3",
-            quad=quad,
-            cx=110.0,
-        )

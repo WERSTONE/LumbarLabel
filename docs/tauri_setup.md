@@ -140,7 +140,7 @@ Python unless `LUMBARLABEL_API_SIDECAR` points to one. `run-web.ps1` prefers rep
 > were rebuilt from current sources. Launching `src-tauri\target\release\lumbarlabel.exe` with a
 > temp data root started the bundled sidecar on `127.0.0.1:8765`; `/api/health` returned 200 and
 > unauthenticated `/api/subjects` returned 401. The rebuilt sidecar was also smoke-tested with token
-> auth for repeat-scoped frames and export summary. Frontend/backend tests: 100 frontend + 175 Python.
+> auth for repeat-scoped frames and export summary. Frontend/backend tests: 95 frontend + 163 Python.
 
 ## Security and known limitations
 

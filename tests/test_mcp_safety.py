@@ -488,6 +488,17 @@ def test_show_existing_false_has_no_image_metadata_or_header_leak(tmp_path: Path
     assert hidden_ctx["next_annotated_frames"] == []
     assert "90.0" not in ctx_text
     assert "confirmed" not in ctx_text
+    assert hidden_ctx["unrecorded"] == list(VERTEBRAE)
+    assert hidden_ctx["templates"]["L3"][0]["version"] == 1
+    with pytest.raises(ValueError):
+        mcp_ops.render_vertebra(
+            str(root),
+            "low_dose",
+            image.name,
+            "L3",
+            template_version=template.version,
+            show_existing=False,
+        )
 
 
 def test_mcp_repeat_scope_isolated_for_reads_writes_qc_and_tracking(tmp_path: Path):

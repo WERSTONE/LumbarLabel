@@ -309,15 +309,15 @@ def test_track_preflight_reports_pending_skip_reasons_and_truncation(api):
     assert after == before
 
 
-@pytest.mark.parametrize("value", ["abc", "0", "-1"])
-def test_track_preflight_rejects_invalid_frame_count(api, value):
+def test_track_preflight_rejects_invalid_frame_count(api):
     client: Client = api["client"]
     _build_preflight_dataset(api["data_root"])
     base_query = {"subject": "0001", "series": "高剂量X线", "frame": "R01.jpg"}
-    res = client.get(
-        "/api/agent/track_preflight", {**base_query, "frame_count": value}
-    )
-    assert res.status == 400, f"frame_count={value!r} returned {res.status}: {res.body!r}"
+    for value in ("abc", "0", "-1"):
+        res = client.get(
+            "/api/agent/track_preflight", {**base_query, "frame_count": value}
+        )
+        assert res.status == 400, f"frame_count={value!r} returned {res.status}: {res.body!r}"
 
 
 def _chat_completion(message: dict) -> dict:

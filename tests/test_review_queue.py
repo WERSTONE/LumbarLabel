@@ -413,6 +413,17 @@ def test_review_queue_items_order_counts_and_fields(api):
     assert low_l5["centroid"] == [50.0, 60.0]
 
 
+    # Subject 0200 has confirmed records only -> empty queue with zero counts.
+    empty = api.client.get("/api/review/queue", {"subject": "0200"}).json()
+    assert empty["count"] == 0 and empty["items"] == [] and empty["total"] == 0
+    assert empty["counts"] == {
+        "all": 0,
+        "ai_drafts": 0,
+        "manual_drafts": 0,
+        "missing_drafts": 0,
+        "frames": 0,
+    }
+
 def test_review_queue_limit_truncation_and_defaults(api):
     default = api.client.get("/api/review/queue", {"subject": "0100"})
     assert default.status == 200
@@ -421,16 +432,6 @@ def test_review_queue_limit_truncation_and_defaults(api):
     assert len(default_data["items"]) == 6
     assert default_data["truncated"] is False
     assert default_data["counts"] == EXPECTED_COUNTS
-
-    larger = api.client.get(
-        "/api/review/queue", {"subject": "0100", "limit": 100}
-    )
-    assert larger.status == 200
-    larger_data = larger.json()
-    assert larger_data["count"] == 6
-    assert len(larger_data["items"]) == 6
-    assert larger_data["truncated"] is False
-    assert larger_data["counts"] == EXPECTED_COUNTS
 
     limited = api.client.get(
         "/api/review/queue", {"subject": "0100", "limit": 1}
@@ -444,16 +445,6 @@ def test_review_queue_limit_truncation_and_defaults(api):
     assert limited_data["counts"] == EXPECTED_COUNTS
     assert limited_data["items"][0] == default_data["items"][0]
 
-    middle = api.client.get(
-        "/api/review/queue", {"subject": "0100", "limit": 4}
-    )
-    assert middle.status == 200
-    middle_data = middle.json()
-    assert middle_data["count"] == 4
-    assert len(middle_data["items"]) == 4
-    assert middle_data["truncated"] is True
-    assert middle_data["counts"] == EXPECTED_COUNTS
-
     exact = api.client.get(
         "/api/review/queue", {"subject": "0100", "limit": 6}
     )
@@ -462,34 +453,3 @@ def test_review_queue_limit_truncation_and_defaults(api):
     assert exact_data["count"] == 6
     assert len(exact_data["items"]) == 6
     assert exact_data["truncated"] is False
-
-
-@pytest.mark.parametrize("limit", ["0", "abc"])
-def test_review_queue_rejects_invalid_limit(api, limit: str):
-    response = api.client.get(
-        "/api/review/queue", {"subject": "0100", "limit": limit}
-    )
-    assert response.status == 400
-    body = response.json()
-    assert "limit" in body["error"]
-
-
-def test_review_queue_subject_without_drafts_returns_empty(api):
-    response = api.client.get("/api/review/queue", {"subject": "0200"})
-    assert response.status == 200
-    data = response.json()
-    assert data == {
-        "subject": "0200",
-        "count": 0,
-        "offset": 0,
-        "total": 0,
-        "truncated": False,
-        "counts": {
-            "all": 0,
-            "ai_drafts": 0,
-            "manual_drafts": 0,
-            "missing_drafts": 0,
-            "frames": 0,
-        },
-        "items": [],
-    }

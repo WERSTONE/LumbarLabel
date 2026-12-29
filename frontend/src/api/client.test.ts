@@ -391,6 +391,11 @@ describe('phase 2 API surface', () => {
 
   it('builds export download URLs and parses filename', async () => {
     expect(exportUrl('0001', 'all')).toBe('/api/export?subject=0001&format=all');
+    const confirmedUrl = exportUrl('0001', 'csv', true);
+    const confirmedParams = new URL(confirmedUrl, 'http://localhost').searchParams;
+    expect(confirmedParams.get('format')).toBe('csv');
+    expect(confirmedParams.get('confirmed_only')).toBe('1');
+    expect(new URL(exportUrl('0001', 'csv', false), 'http://localhost').searchParams.has('confirmed_only')).toBe(false);
     const blob = new Blob(['zip-bytes'], { type: 'application/zip' });
     vi.stubGlobal(
       'fetch',
@@ -509,17 +514,20 @@ describe('phase 3 API config bootstrap and auth', () => {
         blob: async () => blob,
       });
     vi.stubGlobal('fetch', fetchMock);
-    const result = await downloadExport('0001', 'all');
+    const result = await downloadExport('0001', 'csv', true);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const [headerUrl, headerInit] = fetchMock.mock.calls[0] as unknown as [
       string,
       RequestInit,
     ];
-    expect(headerUrl).toBe('http://127.0.0.1:43210/api/export?subject=0001&format=all');
+    expect(headerUrl).toBe(
+      'http://127.0.0.1:43210/api/export?subject=0001&format=csv&confirmed_only=1',
+    );
     expect(new Headers(headerInit.headers).get('X-LumbarLabel-Token')).toBe('tok-export');
     const [fallbackUrl] = fetchMock.mock.calls[1] as unknown as [string];
     expect(fallbackUrl).toContain('token=tok-export');
-    expect(result.filename).toBe('0001_all.zip');
+    expect(fallbackUrl).toContain('confirmed_only=1');
+    expect(result.filename).toBe('0001_confirmed_measurements.csv.zip');
     expect(result.blob).toBe(blob);
   });
 

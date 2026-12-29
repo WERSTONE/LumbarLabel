@@ -38,8 +38,8 @@ LumbarLabel 是面向腰椎侧位 X 线片的模板化标注、人工复核与�
 
 ### 最近验证状态
 
-- Python：**175 passed**（`uv run pytest -q -o addopts=""`）
-- 前端：**100 passed / 13 个测试文件**（`npm --prefix frontend run test`），`npm --prefix frontend run build` 通过
+- Python：**163 passed**（`uv run pytest -q -o addopts=""`）
+- 前端：**95 passed / 12 个测试文件**（`npm --prefix frontend run test`），`npm --prefix frontend run build` 通过
 - 浏览器实测（合成临时数据，1280×800）：盲标队列/QC 作用域与按副本写入、盲标导出/模板写保护、对象级跨帧副本列表、缺失草稿/确认与覆盖弹窗、Modal 中 Dropdown Esc 分层、设置预设清 Key 提示、全局复核队列与角标、QC 列名/参考、导出按钮与摘要；1024×640 无横向溢出。
 - sidecar：此前版本由 `scripts/build_sidecar.ps1` 构建验证通过（约 27 MB）；本轮源码修改后**尚未重建**
 - 安装包：`src-tauri/target/release/bundle/nsis/LumbarLabel_0.1.0_x64-setup.exe` 为上一版产物（约 28.4 MiB）；本轮修改后尚未重建 Tauri release/NSIS，发布前需重跑 sidecar + Tauri 构建并复验安装包
@@ -109,7 +109,7 @@ cd src-tauri
 项目已完成 Tauri v2 + React/TS + Python API sidecar 迁移；PySide6/Qt 已退役，不要重新引入。
 Python 用 uv/.venv；运行/打包用 run-web.ps1、run-tauri.ps1、scripts/build_sidecar.ps1；
 先运行 uv run pytest -q -o addopts=""、npm --prefix frontend run test、npm --prefix frontend run build 确认基线。
-当前验证基线：175 Python / 100 frontend；sidecar 与 NSIS 安装包此前已构建验证（本轮代码修改后未重新打包发布）。
+当前验证基线：163 Python / 95 frontend；sidecar 与 NSIS 安装包此前已构建验证（本轮代码修改后未重新打包发布）。
 
 当前目标：按用户明确需求做小而准确的维护，只修复用户反馈的问题或发布必需项，不实现未要求的重构。
 保留安全语义：confirmed 保护（保存/更新/删除/清除的任何覆盖都必须显式 overwrite_confirmed，404/409 映射中文）、MCP/Agent 写入只生成 draft、

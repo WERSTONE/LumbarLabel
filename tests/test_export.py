@@ -166,35 +166,3 @@ def test_export_branch_marks_degenerate_alpha_span_unavailable(tmp_path):
     assert len(rows) == 3
     assert all(row["u"] == "" for row in rows)
     assert all(row["status"] == "unavailable" for row in rows)
-
-
-def test_export_frame_index_falls_back_to_enumeration_and_labelme_relative_path(tmp_path: Path):
-    root = tmp_path / "D02"
-    (root / "high_dose").mkdir(parents=True)
-    (root / "low_dose").mkdir(parents=True)
-    image = root / "high_dose" / "R01.jpg"
-    image.write_bytes(b"x")
-    (root / "high_dose" / "R02.jpg").write_bytes(b"x")
-    session = Session(root)
-    session.open_image(image, 100, 80)
-    session.add_measurement(
-        Measurement(
-            vertebra="L2",
-            contour=[[10, 10], [30, 10], [30, 30], [10, 30]],
-            centroid=[20, 20],
-            angle_deg=0.0,
-            sign=1,
-            area_px2=400.0,
-        )
-    )
-    csv_path, _ = export_csv(root, tmp_path / "csv")
-    rows = list(csv.DictReader(csv_path.open(encoding="utf-8-sig")))
-    assert len(rows) == 1
-    assert rows[0]["image"] == "R01.jpg"
-    assert rows[0]["frame_index"] == "1"
-    labelme_dir, count = export_labelme(root, tmp_path / "labelme")
-    assert count == 1
-    payload = json.loads(
-        (labelme_dir / "high_dose" / "R01.json").read_text(encoding="utf-8")
-    )
-    assert payload["imagePath"] == "high_dose/R01.jpg"

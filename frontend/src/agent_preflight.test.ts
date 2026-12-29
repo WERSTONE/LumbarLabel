@@ -57,7 +57,7 @@ afterEach(async () => {
 });
 
 describe('fetchTrackPreflight', () => {
-  it('calls the track preflight endpoint with ordered query params', async () => {
+  it('builds ordered query params and omits frame_count when absent', async () => {
     const fetchMock = vi.fn(async () => mockResponse(PREFLIGHT));
     vi.stubGlobal('fetch', fetchMock);
 
@@ -67,29 +67,21 @@ describe('fetchTrackPreflight', () => {
       frame: 'R01.jpg',
       frame_count: 5,
     });
-
     expect(result).toEqual(PREFLIGHT);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith(
+    expect(fetchMock.mock.calls[0]).toEqual([
       '/api/agent/track_preflight?subject=0001&series=%E9%AB%98%E5%89%82%E9%87%8FX%E7%BA%BF&frame=R01.jpg&frame_count=5',
       undefined,
-    );
-  });
-
-  it('omits frame_count when not provided', async () => {
-    const fetchMock = vi.fn(async () => mockResponse(PREFLIGHT));
-    vi.stubGlobal('fetch', fetchMock);
+    ]);
 
     await fetchTrackPreflight({
       subject: '0001',
       series: '高剂量X线',
       frame: 'R01.jpg',
     });
-
-    expect(fetchMock).toHaveBeenCalledWith(
+    expect(fetchMock.mock.calls[1]).toEqual([
       '/api/agent/track_preflight?subject=0001&series=%E9%AB%98%E5%89%82%E9%87%8FX%E7%BA%BF&frame=R01.jpg',
       undefined,
-    );
+    ]);
   });
 });
 
