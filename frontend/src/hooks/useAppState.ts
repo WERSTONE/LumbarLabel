@@ -24,6 +24,7 @@ export function useAppState() {
 
   const {
     subjects,
+    dataRoot,
     subject,
     seriesList,
     series,
@@ -70,6 +71,7 @@ export function useAppState() {
 
   const {
     initialize,
+    changeDataRoot,
     selectSubject,
     selectSeries,
     selectFrame,
@@ -192,6 +194,7 @@ export function useAppState() {
   return {
     // data
     subjects,
+    dataRoot,
     subject,
     seriesList,
     series,
@@ -237,6 +240,7 @@ export function useAppState() {
     branches,
     // navigation
     initialize,
+    changeDataRoot,
     selectSubject,
     selectSeries,
     selectFrame,

@@ -76,12 +76,13 @@ shown immediately and the frontend handles API startup errors.
 | --- | --- |
 | `LUMBARLABEL_API_SIDECAR` | Explicit sidecar executable path (overrides bundled/dev resolution). |
 | `LUMBARLABEL_PYTHON` | Dev Python interpreter path/name (also honored by `run-web.ps1`). |
-| `LUMBARLABEL_DATA_ROOT` | Subject data root (Windows default `D:/lumber/data/raw`; Linux default `~/Documents/LumbarLabel`; Python API on Windows falls back to cwd if the D: path does not exist). |
+| `LUMBARLABEL_DATA_ROOT` | Subject data root override. Without it, the app uses the directory selected in Settings (persisted in `~/.lumbarlabel/settings.json`), otherwise `~/Documents/LumbarLabel` on both Windows and Linux. |
+| `LUMBARLABEL_CONFIG_DIR` | Config directory override (default `~/.lumbarlabel`); holds agent config and selected data directory. |
 | `LUMBARLABEL_REPO_ROOT` | Explicit repository root containing `src/lumbarlabel` (dev fallback). |
 | `LUMBARLABEL_API_TOKEN` | Generated per launch by Rust and passed to the sidecar (overrides any inherited value for the child). For browser/`run-web.ps1` mode, setting it enables token auth on the backend. |
 
 Tauri config highlights: `productName`/`identifier` = `LumbarLabel` / `com.lumbarlabel.desktop`,
-version `0.1.0`; window `main` 1440x920 (min 1024x640, `decorations: false`, custom titlebar);
+version `0.1.1`; window `main` 1440x920 (min 1024x640, `decorations: false`, custom titlebar);
 `frontendDist: ../frontend/dist`; `devUrl: http://localhost:5173`; bundle resource copies
 `bin/lumbarlabel-api.exe` (Windows) or `bin/lumbarlabel-api` (Linux) into the installed
 app resources. Capabilities grant only `main` window controls
@@ -128,7 +129,7 @@ Artifacts:
 | Standalone sidecar | `src-tauri/bin/lumbarlabel-api.exe` (Windows) / `src-tauri/bin/lumbarlabel-api` (Linux) |
 | Release app | `src-tauri\target\release\lumbarlabel.exe` |
 | Release resource copy | `src-tauri/target/release/lumbarlabel-api(.exe)` |
-| NSIS installer (Windows) | `src-tauri/target/release/bundle/nsis/LumbarLabel_0.1.0_x64-setup.exe` |
+| NSIS installer (Windows) | `src-tauri/target/release/bundle/nsis/LumbarLabel_0.1.1_x64-setup.exe` |
 | Linux bundle | `src-tauri/target/release/bundle/deb/*.deb` / `bundle/appimage/*.AppImage` |
 
 NSIS default is a per-user install containing `lumbarlabel.exe`, `lumbarlabel-api.exe`, and
@@ -140,7 +141,7 @@ and Linux x64 assets from the same tag.
 
 ```powershell
 # Windows PowerShell
-.\run-tauri.ps1 -DataRoot D:/lumber/data/raw -NoInstall
+.\run-tauri.ps1 -DataRoot D:/data/objects -NoInstall
 .\run-web.ps1                    # API + frontend/dist at http://127.0.0.1:8765/
 .\run-web.ps1 -Build
 .\run-web.ps1 -Dev               # API + Vite (http://localhost:5173/, proxies /api)
@@ -194,10 +195,10 @@ Python unless `LUMBARLABEL_API_SIDECAR` points to one. `run-web.ps1` prefers rep
 | `failed to spawn bundled API sidecar` | Verify `lumbarlabel-api.exe` (Windows) or `lumbarlabel-api` (Linux) exists next to the main binary / in resources, or set `LUMBARLABEL_API_SIDECAR`; Windows may block an unsigned downloaded exe. |
 | `failed to spawn Python API sidecar` (dev) | Run `uv sync --dev`; test `uv run python -c "import PIL, numpy"`; or set `LUMBARLABEL_PYTHON`. |
 | Window opens but frontend says API unavailable | Check stderr lines prefixed `[lumbarlabel][api]` and the logged `selected loopback API port <N>`; `curl http://127.0.0.1:<N>/api/health`; verify sidecar resolution. |
-| API health timeout (25s) | Run `uv run python -m lumbarlabel.api --host 127.0.0.1 --port 8765 --data-root D:/lumber/data/raw` (add `--log-level DEBUG`) or the frozen exe manually and read the traceback; check the logged chosen port. |
+| API health timeout (25s) | Run `uv run python -m lumbarlabel.api --host 127.0.0.1 --port 8765 --data-root <data-dir>` (add `--log-level DEBUG`) or the frozen exe manually and read the traceback; check the logged chosen port. |
 | `401 unauthorized` / frontend can't call API | Frontend must fetch `get_api_config` and send `X-LumbarLabel-Token` (or `?token=`) on every `/api/*` request except `/api/health`; ensure the sidecar/installer were rebuilt after backend changes. In browser mode set `LUMBARLABEL_API_TOKEN` consistently for server + client. If the token is unset, auth is disabled for local development. |
 | Port `8765` already in use | Expected if another app/dev server owns it: the launcher probes and picks `8766+` or an ephemeral port, and the frontend uses the returned `api_base`. Nothing to fix; check logs for the chosen port. |
-| Wrong data root in app | The app always launches its own sidecar (no reuse); verify `LUMBARLABEL_DATA_ROOT` in the environment and restart. |
+| Wrong data root in app | The app always launches its own sidecar (no reuse); check `LUMBARLABEL_DATA_ROOT`, the path shown in Settings, and restart. |
 | Vite dev server port mismatch | `devUrl` is fixed at `http://localhost:5173` (`strictPort: true`); `run-web.ps1 -Dev -Port <n>` passes the API port to Vite via `LUMBARLABEL_API_PORT`. Avoid running two dev servers. |
 | `scripts/build_sidecar.ps1` fails: `uv not found` | Install uv, run `uv sync --dev` at repo root (PyInstaller is a dev dependency). |
 | PowerShell execution policy blocks scripts | `powershell -ExecutionPolicy Bypass -File .\scripts\build_sidecar.ps1` (or `Set-ExecutionPolicy -Scope Process Bypass`). |

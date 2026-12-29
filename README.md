@@ -42,14 +42,14 @@ LumbarLabel 把模板化椎体标注、人工确认与复核、盲标重复性�
 
 | 平台 | 文件 | 使用方式 |
 | --- | --- | --- |
-| Windows x64 | `LumbarLabel_0.1.0_x64-setup.exe` | 运行安装程序 |
+| Windows x64 | `LumbarLabel_0.1.1_x64-setup.exe` | 运行安装程序 |
 | Linux x64 | `.deb` / `.AppImage` | `sudo apt install ./<下载的 .deb 文件>`，或为 AppImage 添加执行权限后运行 |
 
 每个 Release 同时提供 `SHA256SUMS.txt` 用于校验下载文件。
 
 ## 使用
 
-1. 启动应用，将数据按 `<数据目录>/<对象>/<序列>/<图像文件>` 放置。Windows 默认数据目录为 `D:/lumber/data/raw`，Linux 默认 `~/Documents/LumbarLabel`，也可通过 `LUMBARLABEL_DATA_ROOT` 指定。
+1. 启动应用，将数据按 `<数据目录>/<对象>/<序列>/<图像文件>` 放置。Windows 默认数据目录为 `%USERPROFILE%\Documents\LumbarLabel`，Linux 默认 `~/Documents/LumbarLabel`；也可以在空数据页或设置中选择已有数据目录，或通过 `LUMBARLABEL_DATA_ROOT` 指定。
 2. 在左侧选择对象、序列与帧，在工具栏选择椎体并创建或放置模板。
 3. 调整轮廓后保存草稿；在待复核队列接受/拒绝草稿，或确认整帧。
 4. 在标题栏导出结果，或在设置中配置 AI 助手；需要盲评时通过“盲标”进入独立副本。

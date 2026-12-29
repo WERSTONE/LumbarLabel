@@ -13,6 +13,7 @@ from ..core import imaging, mcp_ops
 from ..core.models import VERTEBRAE, frame_status
 from .common import (
     ApiError,
+    _body_required_str,
     _content_type_for_image,
     _file_signature,
     _parse_repeat,
@@ -37,9 +38,22 @@ def _health_payload(state: ApiState) -> dict[str, Any]:
 
 
 def _subjects_payload(state: ApiState) -> dict[str, Any]:
+    root = state.data_root
     return {
-        "subjects": mcp_ops.list_subjects(data_root=str(state.data_root))
+        "subjects": (
+            mcp_ops.list_subjects(data_root=str(root)) if root.is_dir() else []
+        ),
+        "data_root": str(root),
     }
+
+
+def _data_root_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
+    raw = _body_required_str(body, "data_root")
+    try:
+        root = state.set_data_root(raw)
+    except (OSError, ValueError) as exc:
+        raise ApiError(400, "无法使用该数据目录", str(exc)) from exc
+    return {"ok": True, "data_root": str(root)}
 
 
 def _series_payload(state: ApiState, query: dict[str, list[str]]) -> dict[str, Any]:

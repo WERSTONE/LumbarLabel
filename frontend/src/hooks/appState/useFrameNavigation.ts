@@ -8,6 +8,7 @@ import {
   fetchSeries,
   fetchSubjects,
   redoHistory,
+  updateDataRoot,
   undoHistory,
 } from '../../api/client';
 import type { ContextResponse, FrameInfo, Vertebra } from '../../api/types';
@@ -32,7 +33,8 @@ export function useFrameNavigation(core: AppCore) {
     subjectRef, seriesRef, frameRef, framesRef, contextRef, selectedRef,
     candidateRef, templateDraftRef, templateChoicesRef, activeRepeatRef, busyRef,
     subjectTokenRef, framesTokenRef, contextTokenRef, rootTokenRef,
-    setSubjects, setSubject, setSeriesList, setSeries, setFrames, setFrame,
+    setSubjects, setDataRoot,
+    setSubject, setSeriesList, setSeries, setFrames, setFrame,
     setContext, setPhase, setBootError, setBootErrorStatus, setLoadingSubjects,
     setFramesLoading, setFramesError, setContextLoading, setContextError,
     setSelected, setTemplateChoices, setBranches, setImageNonce,
@@ -227,6 +229,7 @@ export function useFrameNavigation(core: AppCore) {
       if (!response) throw lastError ?? new Error('无法连接本地 API 服务');
       if (token !== rootTokenRef.current) return;
       const list = normalizeSubjects(response.subjects);
+      setDataRoot(response.data_root ?? null);
       setSubjects(list);
       if (list.length === 0) {
         subjectRef.current = null;
@@ -256,6 +259,39 @@ export function useFrameNavigation(core: AppCore) {
       if (token === rootTokenRef.current) setLoadingSubjects(false);
     }
   }, [applyCandidate, clearOpenFrame, openSubject]);
+
+  const changeDataRoot = useCallback(
+    async (path: string): Promise<void> => {
+      const trimmed = path.trim();
+      if (!trimmed) throw new Error('数据目录不能为空');
+      const response = await updateDataRoot(trimmed);
+      setDataRoot(response.data_root);
+      subjectRef.current = null;
+      setSubject(null);
+      seriesRef.current = null;
+      setSeries(null);
+      framesRef.current = [];
+      setFrames([]);
+      clearOpenFrame();
+      applyCandidate(null);
+      applyTemplateDraft(null);
+      setRepeatState(null);
+      setRepeatIdsBoth([]);
+      setBranches([]);
+      templateChoicesRef.current = {};
+      setTemplateChoices({});
+      await initialize();
+    },
+    [
+      applyCandidate,
+      applyTemplateDraft,
+      clearOpenFrame,
+      initialize,
+      setRepeatIdsBoth,
+      setRepeatState,
+      setTemplateChoices,
+    ],
+  );
 
   useEffect(() => {
     void initialize();
@@ -705,6 +741,7 @@ export function useFrameNavigation(core: AppCore) {
 
   return {
     initialize,
+    changeDataRoot,
     selectSubject,
     selectSeries,
     selectFrame,

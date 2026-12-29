@@ -417,6 +417,40 @@ describe('SettingsDialog API key safety', () => {
     unmount();
   });
 
+  it('changes the data directory through the directory picker callback', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => mockResponse({ ok: true, version: '1', data_root: 'D:/data' })),
+    );
+    const onChangeDataRoot = vi.fn(async () => undefined);
+    const { unmount } = render(
+      <SettingsDialog
+        dataRoot="D:/data"
+        onChangeDataRoot={onChangeDataRoot}
+        config={config}
+        configLoading={false}
+        configError={null}
+        onClose={vi.fn()}
+        onRetryConfig={vi.fn()}
+        onSave={vi.fn(async () => config)}
+        onTest={vi.fn(async () => ({ ok: true, message: 'ok' }))}
+        onTestCapabilities={vi.fn(async () => ({ ok: true, tool_calling: true, vision: true }))}
+      />,
+    );
+    await flush();
+    const originalPrompt = window.prompt;
+    window.prompt = vi.fn(() => 'D:/new-data');
+    try {
+      click(findButton('更改'));
+      await flush();
+      expect(window.prompt).toHaveBeenCalled();
+      expect(onChangeDataRoot).toHaveBeenCalledWith('D:/new-data');
+    } finally {
+      window.prompt = originalPrompt;
+      unmount();
+    }
+  });
+
   it('shows a visible enable label and copyable data directory', async () => {
     vi.stubGlobal(
       'fetch',

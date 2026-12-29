@@ -22,13 +22,6 @@ while [ $# -gt 0 ]; do
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
-if [ -z "$DATA_ROOT" ]; then
-  if [ "$(uname -s)" = "Linux" ]; then
-    DATA_ROOT="$HOME/Documents/LumbarLabel"
-  else
-    DATA_ROOT="D:/lumber/data/raw"
-  fi
-fi
 if [ -z "$PYTHON_PATH" ]; then
   if [ -x "$ROOT/.venv/bin/python" ]; then
     PYTHON_PATH="$ROOT/.venv/bin/python"
@@ -55,10 +48,15 @@ open_browser() {
   fi
 }
 
+DATA_ARGS=()
+if [ -n "$DATA_ROOT" ]; then
+  DATA_ARGS=(--data-root "$DATA_ROOT")
+fi
+
 if [ "$DEV" = "1" ]; then
   export LUMBARLABEL_API_PORT="$PORT"
   LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/lumbarlabel-web.XXXXXX")"
-  "$PYTHON_PATH" -m lumbarlabel.api --host 127.0.0.1 --port "$PORT" --data-root "$DATA_ROOT" \
+  "$PYTHON_PATH" -m lumbarlabel.api --host 127.0.0.1 --port "$PORT" "${DATA_ARGS[@]}" \
     >"$LOG_DIR/api.out.log" 2>"$LOG_DIR/api.err.log" &
   API_PID=$!
   cleanup() {
@@ -79,4 +77,4 @@ if [ "$BUILD" = "1" ] || [ ! -f "$ROOT/frontend/dist/index.html" ]; then
 fi
 open_browser "http://127.0.0.1:$PORT/"
 echo "[run-web] Serving LumbarLabel at http://127.0.0.1:$PORT/ (Ctrl+C to stop)"
-exec "$PYTHON_PATH" -m lumbarlabel.api --host 127.0.0.1 --port "$PORT" --data-root "$DATA_ROOT" --static "$ROOT/frontend/dist"
+exec "$PYTHON_PATH" -m lumbarlabel.api --host 127.0.0.1 --port "$PORT" "${DATA_ARGS[@]}" --static "$ROOT/frontend/dist"

@@ -16,7 +16,7 @@
   to the Vite proxy via LUMBARLABEL_API_PORT.
 
 .PARAMETER DataRoot
-  Subject data root. Defaults to $env:LUMBARLABEL_DATA_ROOT, then D:/lumber/data/raw.
+  Subject data root. Defaults to $env:LUMBARLABEL_DATA_ROOT, then the saved/default directory.
 
 .PARAMETER Python
   Python executable. Defaults to $env:LUMBARLABEL_PYTHON, repo .venv (created with
@@ -40,7 +40,7 @@
   Start API on 127.0.0.1:8765 and Vite on http://localhost:5173/.
 
 .EXAMPLE
-  .\run-web.ps1 -Build -DataRoot D:/lumber/data/raw -NoBrowser
+  .\run-web.ps1 -Build -DataRoot D:/data/objects -NoBrowser
 #>
 param(
     [int]$Port = 8765,
@@ -95,7 +95,7 @@ function Resolve-Python {
 function Resolve-DataRoot {
     if ($DataRoot) { return $DataRoot }
     if ($env:LUMBARLABEL_DATA_ROOT) { return $env:LUMBARLABEL_DATA_ROOT }
-    return "D:/lumber/data/raw"
+    return ""
 }
 
 function Open-BrowserUrl {
@@ -151,7 +151,8 @@ if ($Dev) {
     $apiErr = Join-Path $tempDir "lumbarlabel-api-$Port-$stamp.err.log"
 
     # Start-Process joins ArgumentList with spaces; quote the only free-form path.
-    $apiArgLine = "-m lumbarlabel.api --host 127.0.0.1 --port $Port --data-root `"$data`""
+    $dataArg = if ($data) { "--data-root `"$data`"" } else { "" }
+    $apiArgLine = "-m lumbarlabel.api --host 127.0.0.1 --port $Port $dataArg"
     Write-Host "[run-web] Starting API server in background on http://127.0.0.1:$Port (PID log: $apiOut)"
     $apiProc = Start-Process -FilePath $py -ArgumentList $apiArgLine -WorkingDirectory $root `
         -RedirectStandardOutput $apiOut -RedirectStandardError $apiErr -WindowStyle Hidden -PassThru
@@ -179,7 +180,12 @@ if (-not (Test-Path (Join-Path $dist "index.html"))) {
 $url = "http://127.0.0.1:$Port/"
 Open-BrowserUrl $url
 Write-Host "[run-web] API + static frontend: $url"
-Write-Host "[run-web] Data root: $data"
+$dataLabel = if ($data) { $data } else { "默认/已保存目录" }
+Write-Host "[run-web] Data root: $dataLabel"
 Write-Host "[run-web] Press Ctrl+C to stop."
-& $py -m lumbarlabel.api --host 127.0.0.1 --port $Port --data-root $data --static $dist
+if ($data) {
+    & $py -m lumbarlabel.api --host 127.0.0.1 --port $Port --data-root $data --static $dist
+} else {
+    & $py -m lumbarlabel.api --host 127.0.0.1 --port $Port --static $dist
+}
 exit $LASTEXITCODE

@@ -30,13 +30,12 @@ python -m lumbarlabel.api --host 127.0.0.1 --port 8765 --data-root <dir> [--stat
 ```
 
 With `--static`, the server serves `frontend/dist` and SPA fallback at `/`. Data root lookup for
-the Python API is `LUMBARLABEL_DATA_ROOT` first; otherwise Windows falls back to
-`D:/lumber/data/raw` when present or the current directory, while Linux defaults to
-`~/Documents/LumbarLabel`. `run-web.ps1` defaults to `D:/lumber/data/raw` unless `-DataRoot`/env
-is given; `run-web.sh` uses `LUMBARLABEL_DATA_ROOT` or `~/Documents/LumbarLabel` on Linux;
-the Tauri shell uses `LUMBARLABEL_DATA_ROOT`, else `D:/lumber/data/raw` on Windows or
-`~/Documents/LumbarLabel` on Linux. Subjects must reside under the data root unless
-`LUMBARLABEL_ALLOW_ANY_PATH=1`. Source images are never modified; annotation persistence goes
+the Python API and Tauri shell is `LUMBARLABEL_DATA_ROOT` first; otherwise the directory selected
+in Settings (persisted in `~/.lumbarlabel/settings.json`); otherwise `~/Documents/LumbarLabel`
+on both Windows and Linux. `run-web.ps1` / `run-web.sh` use `LUMBARLABEL_DATA_ROOT` or the same
+documents default; the installed app can switch the root at runtime through
+`POST /api/settings/data_root` (see `/api/settings/data_root`). Subjects must reside under the
+data root unless `LUMBARLABEL_ALLOW_ANY_PATH=1`. Source images are never modified; annotation persistence goes
 through `Session` / `SubjectStore` under `.anno/`. MCP render previews live in the system temp
 directory (`lumbarlabel_mcp`, auto-pruned), and exports generate temporary/output ZIP files.
 
@@ -94,6 +93,7 @@ where applicable.
 | `/api/branches` | Create/update branch (`action`, `phase`, `start`, `end`, optional `index`). |
 | `/api/branches/delete` | Delete branch by `index`. |
 | `/api/repeats/delete` | Delete all files of a blind repeat ID across the subject; repeat IDs validated `[A-Za-z0-9._-]{1,64}`. |
+| `/api/settings/data_root` | Switch active data root (`data_root`); creates the directory if needed, persists it to `~/.lumbarlabel/settings.json`, updates the running sidecar, and returns `{ok, data_root}`. |
 | `/api/history/undo` / `/api/history/redo` | Restore previous/next file snapshot; validates current files match expected snapshot, returns 409 on external modification and keeps history. |
 | `/api/agent/config` | Update built-in assistant config (never returns API key); changing `base_url` without a new `api_key` automatically clears the saved key. |
 | `/api/agent/test` | Test an OpenAI-compatible endpoint (`/models`); error strings redact API keys; base_url override different from saved endpoint never falls back to saved key. |

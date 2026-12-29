@@ -106,6 +106,7 @@ from .handlers_templates_batch import (
 )
 from .handlers_workspace import (
     _context_payload,
+    _data_root_payload,
     _frames_payload,
     _health_payload,
     _image_response,
@@ -531,6 +532,9 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_api_post(self, path: str, body: dict[str, Any]) -> None:
         state = self.api_state
+        if path == "/api/settings/data_root":
+            self._send_json(200, _data_root_payload(state, body))
+            return
         if path == "/api/resolve":
             self._send_json(200, _resolve_payload(state, body))
             return

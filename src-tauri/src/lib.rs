@@ -345,26 +345,64 @@ fn resolve_python(repo_root: &Path) -> OsString {
     }
 }
 
-fn default_data_root() -> PathBuf {
+fn home_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        PathBuf::from("D:/lumber/data/raw")
+        if let Some(value) = env::var_os("USERPROFILE") {
+            if !value.is_empty() {
+                return Some(PathBuf::from(value));
+            }
+        }
+        match (env::var_os("HOMEDRIVE"), env::var_os("HOMEPATH")) {
+            (Some(drive), Some(path)) if !drive.is_empty() && !path.is_empty() => {
+                let mut joined = OsString::from(drive);
+                joined.push(path);
+                Some(PathBuf::from(joined))
+            }
+            _ => None,
+        }
     }
     #[cfg(not(windows))]
     {
-        match env::var_os("HOME") {
-            Some(home) if !home.is_empty() => {
-                PathBuf::from(home).join("Documents").join("LumbarLabel")
-            }
-            _ => PathBuf::from("LumbarLabelData"),
+        env::var_os("HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    }
+}
+
+fn default_data_root() -> PathBuf {
+    home_dir()
+        .map(|home| home.join("Documents").join("LumbarLabel"))
+        .unwrap_or_else(|| PathBuf::from("LumbarLabelData"))
+}
+
+fn settings_file_path() -> Option<PathBuf> {
+    if let Some(dir) = env::var_os("LUMBARLABEL_CONFIG_DIR") {
+        if !dir.is_empty() {
+            return Some(PathBuf::from(dir).join("settings.json"));
         }
+    }
+    home_dir().map(|home| home.join(".lumbarlabel").join("settings.json"))
+}
+
+fn persisted_data_root() -> Option<PathBuf> {
+    let path = settings_file_path()?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let raw = value.get("data_root")?.as_str()?.trim();
+    if raw.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(raw))
     }
 }
 
 fn resolve_data_root() -> OsString {
     match env::var_os("LUMBARLABEL_DATA_ROOT") {
         Some(value) if !value.is_empty() => value,
-        _ => default_data_root().into_os_string(),
+        _ => persisted_data_root()
+            .unwrap_or_else(default_data_root)
+            .into_os_string(),
     }
 }
 
@@ -678,6 +716,7 @@ fn stop_sidecar(app_handle: &tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![get_api_config])
         .setup(|app| {
             let resource_dir = app.path().resource_dir().ok();

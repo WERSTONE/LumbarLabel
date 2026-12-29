@@ -32,6 +32,7 @@ import {
 
 export function useAppCore() {
   const [subjects, setSubjects] = useState<SubjectSummary[]>([]);
+  const [dataRoot, setDataRoot] = useState<string | null>(null);
   const [subject, setSubject] = useState<string | null>(null);
   const [seriesList, setSeriesList] = useState<SeriesInfo[]>([]);
   const [series, setSeries] = useState<string | null>(null);
@@ -214,6 +215,7 @@ export function useAppCore() {
 
   return {
     subjects, setSubjects,
+    dataRoot, setDataRoot,
     subject, setSubject,
     seriesList, setSeriesList,
     series, setSeries,

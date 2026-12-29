@@ -28,6 +28,12 @@ export interface SubjectSummary {
 
 export interface SubjectsResponse {
   subjects: SubjectSummary[];
+  data_root?: string;
+}
+
+export interface DataRootResponse {
+  ok: boolean;
+  data_root: string;
 }
 
 export interface SeriesResponse {

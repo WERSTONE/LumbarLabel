@@ -8,6 +8,7 @@ from typing import Any
 
 from ..core import agent as core_agent
 from ..core import mcp_ops
+from ..core.app_settings import write_data_root_setting
 from .history import _FileSnapshot, _HistoryState, _record_history
 
 IMAGE_CACHE_SIZE = 48
@@ -23,6 +24,12 @@ class ApiState:
     ) -> None:
         root = data_root if data_root is not None else mcp_ops.default_data_root()
         self.data_root = Path(root).expanduser().resolve()
+        try:
+            self.data_root.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            # Leave the error to the API/UI layer so the user can pick another
+            # directory instead of crashing the sidecar at startup.
+            pass
         self.static_dir = (
             Path(static_dir).expanduser().resolve() if static_dir else None
         )
@@ -38,6 +45,24 @@ class ApiState:
         self._history_lock = threading.Lock()
         self._histories: dict[str, _HistoryState] = {}
         self._image_cache: OrderedDict[tuple[Any, ...], bytes] = OrderedDict()
+
+
+    def set_data_root(self, value: str | Path) -> Path:
+        """Switch the active data root and persist it for the next launch."""
+        root = Path(value).expanduser().resolve()
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ValueError(f"无法创建数据目录：{exc}") from exc
+        if not root.is_dir():
+            raise ValueError(f"数据目录不可用：{root}")
+        write_data_root_setting(root)
+        with self.mutation_lock:
+            self.data_root = root
+            self.agent_manager.data_root = root
+            with self._cache_lock:
+                self._image_cache.clear()
+        return root
 
     def history_for(self, root: Path) -> _HistoryState:
         key = str(Path(root).resolve())

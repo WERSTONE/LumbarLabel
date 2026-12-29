@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from .app_settings import read_data_root_setting
 from .models import (
     Measurement,
     Template,
@@ -20,11 +21,9 @@ def default_data_root() -> Path:
     raw = os.environ.get("LUMBARLABEL_DATA_ROOT")
     if raw:
         return Path(raw).expanduser()
-    if os.name == "nt":
-        fallback = Path(r"D:\lumber\data\raw")
-        if fallback.is_dir():
-            return fallback
-        return Path.cwd()
+    persisted = read_data_root_setting()
+    if persisted is not None:
+        return persisted
     return Path.home() / "Documents" / "LumbarLabel"
 
 

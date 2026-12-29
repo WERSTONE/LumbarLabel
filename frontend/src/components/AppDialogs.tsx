@@ -305,6 +305,12 @@ export function AppDialogs({
 
     {dialog?.type === 'settings' ? (
       <SettingsDialog
+        dataRoot={state.dataRoot ?? undefined}
+        onChangeDataRoot={async (path) => {
+          await stateRef.current.changeDataRoot(path);
+          stateRef.current.showToast('已切换数据目录', 'success');
+          setDialog(null);
+        }}
         config={agent.config}
         configLoading={agent.configLoading}
         configError={agent.configError}

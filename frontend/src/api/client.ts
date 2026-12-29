@@ -17,6 +17,7 @@ import type {
   CarryResponse,
   ConfirmRequest,
   ContextResponse,
+  DataRootResponse,
   DeleteRequest,
   ExportFormat,
   ExportSummary,
@@ -324,6 +325,13 @@ export function fetchHealth(): Promise<HealthResponse> {
 
 export function fetchSubjects(): Promise<SubjectsResponse> {
   return request<SubjectsResponse>('/subjects');
+}
+
+export function updateDataRoot(dataRoot: string): Promise<DataRootResponse> {
+  return request<DataRootResponse>(
+    '/settings/data_root',
+    jsonInit('POST', { data_root: dataRoot }),
+  );
 }
 
 export function fetchSeries(subject: string): Promise<SeriesResponse> {

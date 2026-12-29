@@ -2775,3 +2775,36 @@ def test_batch_apply_all_templates_and_single_history_entry(api):
     for frame in ("f0002.jpg", "f0003.jpg"):
         ctx = api.client.get("/api/context", {**base, "frame": frame}).json()
         assert ctx["frame_detail"]["vertebrae"] == {}
+
+
+def test_data_root_switch_persists_and_updates_workspace(api, monkeypatch):
+    config_dir = api.tmp_path / "config"
+    monkeypatch.setenv("LUMBARLABEL_CONFIG_DIR", str(config_dir))
+    new_root = api.tmp_path / "new-data"
+
+    response = api.client.post(
+        "/api/settings/data_root", {"data_root": str(new_root)}
+    )
+    assert response.status == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    assert Path(payload["data_root"]) == new_root.resolve()
+    assert new_root.is_dir()
+
+    health = api.client.get("/api/health").json()
+    assert health["data_root"] == str(new_root.resolve())
+    settings = json.loads(
+        (config_dir / "settings.json").read_text(encoding="utf-8")
+    )
+    assert settings["data_root"] == str(new_root.resolve())
+
+    empty = api.client.get("/api/subjects").json()
+    assert empty["subjects"] == []
+    assert empty["data_root"] == str(new_root.resolve())
+
+    _make_image(new_root / "0009" / "sequence" / "first.jpg")
+    listed = api.client.get("/api/subjects").json()
+    assert [row["name"] for row in listed["subjects"]] == ["0009"]
+
+    invalid = api.client.post("/api/settings/data_root", {"data_root": ""})
+    assert invalid.status == 400

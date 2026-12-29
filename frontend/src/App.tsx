@@ -4,7 +4,9 @@ import {
   getApiBase,
   getApiConfigError,
   hasApiToken,
+  safeErrorMessage,
 } from './api/client';
+import { pickDataDirectory } from './dataDirectory';
 import {
   VERTEBRAE,
   type AgentJobSnapshot,
@@ -355,6 +357,20 @@ export default function App() {
     requestFlip,
   });
 
+  const handleChooseDataRoot = useCallback(async (): Promise<boolean> => {
+    const current = stateRef.current;
+    const selected = await pickDataDirectory(current.dataRoot);
+    if (!selected || selected === current.dataRoot) return false;
+    try {
+      await current.changeDataRoot(selected);
+      current.showToast('已切换数据目录', 'success');
+      return true;
+    } catch (error) {
+      current.showToast(safeErrorMessage(error), 'error');
+      return false;
+    }
+  }, []);
+
   const contextText = (() => {
     if (state.phase === 'booting') return '正在载入…';
     if (state.phase === 'boot-error') return 'API 不可用';
@@ -460,24 +476,28 @@ export default function App() {
             message="数据目录中没有找到包含图像的采集对象。"
             hint={
               <div className="empty-hint-block">
-                <div>将对象文件夹放入数据目录后刷新即可。</div>
-                <div>
-                  也可以指定目录重新启动 API：
-                  <code className="code-block">
-                    python -m lumbarlabel.api --host 127.0.0.1 --port 8765 --data-root
-                    &lt;数据目录&gt;
-                  </code>
-                </div>
+                <div>当前数据目录</div>
+                <code className="code-block">{state.dataRoot ?? '—'}</code>
+                <div>将对象文件夹放入数据目录，或选择已有的数据目录。</div>
               </div>
             }
             actions={
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void state.initialize()}
-              >
-                <Icon name="refresh" size={15} /> 刷新
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void handleChooseDataRoot()}
+                >
+                  <Icon name="folder" size={15} /> 选择数据目录
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void state.initialize()}
+                >
+                  <Icon name="refresh" size={15} /> 刷新
+                </button>
+              </>
             }
           />
         </div>

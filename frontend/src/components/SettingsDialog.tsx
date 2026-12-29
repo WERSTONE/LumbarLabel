@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { fetchHealth, errorMessage } from '../api/client';
+import { pickDataDirectory } from '../dataDirectory';
 import type {
   AgentCapabilityTestResult,
   AgentConfig,
@@ -11,6 +12,8 @@ import { Icon } from './Icons';
 import { Modal } from './Modal';
 
 interface SettingsDialogProps {
+  dataRoot?: string;
+  onChangeDataRoot?: (path: string) => Promise<void>;
   config: AgentConfig | null;
   configLoading: boolean;
   configError: string | null;
@@ -80,6 +83,8 @@ function detectPreset(baseUrl: string): ProviderPreset {
 }
 
 export function SettingsDialog({
+  dataRoot: dataRootProp,
+  onChangeDataRoot,
   config,
   configLoading,
   configError,
@@ -104,9 +109,11 @@ export function SettingsDialog({
   const [testingCapabilities, setTestingCapabilities] = useState(false);
   const [testState, setTestState] = useState<TestState | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [dataRoot, setDataRoot] = useState<string>('');
+  const [dataRoot, setDataRoot] = useState<string>(dataRootProp ?? '');
   const [version, setVersion] = useState<string>('');
   const [dataRootError, setDataRootError] = useState(false);
+  const [dataRootChangeError, setDataRootChangeError] = useState<string | null>(null);
+  const [changingRoot, setChangingRoot] = useState(false);
   const [copiedRoot, setCopiedRoot] = useState(false);
   const customValuesRef = useRef<{ baseUrl: string; model: string } | null>(null);
 
@@ -135,20 +142,24 @@ export function SettingsDialog({
 
   useEffect(() => {
     let cancelled = false;
+    if (dataRootProp !== undefined) {
+      setDataRoot(dataRootProp);
+      setDataRootError(false);
+    }
     void fetchHealth()
       .then((health) => {
         if (cancelled) return;
-        setDataRoot(health.data_root ?? '');
+        if (dataRootProp === undefined) setDataRoot(health.data_root ?? '');
         setVersion(health.version ?? '');
         setDataRootError(false);
       })
       .catch(() => {
-        if (!cancelled) setDataRootError(true);
+        if (!cancelled && dataRootProp === undefined) setDataRootError(true);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [dataRootProp]);
 
   const testBusy = testing || testingCapabilities;
   const envKey = config?.key_source === 'env';
@@ -296,9 +307,25 @@ export function SettingsDialog({
     }
   };
 
+  const handleChangeRoot = async () => {
+    if (!onChangeDataRoot || changingRoot) return;
+    const selected = await pickDataDirectory(dataRoot);
+    if (!selected) return;
+    setChangingRoot(true);
+    setDataRootChangeError(null);
+    try {
+      await onChangeDataRoot(selected);
+    } catch (error) {
+      setDataRootChangeError(errorMessage(error));
+    } finally {
+      setChangingRoot(false);
+    }
+  };
+
   const canSave =
     initialized &&
     !saving &&
+    !changingRoot &&
     !testBusy &&
     (!enabled || (baseUrl.trim() !== '' && model.trim() !== ''));
 
@@ -543,7 +570,22 @@ export function SettingsDialog({
             >
               {copiedRoot ? '已复制' : '复制'}
             </button>
+            {onChangeDataRoot ? (
+              <button
+                type="button"
+                className="btn btn-xs settings-copy-btn"
+                disabled={changingRoot}
+                onClick={() => void handleChangeRoot()}
+              >
+                {changingRoot ? '切换中…' : '更改'}
+              </button>
+            ) : null}
           </div>
+          {dataRootChangeError ? (
+            <span className="settings-key-notice" role="alert">
+              {dataRootChangeError}
+            </span>
+          ) : null}
           {version ? (
             <div className="settings-data-row">
               <span className="field-label">版本</span>
