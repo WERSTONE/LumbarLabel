@@ -24,7 +24,8 @@ LumbarLabel 是面向腰椎侧位 X 线片的模板化标注、人工复核与�
 - 洋葱皮（上一帧轮廓，同 repeat 作用域）、胶片折叠记忆、快捷键帮助。
 - 当前会话撤销/重做：覆盖帧标注保存/确认/删除、缺失、批量应用、沿用、模板保存/删除/选择、分支、盲标副本删除；每对象内存保留最近 30 次。
 - MCP：21 个工具（帧上下文、模板/渲染/网格/端点工作台、候选 sweep/链式初值/跟踪、草稿保存等），所有 LLM 写入仅 draft，不自动确认；盲测防泄漏。
-- 内置视觉助手：检查器“标注 / 助手”切换；当前椎体标注、当前帧标注、当前帧只读复核、批量跟踪后续帧（1/3/5/10 帧，逐帧视觉核对、只写 pending、整批分组撤销、repeat 禁用）；可选只读初值（track_from_previous / propose_chain_from_seed(s)）；OpenAI 兼容端点；设置弹窗（启用/Base URL/模型/最大步骤/API Key/测试连接/数据目录/版本）；时间线、渲染预览、结果定位、最近运行、单次运行分组撤销；盲标 repeat 隔离与 reviewer 只读工具白名单。
+- 内置视觉助手：检查器“标注 / 助手”切换；当前椎体标注、当前帧标注、当前帧只读复核、批量跟踪后续帧（1/3/5/10 帧，逐帧视觉核对、只写 pending、整批分组撤销、repeat 禁用、启动前 target/pending/skip 预检）；可选只读初值（track_from_previous / propose_chain_from_seed(s)）；OpenAI 兼容端点；设置弹窗（服务预设、启用/Base URL/模型/最大步骤/API Key/测试连接/图像与工具能力测试/数据目录/版本）；时间线、渲染预览、结果定位、最近运行、单次运行分组撤销；盲标 repeat 隔离与 reviewer 只读工具白名单。
+- 审核与导出：待复核队列（AI/人工/缺失筛选、跳转、接受/拒绝）；盲标切换对象/序列确认；QC 按序列/类型筛选；仅导出已确认记录；确认整帧摘要对话框。
 - 设置弹窗：标题栏齿轮或 `Ctrl/⌘ + ,` 打开；标签/图像处理等显示偏好持久化到 localStorage。
 - 多轮提示词 guide、解剖示例、盲测对照报告在 `scripts/llm_visual_multiturn_eval_report.md` 与 `scripts/llm_visual_multiturn_eval_results.json`。
 
