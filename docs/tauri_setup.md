@@ -3,11 +3,19 @@
 The desktop app lives in `src-tauri/` (Tauri v2, Rust) and loads the React/TS frontend in
 `frontend/` (Vite). It launches a local Python API sidecar on `127.0.0.1` using a free
 per-launch loopback port (preferring `8765`), authenticated with a random per-launch token.
-Release builds bundle a standalone PyInstaller executable (`lumbarlabel-api.exe`), so the
-installed app needs no Python on the target machine. Development runs fall back to the
-repository's uv-managed `.venv` (`python -m lumbarlabel.api`) when no bundled sidecar is present.
+Release builds bundle a standalone PyInstaller executable (`lumbarlabel-api` on macOS/Linux,
+`lumbarlabel-api.exe` on Windows), so the installed app needs no Python on the target machine.
+Development runs fall back to the repository's uv-managed `.venv` (`python -m lumbarlabel.api`)
+when no bundled sidecar is present.
 
-## Prerequisites (Windows x64 / PowerShell)
+Supported desktop targets: Windows x64 (verified), macOS (app/dmg; adapt and verify on macOS),
+Linux (deb/AppImage; adapt and verify on Linux). Windows is the currently validated build
+environment; cross-platform resource names, icons, sidecar build scripts and POSIX process
+cleanup are included in the source tree.
+
+## Prerequisites
+
+### Windows x64 / PowerShell
 
 | Component | Requirement | Notes |
 | --- | --- | --- |
@@ -15,6 +23,7 @@ repository's uv-managed `.venv` (`python -m lumbarlabel.api`) when no bundled si
 | Node.js / npm | Node 20+ | Needed for Vite dev server, `frontend/dist`, and local Tauri CLI. |
 | Rust | stable via rustup | `cargo` / `rustc` on `PATH`. |
 | MSVC Build Tools | VS Build Tools 2022, "Desktop development with C++" + Windows SDK | Required for linking on Windows. |
+| Xcode CLT / WebKitGTK | macOS: Xcode Command Line Tools; Linux: WebKitGTK, build-essential, libssl-dev, librsvg2-dev, libayatana-appindicator3-dev (Ubuntu package names) | Required for native macOS/Linux Tauri builds. |
 | WebView2 | Evergreen Runtime | Preinstalled on current Windows 11; install on older systems. |
 | Tauri CLI | `@tauri-apps/cli` 2.x in `frontend/` devDependencies | `run-tauri.ps1` auto-detects `frontend/node_modules/.bin/tauri(.cmd)`; `cargo install tauri-cli --version "^2"` is an alternative. |
 | NSIS | Downloaded automatically by Tauri CLI on first `tauri build` | Needs GitHub access; cached under `%LOCALAPPDATA%\tauri`. First download can time out on a flaky network — retry. |
@@ -26,9 +35,10 @@ sidecar with `std::process::Command` and a Windows Job Object for cleanup.
 
 - `src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json`, `src-tauri/src/{main,lib}.rs`
 - `src-tauri/icons/` — application icons (32/128/256/512 PNG and multi-size ICO)
-- `scripts/build_sidecar.ps1` — builds and verifies `src-tauri/bin/lumbarlabel-api.exe` (git-ignored)
-- `run-web.ps1` — browser mode (API + built frontend, or Vite dev server)
-- `run-tauri.ps1` — Tauri desktop dev mode
+- `scripts/build_sidecar.py` — cross-platform PyInstaller sidecar build/verification (Windows outputs `.exe`, Unix outputs `lumbarlabel-api`)
+- `scripts/build_sidecar.ps1` / `scripts/build_sidecar.sh` — platform wrappers
+- `run-web.ps1` / `run-tauri.ps1` (Windows PowerShell) and `run-web.sh` / `run-tauri.sh` (macOS/Linux)
+- `tauri.windows.conf.json`, `tauri.macos.conf.json`, `tauri.linux.conf.json` — platform bundle resources and targets
 - `docs/tauri_migration.md` — architecture and local API contract
 
 ## Sidecar resolution, port and launch token
@@ -42,8 +52,9 @@ know this launch's token). For every launch it:
    skipped).
 3. Resolves the sidecar in order:
    1. `LUMBARLABEL_API_SIDECAR` explicit executable path (if the file exists).
-   2. Bundled executable `lumbarlabel-api.exe`, searched next to the app executable, in
-      `resource_dir`, and in `bin/` / `resources/` subfolders of those.
+   2. Bundled executable `lumbarlabel-api.exe` (Windows) or `lumbarlabel-api` (macOS/Linux),
+      searched next to the app executable, in `resource_dir`, and in `bin/` / `resources/`
+      subfolders of those.
    3. Dev fallback: `LUMBARLABEL_PYTHON`, then `<repo>/.venv/Scripts/python.exe` (from `uv sync`),
       then `python` on `PATH`; repo root comes from `LUMBARLABEL_REPO_ROOT`, exe ancestors, or cwd.
 4. Spawns it with `--host 127.0.0.1 --port <chosen-port> --data-root <root>` and environment
@@ -66,14 +77,15 @@ shown immediately and the frontend handles API startup errors.
 | --- | --- |
 | `LUMBARLABEL_API_SIDECAR` | Explicit sidecar executable path (overrides bundled/dev resolution). |
 | `LUMBARLABEL_PYTHON` | Dev Python interpreter path/name (also honored by `run-web.ps1`). |
-| `LUMBARLABEL_DATA_ROOT` | Subject data root (Tauri default `D:/lumber/data/raw`; Python API falls back to cwd when the default path does not exist). |
+| `LUMBARLABEL_DATA_ROOT` | Subject data root (Windows default `D:/lumber/data/raw`; macOS/Linux default `~/Documents/LumbarLabel`; Python API on Windows falls back to cwd if the D: path does not exist). |
 | `LUMBARLABEL_REPO_ROOT` | Explicit repository root containing `src/lumbarlabel` (dev fallback). |
 | `LUMBARLABEL_API_TOKEN` | Generated per launch by Rust and passed to the sidecar (overrides any inherited value for the child). For browser/`run-web.ps1` mode, setting it enables token auth on the backend. |
 
 Tauri config highlights: `productName`/`identifier` = `LumbarLabel` / `com.lumbarlabel.desktop`,
 version `0.1.0`; window `main` 1440x920 (min 1024x640, `decorations: false`, custom titlebar);
 `frontendDist: ../frontend/dist`; `devUrl: http://localhost:5173`; bundle resource copies
-`bin/lumbarlabel-api.exe` next to the installed app. Capabilities grant only `main` window controls
+`bin/lumbarlabel-api.exe` (Windows) or `bin/lumbarlabel-api` (macOS/Linux) into the installed
+app resources. Capabilities grant only `main` window controls
 (minimize/maximize/unmaximize/toggle-maximize/close/start-dragging) plus `core:default`; the app
 command `get_api_config` is a custom `invoke_handler` command and needs no extra capability. No
 shell/filesystem/HTTP plugin permissions. Production CSP allows `'self'`, Tauri IPC
@@ -86,46 +98,64 @@ default `false`.
 ## Build and package
 
 ```powershell
-# 1. From repo root: build + verify standalone sidecar
+# Windows
 .\scripts\build_sidecar.ps1
-# Options: -DataRoot D:/lumber/data/raw, -SkipVerify, -OutDir <dir>, -Name <name>, -KeepWork
-
-# 2. From src-tauri: build frontend + release binary + NSIS installer
 cd src-tauri
 ..\frontend\node_modules\.bin\tauri.cmd build --bundles nsis
-# Alternative: cargo tauri build --bundles nsis (if cargo-tauri is installed)
 ```
 
-`build_sidecar.ps1` uses `uv run pyinstaller --onefile` with `--paths src`, collecting
-`lumbarlabel.api` + `lumbarlabel.core`, hidden imports for `PIL.Image*`, and excluding heavy/unused
-modules. Unless `-SkipVerify`, it launches the exe on a free loopback port with a temp data root,
-polls `/api/health` for HTTP 200, then kills the process tree and removes the temp directory.
+```bash
+# macOS / Linux
+./scripts/build_sidecar.sh
+cd src-tauri
+../frontend/node_modules/.bin/tauri build --bundles dmg      # macOS
+# ../frontend/node_modules/.bin/tauri build --bundles deb,appimage  # Linux
+```
+
+`scripts/build_sidecar.py` accepts `--out-dir`, `--name`, `--data-root`, `--skip-verify`,
+`--keep-work`; the PowerShell wrapper exposes the equivalent `-OutDir`, `-Name`, `-DataRoot`,
+`-SkipVerify`, `-KeepWork`.
+
+The sidecar build uses PyInstaller `--onefile` with `--paths src`, collecting `lumbarlabel.api`
+and `lumbarlabel.core`, hidden imports for `PIL.Image*`, and excluding heavy/unused modules.
+Unless verification is skipped, it launches the sidecar on a free loopback port with a temp data
+root, polls `/api/health` for HTTP 200, then kills the process tree (Windows `taskkill`; POSIX
+process group) and removes the temp directory. PyInstaller cannot cross-compile: build the
+sidecar on each target OS/architecture.
 
 Artifacts:
 
 | Artifact | Path |
 | --- | --- |
-| Standalone sidecar | `src-tauri\bin\lumbarlabel-api.exe` (~27 MiB) |
+| Standalone sidecar | `src-tauri/bin/lumbarlabel-api.exe` (Windows) / `src-tauri/bin/lumbarlabel-api` (macOS/Linux) |
 | Release app | `src-tauri\target\release\lumbarlabel.exe` |
-| Release resource copy | `src-tauri\target\release\lumbarlabel-api.exe` |
-| NSIS installer | `src-tauri\target\release\bundle\nsis\LumbarLabel_0.1.0_x64-setup.exe` |
+| Release resource copy | `src-tauri/target/release/lumbarlabel-api(.exe)` |
+| NSIS installer (Windows) | `src-tauri/target/release/bundle/nsis/LumbarLabel_0.1.0_x64-setup.exe` |
+| macOS bundle | `src-tauri/target/release/bundle/dmg/*.dmg` / `bundle/macos/*.app` |
+| Linux bundle | `src-tauri/target/release/bundle/deb/*.deb` / `bundle/appimage/*.AppImage` |
 
 NSIS default is a per-user install containing `lumbarlabel.exe`, `lumbarlabel-api.exe`, and
-`uninstall.exe`. The installer is unsigned. `tauri build` requires the sidecar to be built first;
-the exe is generated and git-ignored. Only Windows x64 artifacts are produced/verified.
+`uninstall.exe`. The installer is unsigned. Build the sidecar first; it is generated and
+git-ignored. Windows x64 is the verified target; macOS/Linux bundles must be built and validated
+on those systems (including their native toolchains and signing/notarization where required).
 
 ## Running
 
 ```powershell
-# Tauri desktop dev
-.\run-tauri.ps1
-.\run-tauri.ps1 -DataRoot D:/lumber/data/raw -Python .\.venv\Scripts\python.exe -NoInstall
-
-# Browser mode: serves API + frontend/dist at http://127.0.0.1:8765/
-.\run-web.ps1
-.\run-web.ps1 -Build              # rebuild frontend/dist first
-.\run-web.ps1 -Dev                # API + Vite dev server (http://localhost:5173/, proxies /api)
+# Windows PowerShell
+.\run-tauri.ps1 -DataRoot D:/lumber/data/raw -NoInstall
+.\run-web.ps1                    # API + frontend/dist at http://127.0.0.1:8765/
+.\run-web.ps1 -Build
+.\run-web.ps1 -Dev               # API + Vite (http://localhost:5173/, proxies /api)
 .\run-web.ps1 -Port 8765 -NoBrowser
+```
+
+```bash
+# macOS / Linux
+./run-tauri.sh --data-root "$HOME/Documents/LumbarLabel"
+./run-web.sh                    # API + frontend/dist
+./run-web.sh --dev              # API + Vite
+./run-web.sh --build --no-browser
 ```
 
 `run-tauri.ps1` checks npm/cargo, installs `frontend/node_modules` if missing, ensures `.venv`
@@ -152,19 +182,19 @@ Python unless `LUMBARLABEL_API_SIDECAR` points to one. `run-web.ps1` prefers rep
 - PyInstaller `--onefile` extracts to temp on launch: first startup ~2–3s (Rust health timeout 25s).
 - The app never reuses an existing server: if `8765` is busy it launches on `8766+` (or an
   ephemeral port) and never stops a server it did not spawn. Stale servers from older builds must
-  be stopped manually (`taskkill /PID <pid> /T /F`).
+  be stopped manually (`taskkill /PID <pid> /T /F` on Windows; `kill -TERM -<pgid>` on POSIX).
 - Source images are never modified; annotation persistence goes through the Python API store rules. MCP render previews are written only to the system temp directory and pruned automatically.
 
 ## Troubleshooting
 
 | Symptom | Check / fix |
 | --- | --- |
-| `cargo` not recognized / `link.exe not found` | Install Rust stable via rustup + VS Build Tools 2022 C++ workload & Windows SDK; reopen terminal; `rustup default stable-msvc`. |
+| `cargo` not recognized / `link.exe not found` | Windows: install Rust stable via rustup + VS Build Tools 2022 C++ workload & Windows SDK; reopen terminal; `rustup default stable-msvc`. macOS/Linux: install Rust via rustup and the platform compiler toolchain. |
 | Blank window / WebView2 error | Install Microsoft Edge WebView2 Evergreen Runtime. |
 | `Tauri CLI not found` | `npm --prefix frontend install` (local `@tauri-apps/cli`), or `cargo install tauri-cli --version "^2"`. |
-| `tauri build` fails: `bin/lumbarlabel-api.exe` missing | Run `.\scripts\build_sidecar.ps1` first; the exe is git-ignored. |
+| `tauri build` fails: sidecar resource missing | Run `scripts/build_sidecar.py` (or `build_sidecar.ps1` / `build_sidecar.sh`) first; the sidecar binary is git-ignored and platform-specific. |
 | NSIS download fails (`timeout: global`) | Retry `tauri build --bundles nsis`; cache lives in `%LOCALAPPDATA%\tauri` and needs GitHub access. |
-| `failed to spawn bundled API sidecar` | Verify `lumbarlabel-api.exe` exists next to `lumbarlabel.exe` or set `LUMBARLABEL_API_SIDECAR`; Windows may block an unsigned downloaded exe. |
+| `failed to spawn bundled API sidecar` | Verify `lumbarlabel-api.exe` (Windows) or `lumbarlabel-api` (macOS/Linux) exists next to the main binary / in resources, or set `LUMBARLABEL_API_SIDECAR`; Windows may block an unsigned downloaded exe. |
 | `failed to spawn Python API sidecar` (dev) | Run `uv sync --dev`; test `uv run python -c "import PIL, numpy"`; or set `LUMBARLABEL_PYTHON`. |
 | Window opens but frontend says API unavailable | Check stderr lines prefixed `[lumbarlabel][api]` and the logged `selected loopback API port <N>`; `curl http://127.0.0.1:<N>/api/health`; verify sidecar resolution. |
 | API health timeout (25s) | Run `uv run python -m lumbarlabel.api --host 127.0.0.1 --port 8765 --data-root D:/lumber/data/raw` (add `--log-level DEBUG`) or the frozen exe manually and read the traceback; check the logged chosen port. |
@@ -175,4 +205,4 @@ Python unless `LUMBARLABEL_API_SIDECAR` points to one. `run-web.ps1` prefers rep
 | `scripts/build_sidecar.ps1` fails: `uv not found` | Install uv, run `uv sync --dev` at repo root (PyInstaller is a dev dependency). |
 | PowerShell execution policy blocks scripts | `powershell -ExecutionPolicy Bypass -File .\scripts\build_sidecar.ps1` (or `Set-ExecutionPolicy -Scope Process Bypass`). |
 | `tauri.conf.json` icon errors | Ensure `src-tauri/icons/` contains `32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.png`, `icon.ico` (RGBA). |
-| Sidecar lingers / loopback port bound | Current builds clean up via kill-on-close Job Object; for stale processes from older builds use `tasklist | findstr lumbarlabel-api` then `taskkill /PID <pid> /T /F`. |
+| Sidecar lingers / loopback port bound | Windows builds use a kill-on-close Job Object; POSIX builds signal the sidecar process group. For stale processes from older builds use `tasklist | findstr lumbarlabel-api` + `taskkill /PID <pid> /T /F` on Windows, or `pkill -f lumbarlabel-api` on POSIX. |

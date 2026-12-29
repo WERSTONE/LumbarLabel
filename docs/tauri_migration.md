@@ -30,10 +30,12 @@ python -m lumbarlabel.api --host 127.0.0.1 --port 8765 --data-root <dir> [--stat
 ```
 
 With `--static`, the server serves `frontend/dist` and SPA fallback at `/`. Data root lookup for
-the Python API is `LUMBARLABEL_DATA_ROOT` → `D:/lumber/data/raw` when present → current working
-directory for direct Python/MCP usage; `run-web.ps1` defaults to `D:/lumber/data/raw` unless
-`-DataRoot`/env is given; the Tauri shell defaults to `D:/lumber/data/raw` and can be overridden
-with `LUMBARLABEL_DATA_ROOT`. Subjects must reside under the data root unless
+the Python API is `LUMBARLABEL_DATA_ROOT` first; otherwise Windows falls back to
+`D:/lumber/data/raw` when present or the current directory, while macOS/Linux default to
+`~/Documents/LumbarLabel`. `run-web.ps1` defaults to `D:/lumber/data/raw` unless `-DataRoot`/env
+is given; `run-web.sh` uses `LUMBARLABEL_DATA_ROOT` or `~/Documents/LumbarLabel` on macOS/Linux;
+the Tauri shell uses `LUMBARLABEL_DATA_ROOT`, else `D:/lumber/data/raw` on Windows or
+`~/Documents/LumbarLabel` on macOS/Linux. Subjects must reside under the data root unless
 `LUMBARLABEL_ALLOW_ANY_PATH=1`. Source images are never modified; annotation persistence goes
 through `Session` / `SubjectStore` under `.anno/`. MCP render previews live in the system temp
 directory (`lumbarlabel_mcp`, auto-pruned), and exports generate temporary/output ZIP files.

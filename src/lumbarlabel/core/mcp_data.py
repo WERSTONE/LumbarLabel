@@ -20,10 +20,12 @@ def default_data_root() -> Path:
     raw = os.environ.get("LUMBARLABEL_DATA_ROOT")
     if raw:
         return Path(raw).expanduser()
-    fallback = Path(r"D:\lumber\data\raw")
-    if fallback.is_dir():
-        return fallback
-    return Path.cwd()
+    if os.name == "nt":
+        fallback = Path(r"D:\lumber\data\raw")
+        if fallback.is_dir():
+            return fallback
+        return Path.cwd()
+    return Path.home() / "Documents" / "LumbarLabel"
 
 
 def resolve_subject(subject: str | Path, data_root: str | Path | None = None) -> Path:

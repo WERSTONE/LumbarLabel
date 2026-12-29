@@ -196,6 +196,26 @@ impl SidecarProcess {
             command.creation_flags(0x0800_0000);
             let _ = command.status();
         }
+        #[cfg(unix)]
+        {
+            // The child was started as a process-group leader. Signal the whole
+            // group so PyInstaller onefile's server child exits with it.
+            if let Ok(pid) = i32::try_from(self.child.id()) {
+                unsafe {
+                    libc::kill(-pid, libc::SIGTERM);
+                }
+                let deadline = Instant::now() + Duration::from_millis(1200);
+                while Instant::now() < deadline {
+                    if matches!(self.child.try_wait(), Ok(Some(_))) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(40));
+                }
+                unsafe {
+                    libc::kill(-pid, libc::SIGKILL);
+                }
+            }
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -325,10 +345,26 @@ fn resolve_python(repo_root: &Path) -> OsString {
     }
 }
 
+fn default_data_root() -> PathBuf {
+    #[cfg(windows)]
+    {
+        PathBuf::from("D:/lumber/data/raw")
+    }
+    #[cfg(not(windows))]
+    {
+        match env::var_os("HOME") {
+            Some(home) if !home.is_empty() => {
+                PathBuf::from(home).join("Documents").join("LumbarLabel")
+            }
+            _ => PathBuf::from("LumbarLabelData"),
+        }
+    }
+}
+
 fn resolve_data_root() -> OsString {
     match env::var_os("LUMBARLABEL_DATA_ROOT") {
         Some(value) if !value.is_empty() => value,
-        _ => OsString::from("D:/lumber/data/raw"),
+        _ => default_data_root().into_os_string(),
     }
 }
 
@@ -429,7 +465,12 @@ fn apply_spawn_options(command: &mut Command) {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         let _ = command;
     }
@@ -524,7 +565,7 @@ fn launch_sidecar(
     let data_root = resolve_data_root();
     let Some(sidecar) = resolve_sidecar(resource_dir) else {
         eprintln!(
-            "[lumbarlabel] no API sidecar found (set LUMBARLABEL_API_SIDECAR, bundle lumbarlabel-api.exe, or use a repo checkout with `uv sync`); API not started"
+            "[lumbarlabel] no API sidecar found (set LUMBARLABEL_API_SIDECAR, bundle lumbarlabel-api, or use a repo checkout with `uv sync`); API not started"
         );
         return None;
     };
