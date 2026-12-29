@@ -461,15 +461,29 @@ export function redoHistory(subject: string): Promise<HistoryMutationResponse> {
   return request<HistoryMutationResponse>('/history/redo', jsonInit('POST', { subject }));
 }
 
-export function exportUrl(subject: string, format: ExportFormat): string {
-  return apiUrl('/export', { subject, format });
+export function exportUrl(
+  subject: string,
+  format: ExportFormat,
+  confirmedOnly = false,
+): string {
+  return apiUrl('/export', {
+    subject,
+    format,
+    confirmed_only: confirmedOnly ? 1 : undefined,
+  });
 }
 
 export async function downloadExport(
   subject: string,
   format: ExportFormat,
+  confirmedOnly = false,
 ): Promise<{ blob: Blob; filename: string }> {
-  const headerUrl = buildApiUrl('/export', { subject, format }, false);
+  const exportParams = {
+    subject,
+    format,
+    confirmed_only: confirmedOnly ? 1 : undefined,
+  };
+  const headerUrl = buildApiUrl('/export', exportParams, false);
   const fetchExport = async (url: string, init?: RequestInit): Promise<Response> => {
     try {
       return await fetch(url, init);
@@ -486,7 +500,10 @@ export async function downloadExport(
   if ((response.status === 401 || response.status === 403) && apiToken) {
     // Some environments/proxies strip custom headers; the API also accepts
     // the token as a query parameter for download links.
-    response = await fetchExport(exportUrl(subject, format), withAuthHeader(undefined));
+    response = await fetchExport(
+      exportUrl(subject, format, confirmedOnly),
+      withAuthHeader(undefined),
+    );
   }
   if (!response.ok) throw await parseError(response);
   const disposition = response.headers.get('Content-Disposition') ?? '';

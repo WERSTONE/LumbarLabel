@@ -2500,19 +2500,30 @@ def _export_response(
             f"invalid format: {format_name!r}",
             "available: csv, labelme, branches, all",
         )
+    confirmed_only = bool(
+        _query_bool(query, "confirmed_only", default=False)
+    )
     root = mcp_ops.resolve_subject(subject, state.data_root)
     temp_parent = Path(tempfile.mkdtemp(prefix="lumbarlabel_export_"))
     try:
         out_dir = temp_parent / "export"
         out_dir.mkdir(parents=True, exist_ok=True)
         if format_name == "csv":
-            core_export.export_csv(root, out_dir)
+            core_export.export_csv(
+                root, out_dir, confirmed_only=confirmed_only
+            )
         elif format_name == "labelme":
-            core_export.export_labelme(root, out_dir)
+            core_export.export_labelme(
+                root, out_dir, confirmed_only=confirmed_only
+            )
         elif format_name == "branches":
-            core_export.export_branch_csv(root, out_dir)
+            core_export.export_branch_csv(
+                root, out_dir, confirmed_only=confirmed_only
+            )
         else:
-            core_export.export_all(root, out_dir)
+            core_export.export_all(
+                root, out_dir, confirmed_only=confirmed_only
+            )
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             for path in sorted(out_dir.rglob("*")):

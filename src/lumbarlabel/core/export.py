@@ -61,11 +61,33 @@ def _frame_index(image: Path) -> str:
     return match.group(1) if match else ""
 
 
-def _annotated_frames(root: Path):
+def _filter_frame(frame: FrameAnnotation, confirmed_only: bool) -> FrameAnnotation:
+    """Return a frame copy restricted to confirmed records when requested."""
+    if not confirmed_only:
+        return frame
+    return FrameAnnotation(
+        image=frame.image,
+        width=frame.width,
+        height=frame.height,
+        vertebrae={
+            key: value
+            for key, value in frame.vertebrae.items()
+            if value.review_state == "confirmed"
+        },
+        missing={
+            key: value
+            for key, value in frame.missing.items()
+            if value.review_state == "confirmed"
+        },
+        updated_at=frame.updated_at,
+    )
+
+
+def _annotated_frames(root: Path, *, confirmed_only: bool = False):
     store = SubjectStore(root)
     for series in scan_subject(root):
         for image in series.images:
-            frame = store.load_frame(image, 0, 0)
+            frame = _filter_frame(store.load_frame(image, 0, 0), confirmed_only)
             if frame.vertebrae or frame.missing:
                 yield store, series, image, frame
 
@@ -158,7 +180,9 @@ def _missing_row(
     }
 
 
-def export_csv(root: Path, out_dir: Path) -> tuple[Path, int]:
+def export_csv(
+    root: Path, out_dir: Path, *, confirmed_only: bool = False
+) -> tuple[Path, int]:
     root = Path(root)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -168,7 +192,9 @@ def export_csv(root: Path, out_dir: Path) -> tuple[Path, int]:
     with open(path, "w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
         writer.writeheader()
-        for _, series, image, frame in _annotated_frames(root):
+        for _, series, image, frame in _annotated_frames(
+            root, confirmed_only=confirmed_only
+        ):
             for vertebra in VERTEBRAE:
                 measurement = frame.vertebrae.get(vertebra)
                 if measurement is not None:
@@ -198,7 +224,9 @@ def _axis_points(measurement: Measurement) -> list[list[float]]:
     ]
 
 
-def export_labelme(root: Path, out_dir: Path) -> tuple[Path, int]:
+def export_labelme(
+    root: Path, out_dir: Path, *, confirmed_only: bool = False
+) -> tuple[Path, int]:
     """Polygon + direction-axis JSON for viewing/QC.
 
     LabelMe's four-edge schema is not reproduced because the template only
@@ -209,7 +237,9 @@ def export_labelme(root: Path, out_dir: Path) -> tuple[Path, int]:
     labelme_dir = Path(out_dir) / "labelme"
     labelme_dir.mkdir(parents=True, exist_ok=True)
     count = 0
-    for store, series, image, frame in _annotated_frames(root):
+    for store, series, image, frame in _annotated_frames(
+        root, confirmed_only=confirmed_only
+    ):
         series_dir = labelme_dir / re.sub(r'[<>:"/\\|?*]', "_", series.name)
         series_dir.mkdir(parents=True, exist_ok=True)
         shapes = []
@@ -330,7 +360,9 @@ BRANCH_U_FIELDS = [
 ]
 
 
-def export_branch_csv(root: Path, out_dir: Path) -> tuple[Path, Path, int]:
+def export_branch_csv(
+    root: Path, out_dir: Path, *, confirmed_only: bool = False
+) -> tuple[Path, Path, int]:
     """Write branch definitions and per-frame u values (no recomputation downstream)."""
     root = Path(root)
     out_dir = Path(out_dir)
@@ -343,7 +375,10 @@ def export_branch_csv(root: Path, out_dir: Path) -> tuple[Path, Path, int]:
         meta = metas.get(series.name)
         if meta is None or not meta.branches:
             continue
-        frames = {image.stem: store.load_frame(image, 0, 0) for image in series.images}
+        frames = {
+            image.stem: _filter_frame(store.load_frame(image, 0, 0), confirmed_only)
+            for image in series.images
+        }
         order = {image.stem: index for index, image in enumerate(series.images)}
         for branch in meta.branches:
             start_index = order.get(branch.start)
@@ -406,10 +441,16 @@ def export_branch_csv(root: Path, out_dir: Path) -> tuple[Path, Path, int]:
     return branch_path, u_path, len(branch_rows)
 
 
-def export_all(root: Path, out_dir: Path) -> dict:
-    csv_path, rows = export_csv(root, out_dir)
-    labelme_dir, images = export_labelme(root, out_dir)
-    branch_path, u_path, branch_rows = export_branch_csv(root, out_dir)
+def export_all(
+    root: Path, out_dir: Path, *, confirmed_only: bool = False
+) -> dict:
+    csv_path, rows = export_csv(root, out_dir, confirmed_only=confirmed_only)
+    labelme_dir, images = export_labelme(
+        root, out_dir, confirmed_only=confirmed_only
+    )
+    branch_path, u_path, branch_rows = export_branch_csv(
+        root, out_dir, confirmed_only=confirmed_only
+    )
     return {
         "csv": str(csv_path),
         "csv_rows": rows,

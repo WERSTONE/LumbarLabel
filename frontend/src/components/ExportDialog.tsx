@@ -7,7 +7,7 @@ import { Modal } from './Modal';
 interface ExportDialogProps {
   subject: string;
   onClose: () => void;
-  onExport: (format: ExportFormat) => Promise<string | null>;
+  onExport: (format: ExportFormat, confirmedOnly: boolean) => Promise<string | null>;
   onLoadSummary: () => Promise<ExportSummary>;
 }
 
@@ -28,6 +28,7 @@ export function ExportDialog({ subject, onClose, onExport, onLoadSummary }: Expo
   const [summary, setSummary] = useState<ExportSummary | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [confirmedOnly, setConfirmedOnly] = useState(false);
 
   const loadSummary = useCallback(async () => {
     setSummaryLoading(true);
@@ -49,7 +50,7 @@ export function ExportDialog({ subject, onClose, onExport, onLoadSummary }: Expo
     if (busy) return;
     setBusy(format);
     setError(null);
-    const result = await onExport(format);
+    const result = await onExport(format, confirmedOnly);
     setBusy(null);
     if (result) {
       setError(result);
@@ -109,7 +110,9 @@ export function ExportDialog({ subject, onClose, onExport, onLoadSummary }: Expo
               <div className="dialog-warning export-warning">
                 <Icon name="alert" size={13} />
                 <span>
-                  存在 {summary.drafts_total} 条草稿（含 AI 草稿 {summary.ai_drafts_total} 条），导出会保留 review_state=draft，不会自动确认。
+                  {confirmedOnly
+                    ? `已开启仅导出已确认记录：将排除 ${summary.drafts_total} 条草稿（含 AI ${summary.ai_drafts_total} 条）。`
+                    : `存在 ${summary.drafts_total} 条草稿（含 AI 草稿 ${summary.ai_drafts_total} 条），导出会保留 review_state=draft，不会自动确认。`}
                 </span>
               </div>
             ) : (
@@ -120,6 +123,21 @@ export function ExportDialog({ subject, onClose, onExport, onLoadSummary }: Expo
             </div>
           </>
         ) : null}
+      </div>
+
+      <div className="export-toggle-row">
+        <span>仅导出已确认记录</span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={confirmedOnly}
+          aria-label="仅导出已确认记录"
+          className={`settings-switch ${confirmedOnly ? 'is-on' : ''}`}
+          disabled={busy !== null}
+          onClick={() => setConfirmedOnly((value) => !value)}
+        >
+          <span className="settings-switch-thumb" />
+        </button>
       </div>
 
       <div className="export-list">

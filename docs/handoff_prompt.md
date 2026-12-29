@@ -19,7 +19,7 @@ LumbarLabel 是面向腰椎侧位 X 线片的模板化标注、人工复核与�
 - 标注放置/移动/旋转/缩放；标准参数及 `bbox` / `quad` / `endplate_points` 解析；边缘贴合建议（只读提示，需按 A/点击应用，不自动保存）。
 - 完整缺失、仅方向缺失、原因/备注、恢复；草稿/确认流程；confirmed 保护（覆盖和删除都需要显式 `overwrite_confirmed`）。
 - 批量应用（当前椎体或全部已有模板，单条历史可一次撤销）、沿用上一帧（锚点插值）、动作分支管理、QC 可疑帧检查。
-- 导出 CSV / LabelMe / 动作分支 / ZIP；导出前摘要显示帧状态、confirmed/draft/AI 草稿计数并提示未确认记录。
+- 导出 CSV / LabelMe / 动作分支 / ZIP；导出前摘要显示帧状态、confirmed/draft/AI 草稿计数并提示未确认记录；支持仅导出已确认记录。
 - 盲标/重复性：副本创建/切换/删除（整对象所有帧）、当前帧对比、全对象重复性汇总；`/api/frames`、`/api/context`（含洋葱皮上一帧）、写入/读取均按 repeat 作用域隔离，不混入主标注。
 - 洋葱皮（上一帧轮廓，同 repeat 作用域）、胶片折叠记忆、快捷键帮助。
 - 当前会话撤销/重做：覆盖帧标注保存/确认/删除、缺失、批量应用、沿用、模板保存/删除/选择、分支、盲标副本删除；每对象内存保留最近 30 次。
@@ -30,9 +30,9 @@ LumbarLabel 是面向腰椎侧位 X 线片的模板化标注、人工复核与�
 
 ### 最近验证状态
 
-- Python：**140 passed**（`uv run pytest -q -o addopts=""`）
-- 前端：**54 passed**（`npm --prefix frontend run test`），`npm --prefix frontend run build` 通过
-- 浏览器实测（合成临时数据，1280×800 与 1024×640）：助手标注/复核/取消/最近运行/结果定位/撤销布局、设置与测试连接、Dropdown 展开闭合与键盘操作。
+- Python：**145 passed**（`uv run pytest -q -o addopts=""`）
+- 前端：**56 passed**（`npm --prefix frontend run test`），`npm --prefix frontend run build` 通过
+- 浏览器实测（合成临时数据，1280×800 与 1024×640）：助手标注/复核/取消/最近运行/结果定位/撤销布局、批量跟踪目标预览与按帧分组结果、确认整帧摘要对话框、仅导出已确认开关、设置与测试连接、Dropdown 展开闭合与键盘操作。
 - sidecar：`scripts/build_sidecar.ps1` 构建并验证通过（约 27 MB）
 - 安装包：`src-tauri/target/release/bundle/nsis/LumbarLabel_0.1.0_x64-setup.exe` 已重新构建（约 28.4 MiB），release 可执行文件启动内置 sidecar 验证通过：`127.0.0.1:8765`，`/api/health` 200，未认证 `/api/subjects` 401
 - 未重复执行 NSIS 静默安装/卸载；安装包仍未做 Authenticode 代码签名；macOS/Linux 未实机验证

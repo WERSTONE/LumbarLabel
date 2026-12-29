@@ -2701,12 +2701,16 @@ export function useAppState() {
   );
 
   const exportData = useCallback(
-    async (format: ExportFormat): Promise<string | null> => {
+    async (format: ExportFormat, confirmedOnly = false): Promise<string | null> => {
       const subjectName = subjectRef.current;
       if (!subjectName) return '没有当前对象。';
       if (!beginBusy('export')) return '正在处理其他操作，请稍候。';
       try {
-        const { blob, filename } = await downloadExport(subjectName, format);
+        const { blob, filename } = await downloadExport(
+          subjectName,
+          format,
+          confirmedOnly,
+        );
         const url = URL.createObjectURL(blob);
         const anchor = document.createElement('a');
         anchor.href = url;

@@ -2,9 +2,13 @@ import { useEffect, useState } from 'react';
 import { buildAgentPreviewUrl } from '../api/client';
 import type {
   AgentConfig,
+  AgentDraft,
+  AgentFrameSummary,
   AgentJobRequest,
   AgentJobSnapshot,
+  AgentMissing,
   AgentTask,
+  FrameInfo,
   Vertebra,
 } from '../api/types';
 import { fmtSigned } from '../geometry';
@@ -16,6 +20,7 @@ interface AgentPanelProps {
   subject: string | null;
   series: string | null;
   frame: string | null;
+  frames: FrameInfo[];
   repeat: string | null;
   vertebra: Vertebra;
   config: AgentConfig | null;
@@ -28,7 +33,7 @@ interface AgentPanelProps {
   onOpenSettings: () => void;
   onStart: (request: AgentJobRequest) => Promise<string | null>;
   onCancel: () => void;
-  onJump: (job: AgentJobSnapshot, vertebra: Vertebra) => void;
+  onJump: (job: AgentJobSnapshot, vertebra: Vertebra, frame?: string) => void;
   onUndoJob: () => void;
   canUndoJob: boolean;
   recentJobs: AgentJobSnapshot[];
@@ -75,25 +80,122 @@ function draftMeta(angle: number | null | undefined, lam: number | null | undefi
   return parts.join(' · ');
 }
 
+interface TrackFrameGroup {
+  frame: string;
+  skipped: boolean;
+  drafts: AgentDraft[];
+  missing: AgentMissing[];
+  summary?: AgentFrameSummary;
+}
+
+function groupTrackResults(job: AgentJobSnapshot): TrackFrameGroup[] {
+  const result = job.result;
+  const groups: TrackFrameGroup[] = [];
+  const byFrame = new Map<string, TrackFrameGroup>();
+  const ensure = (frameName: string, summary?: AgentFrameSummary) => {
+    let group = byFrame.get(frameName);
+    if (!group) {
+      group = {
+        frame: frameName,
+        skipped: Boolean(summary?.skipped),
+        drafts: [],
+        missing: [],
+        summary,
+      };
+      byFrame.set(frameName, group);
+      groups.push(group);
+    } else if (summary && !group.summary) {
+      group.summary = summary;
+      group.skipped = Boolean(summary.skipped);
+    }
+    return group;
+  };
+  for (const summary of result.frames ?? []) ensure(summary.frame, summary);
+  for (const draft of result.drafts) ensure(draft.frame).drafts.push(draft);
+  for (const record of result.missing) ensure(record.frame).missing.push(record);
+  return groups;
+}
+
 function JobView({
   job,
+  currentSubject,
   canUndoJob,
   onJump,
   onUndoJob,
 }: {
   job: AgentJobSnapshot;
+  currentSubject: string | null;
   canUndoJob: boolean;
-  onJump: (job: AgentJobSnapshot, vertebra: Vertebra) => void;
+  onJump: (job: AgentJobSnapshot, vertebra: Vertebra, frame?: string) => void;
   onUndoJob: () => void;
 }) {
   const running = isRunning(job);
   const runningEvent = job.events.some((event) => event.status === 'running');
   const result = job.result;
   const counts = result.drafts.length + result.missing.length;
+  const isTrack = job.task === 'track_frames';
+  const trackGroups = isTrack ? groupTrackResults(job) : [];
   const showMessage =
     job.task === 'review' || (!counts && Boolean(result.message));
   const terminal =
     job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled';
+
+  const renderDraftRow = (draft: AgentDraft, showFrame: boolean) => {
+    const level = draft.vertebra as Vertebra;
+    const meta = [
+      showFrame ? draft.frame : '',
+      draftMeta(draft.angle_deg, draft.lam),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    return (
+      <button
+        key={`draft-${draft.frame}-${draft.vertebra}`}
+        type="button"
+        className="agent-result-row"
+        onClick={() => onJump(job, level, draft.frame)}
+        title={`定位到 ${draft.frame} ${draft.vertebra}`}
+      >
+        <span
+          className="status-dot"
+          style={{ backgroundColor: '#ffd60a' }}
+          aria-hidden="true"
+        />
+        <span className="agent-result-level">{draft.vertebra}</span>
+        <span className="agent-result-meta">{meta}</span>
+        <span className="agent-result-state">AI草稿</span>
+      </button>
+    );
+  };
+
+  const renderMissingRow = (record: AgentMissing, showFrame: boolean) => {
+    const level = record.vertebra as Vertebra;
+    const meta = [
+      showFrame ? record.frame : '',
+      MISSING_REASON_LABELS[record.reason] ?? record.reason,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    return (
+      <button
+        key={`missing-${record.frame}-${record.vertebra}`}
+        type="button"
+        className="agent-result-row"
+        onClick={() => onJump(job, level, record.frame)}
+        title={`定位到 ${record.frame} ${record.vertebra}`}
+      >
+        <span
+          className="status-dot"
+          style={{ backgroundColor: '#8e8e93' }}
+          aria-hidden="true"
+        />
+        <span className="agent-result-level">{record.vertebra}</span>
+        <span className="agent-result-meta">{meta}</span>
+        <span className="agent-result-state">缺失</span>
+      </button>
+    );
+  };
+
   return (
     <section className="agent-job" aria-label="助手运行">
       <div className="agent-job-head">
@@ -101,13 +203,23 @@ function JobView({
           <span className="agent-status-dot" aria-hidden="true" />
           {job.cancel_requested && running ? '停止中…' : STATUS_LABELS[job.status] ?? job.status}
         </span>
-        {running ? (
-          <span className="agent-step-count">
-            {job.task === 'track_frames'
-              ? `跟踪 ${result.frames?.length ?? 0}/${job.frame_count ?? job.target_frames?.length ?? 0}`
-              : `${job.step}/${job.max_steps}`}
-          </span>
-        ) : null}
+        <span className="agent-job-head-right">
+          {job.subject !== currentSubject ? (
+            <span
+              className="chip chip-muted agent-job-subject"
+              title={`${job.subject} · ${job.frame}`}
+            >
+              {job.subject} · {job.frame}
+            </span>
+          ) : null}
+          {running ? (
+            <span className="agent-step-count">
+              {isTrack
+                ? `跟踪 ${result.frames?.length ?? 0}/${job.frame_count ?? job.target_frames?.length ?? 0}`
+                : `${job.step}/${job.max_steps}`}
+            </span>
+          ) : null}
+        </span>
       </div>
 
       {job.events.length > 0 || running ? (
@@ -181,64 +293,41 @@ function JobView({
         </div>
       ) : null}
 
-      {terminal && counts > 0 ? (
+      {terminal && isTrack && trackGroups.length > 0 ? (
+        <div className="agent-frames">
+          {trackGroups.map((group) => {
+            const draftCount = group.summary ? group.summary.drafts : group.drafts.length;
+            const missingCount = group.summary ? group.summary.missing : group.missing.length;
+            const rightText = group.skipped
+              ? '跳过'
+              : [
+                  draftCount > 0 ? `草稿 ${draftCount}` : '',
+                  missingCount > 0 ? `缺失 ${missingCount}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || '无草稿';
+            return (
+              <div key={group.frame} className="agent-frame-group">
+                <div className="agent-frame-head">
+                  <span className="agent-frame-name" title={group.frame}>
+                    {group.frame}
+                  </span>
+                  <span className="agent-frame-counts">{rightText}</span>
+                </div>
+                {group.drafts.map((draft) => renderDraftRow(draft, false))}
+                {group.missing.map((record) => renderMissingRow(record, false))}
+              </div>
+            );
+          })}
+        </div>
+      ) : terminal && !isTrack && counts > 0 ? (
         <div className="agent-results">
-          {result.drafts.map((draft) => {
-            const level = draft.vertebra as Vertebra;
-            const showFrame = job.task === 'track_frames' || draft.frame !== job.frame;
-            const meta = [
-              showFrame ? draft.frame : '',
-              draftMeta(draft.angle_deg, draft.lam),
-            ]
-              .filter(Boolean)
-              .join(' · ');
-            return (
-              <button
-                key={`draft-${draft.frame}-${draft.vertebra}`}
-                type="button"
-                className="agent-result-row"
-                onClick={() => onJump(job, level)}
-                title={`定位到 ${draft.frame} ${draft.vertebra}`}
-              >
-                <span
-                  className="status-dot"
-                  style={{ backgroundColor: '#ffd60a' }}
-                  aria-hidden="true"
-                />
-                <span className="agent-result-level">{draft.vertebra}</span>
-                <span className="agent-result-meta">{meta}</span>
-                <span className="agent-result-state">AI草稿</span>
-              </button>
-            );
-          })}
-          {result.missing.map((record) => {
-            const level = record.vertebra as Vertebra;
-            const showFrame = job.task === 'track_frames' || record.frame !== job.frame;
-            const meta = [
-              showFrame ? record.frame : '',
-              MISSING_REASON_LABELS[record.reason] ?? record.reason,
-            ]
-              .filter(Boolean)
-              .join(' · ');
-            return (
-              <button
-                key={`missing-${record.frame}-${record.vertebra}`}
-                type="button"
-                className="agent-result-row"
-                onClick={() => onJump(job, level)}
-                title={`定位到 ${record.frame} ${record.vertebra}`}
-              >
-                <span
-                  className="status-dot"
-                  style={{ backgroundColor: '#8e8e93' }}
-                  aria-hidden="true"
-                />
-                <span className="agent-result-level">{record.vertebra}</span>
-                <span className="agent-result-meta">{meta}</span>
-                <span className="agent-result-state">缺失</span>
-              </button>
-            );
-          })}
+          {result.drafts.map((draft) =>
+            renderDraftRow(draft, draft.frame !== job.frame),
+          )}
+          {result.missing.map((record) =>
+            renderMissingRow(record, record.frame !== job.frame),
+          )}
         </div>
       ) : null}
 
@@ -271,6 +360,7 @@ export function AgentPanel({
   subject,
   series,
   frame,
+  frames,
   repeat,
   vertebra,
   config,
@@ -298,7 +388,19 @@ export function AgentPanel({
 
   const configured = Boolean(config?.configured);
   const running = isRunning(job);
-  const disabledRun = starting || running || !configured || !subject || !series || !frame;
+  const trackActive = task === 'track_frames' && !repeat;
+  const currentIndex = frame
+    ? frames.findIndex((item) => item.name === frame || item.stem === frame)
+    : -1;
+  const trackTargets =
+    trackActive && currentIndex >= 0
+      ? frames
+          .slice(currentIndex + 1, currentIndex + 1 + Number(trackCount))
+          .map((item) => item.name)
+      : [];
+  const noTrackTargets = trackActive && trackTargets.length === 0;
+  const disabledRun =
+    starting || running || !configured || !subject || !series || !frame || noTrackTargets;
   const taskOptions = [
     { value: 'annotate_vertebra', label: `标注 ${vertebra}` },
     { value: 'annotate_frame', label: '标注当前帧' },
@@ -393,6 +495,7 @@ export function AgentPanel({
               type="button"
               className="btn btn-primary agent-run-btn"
               disabled={disabledRun}
+              title={noTrackTargets ? '后续没有可跟踪帧' : undefined}
               onClick={handleRun}
             >
               <Icon name="sparkles" size={14} />
@@ -402,18 +505,32 @@ export function AgentPanel({
         </div>
 
         {task === 'track_frames' && !repeat ? (
-          <div className="agent-track-row">
-            <span className="field-label">后续帧数</span>
-            <Dropdown
-              value={trackCount}
-              options={TRACK_COUNT_OPTIONS}
-              onChange={setTrackCount}
-              ariaLabel="跟踪后续帧数"
-              className="agent-track-dropdown"
-              size="sm"
-              disabled={running || starting}
-            />
-          </div>
+          <>
+            <div className="agent-track-row">
+              <span className="field-label">后续帧数</span>
+              <Dropdown
+                value={trackCount}
+                options={TRACK_COUNT_OPTIONS}
+                onChange={setTrackCount}
+                ariaLabel="跟踪后续帧数"
+                className="agent-track-dropdown"
+                size="sm"
+                disabled={running || starting}
+              />
+            </div>
+            <div
+              className={`agent-track-targets ${noTrackTargets ? 'is-empty' : ''}`}
+              title={
+                noTrackTargets
+                  ? '后续没有可跟踪帧'
+                  : `目标 ${trackTargets.join('、')}`
+              }
+            >
+              {noTrackTargets
+                ? '后续没有可跟踪帧'
+                : `目标 ${trackTargets.join('、')}`}
+            </div>
+          </>
         ) : null}
 
         {error ? (
@@ -425,6 +542,7 @@ export function AgentPanel({
         {job ? (
           <JobView
             job={job}
+            currentSubject={subject}
             canUndoJob={canUndoJob}
             onJump={onJump}
             onUndoJob={onUndoJob}

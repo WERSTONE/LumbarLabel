@@ -3,6 +3,7 @@ import { getApiBase, getApiConfigError, hasApiToken } from './api/client';
 import {
   VERTEBRAE,
   type AgentJobSnapshot,
+  type FrameDetail,
   type FrameStatus,
   type Vertebra,
 } from './api/types';
@@ -39,6 +40,7 @@ type DialogState =
   | { type: 'deleteTemplate'; vertebra: Vertebra; sourceImage: string }
   | { type: 'batch'; vertebra: Vertebra }
   | { type: 'carry' }
+  | { type: 'confirmFrame' }
   | { type: 'branches' }
   | { type: 'qc' }
   | { type: 'export' }
@@ -48,6 +50,36 @@ type DialogState =
   | { type: 'shortcuts' }
   | { type: 'settings' }
   | null;
+
+function frameDraftEntries(
+  detail: FrameDetail | undefined,
+): Array<{ vertebra: string; ai: boolean }> {
+  if (!detail) return [];
+  const entries: Array<{ vertebra: string; ai: boolean }> = [];
+  const collect = (records: Record<string, { review_state?: string; source?: string }> | undefined) => {
+    if (!records) return;
+    for (const [vertebra, record] of Object.entries(records)) {
+      if (record?.review_state !== 'draft') continue;
+      entries.push({
+        vertebra,
+        ai: Boolean(record.source?.toLowerCase().startsWith('llm')),
+      });
+    }
+  };
+  collect(detail.vertebrae);
+  collect(detail.missing);
+  return entries.sort(
+    (a, b) =>
+      VERTEBRAE.indexOf(a.vertebra as Vertebra) - VERTEBRAE.indexOf(b.vertebra as Vertebra),
+  );
+}
+
+function confirmFrameMessage(entries: Array<{ vertebra: string; ai: boolean }>): string {
+  const list = entries
+    .map((entry) => `${entry.vertebra}${entry.ai ? '（AI）' : ''}`)
+    .join('、');
+  return `将确认当前帧的 ${entries.length} 条草稿：${list}。未记录椎体保持不变；可用撤销恢复。`;
+}
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -131,7 +163,8 @@ export default function App() {
     onJobFinished: handleAgentFinished,
   });
 
-  const handleAgentJump = useCallback((finished: AgentJobSnapshot, vertebra: Vertebra) => {
+  const handleAgentJump = useCallback(
+    (finished: AgentJobSnapshot, vertebra: Vertebra, frame?: string) => {
     const current = stateRef.current;
     if (current.subject !== finished.subject) {
       current.showToast('该结果属于其他对象，请先切换对象', 'info');
@@ -144,7 +177,7 @@ export default function App() {
     setInspectorTab('annotate');
     void current.jumpToAgentResult({
       series: finished.series,
-      frame: finished.frame,
+      frame: frame ?? finished.frame,
       vertebra,
       repeat: finished.repeat,
     });
@@ -201,6 +234,13 @@ export default function App() {
       vertebra: current.vertebra,
       sourceImage: template.source_image,
     });
+  }, []);
+
+  const requestConfirmFrame = useCallback(() => {
+    const current = stateRef.current;
+    if (!current.context) return;
+    if (frameDraftEntries(current.context.frame_detail).length === 0) return;
+    setDialog({ type: 'confirmFrame' });
   }, []);
 
   const requestBatch = useCallback(() => {
@@ -715,6 +755,7 @@ export default function App() {
     dialogVertebra && state.context
       ? state.context.frame_detail?.missing?.[dialogVertebra] ?? null
       : null;
+  const confirmFrameDrafts = frameDraftEntries(state.context?.frame_detail);
 
   return (
     <div className="app-shell">
@@ -891,7 +932,7 @@ export default function App() {
             onFlip={state.flipAction}
             onSaveDraft={() => void state.saveDraft()}
             onConfirm={() => void state.confirmCurrent()}
-            onConfirmFrame={() => void state.confirmFrame()}
+            onConfirmFrame={requestConfirmFrame}
             onDelete={requestDelete}
             onMissing={requestMissing}
             templateDraft={templateDraft}
@@ -915,6 +956,7 @@ export default function App() {
               subject={state.subject}
               series={state.series}
               frame={state.frame}
+              frames={state.frames}
               repeat={state.activeRepeat}
               vertebra={state.vertebra}
               config={agent.config}
@@ -963,6 +1005,22 @@ export default function App() {
           onClose={() => setDialog(null)}
           onSubmit={state.submitMissing}
           onClear={() => state.clearMissing(dialogVertebra)}
+        />
+      ) : null}
+
+      {dialog?.type === 'confirmFrame' ? (
+        <ConfirmDialog
+          title="确认整帧草稿？"
+          message={confirmFrameMessage(confirmFrameDrafts)}
+          confirmLabel="确认整帧"
+          onCancel={() => setDialog(null)}
+          onConfirm={() => {
+            const current = stateRef.current;
+            const drafts = frameDraftEntries(current.context?.frame_detail);
+            setDialog(null);
+            if (drafts.length === 0) return;
+            void state.confirmFrame();
+          }}
         />
       ) : null}
 
