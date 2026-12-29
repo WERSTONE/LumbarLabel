@@ -413,10 +413,6 @@ fn find_bundled_sidecar(resource_dir: Option<&Path>) -> Option<PathBuf> {
     if let Ok(exe) = env::current_exe() {
         if let Some(parent) = exe.parent() {
             roots.push(parent.to_path_buf());
-            // macOS .app bundle: Contents/MacOS/exe -> Contents/Resources
-            if let Some(contents) = parent.parent() {
-                roots.push(contents.join("Resources"));
-            }
         }
     }
     if let Some(rd) = resource_dir {

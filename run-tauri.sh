@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run LumbarLabel Tauri desktop app in development mode (macOS / Linux / Git Bash).
+# Run LumbarLabel Tauri desktop app in development mode (Linux / Git Bash).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DATA_ROOT=""

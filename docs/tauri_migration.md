@@ -10,7 +10,7 @@ src/lumbarlabel/core/ (geometry, models, store, session, imaging, export, qc, tr
 src-tauri/ (Tauri v2 shell: serves frontend/dist, spawns/cleans sidecar)
 ```
 
-- Frontend: React 19 + TypeScript + Vite, macOS-style dark UI, custom traffic-light titlebar,
+- Frontend: React 19 + TypeScript + Vite, dark desktop UI, custom traffic-light titlebar,
   API base `/api` (overridable via `VITE_API_BASE`). Geometry TS mirrors Python:
   `p' = (cx,cy) + lam * R(phi) * (p - template.centroid)`, angle `wrap(template.angle_deg + phi_deg)`,
   area `template.area_px2 * lam^2`.
@@ -31,11 +31,11 @@ python -m lumbarlabel.api --host 127.0.0.1 --port 8765 --data-root <dir> [--stat
 
 With `--static`, the server serves `frontend/dist` and SPA fallback at `/`. Data root lookup for
 the Python API is `LUMBARLABEL_DATA_ROOT` first; otherwise Windows falls back to
-`D:/lumber/data/raw` when present or the current directory, while macOS/Linux default to
+`D:/lumber/data/raw` when present or the current directory, while Linux defaults to
 `~/Documents/LumbarLabel`. `run-web.ps1` defaults to `D:/lumber/data/raw` unless `-DataRoot`/env
-is given; `run-web.sh` uses `LUMBARLABEL_DATA_ROOT` or `~/Documents/LumbarLabel` on macOS/Linux;
+is given; `run-web.sh` uses `LUMBARLABEL_DATA_ROOT` or `~/Documents/LumbarLabel` on Linux;
 the Tauri shell uses `LUMBARLABEL_DATA_ROOT`, else `D:/lumber/data/raw` on Windows or
-`~/Documents/LumbarLabel` on macOS/Linux. Subjects must reside under the data root unless
+`~/Documents/LumbarLabel` on Linux. Subjects must reside under the data root unless
 `LUMBARLABEL_ALLOW_ANY_PATH=1`. Source images are never modified; annotation persistence goes
 through `Session` / `SubjectStore` under `.anno/`. MCP render previews live in the system temp
 directory (`lumbarlabel_mcp`, auto-pruned), and exports generate temporary/output ZIP files.

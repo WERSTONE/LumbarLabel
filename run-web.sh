@@ -23,7 +23,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ -z "$DATA_ROOT" ]; then
-  if [ "$(uname -s)" = "Darwin" ] || [ "$(uname -s)" = "Linux" ]; then
+  if [ "$(uname -s)" = "Linux" ]; then
     DATA_ROOT="$HOME/Documents/LumbarLabel"
   else
     DATA_ROOT="D:/lumber/data/raw"
