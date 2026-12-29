@@ -1,6 +1,6 @@
 # LumbarLabel 交接提示词
 
-## 项目现状（交接时点：`feature/agent-assistant` 分支，最新提交以 `git log -1` 为准）
+## 项目现状（交接时点：`main` 分支，最新提交以 `git log -1` 为准）
 
 LumbarLabel 是面向腰椎侧位 X 线片的模板化标注、人工复核与多模态 LLM 辅助标注工具。当前主程序已经完成从 PySide6 到 **Tauri v2 + React/TypeScript + Python API sidecar** 的迁移，旧 Qt 界面已退役（保留在 git 历史），不是运行入口或回退方案。
 
