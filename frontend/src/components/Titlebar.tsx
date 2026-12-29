@@ -178,8 +178,8 @@ export function Titlebar({
             type="button"
             className={`titlebar-repeat-btn ${repeatActive ? 'is-active' : ''}`}
             data-no-drag
-            aria-label={repeatActive ? `盲标 ${repeatActive}` : '盲标重复性'}
-            title="盲标 / 重复性管理"
+            aria-label={repeatActive ? `盲标 ${repeatActive}` : '盲标与重复性'}
+            title="盲标与重复性管理"
             onClick={onOpenRepeats}
           >
             <Icon name="layers" size={14} />
@@ -232,7 +232,7 @@ export function Titlebar({
             className="icon-btn titlebar-help"
             data-no-drag
             aria-label="可疑帧检查"
-            title="可疑帧检查（QC）"
+            title="可疑帧检查"
             onClick={onOpenQc}
           >
             <Icon name="qc" size={15} />

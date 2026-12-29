@@ -92,15 +92,15 @@ export function AppDialogs({
       <ConfirmDialog
         title={
           dialog.action === 'flip'
-            ? `覆盖并反转 ${dialog.vertebra}？`
+            ? `覆盖并翻转 ${dialog.vertebra}？`
             : `覆盖 ${dialog.vertebra} 已确认标注？`
         }
         message={
           dialog.action === 'flip'
-            ? `将以反转方向覆盖 ${dialog.vertebra} 已确认的标注并保持已确认状态；可用撤销恢复。`
+            ? `将以翻转方向覆盖 ${dialog.vertebra} 已确认的标注并保持已确认状态；可用撤销恢复。`
             : `将覆盖 ${dialog.vertebra} 已确认的标注并保存为已确认；可用撤销恢复。`
         }
-        confirmLabel={dialog.action === 'flip' ? '覆盖并反转' : '覆盖并确认'}
+        confirmLabel={dialog.action === 'flip' ? '覆盖并翻转' : '覆盖并确认'}
         danger
         onCancel={() => setDialog(null)}
         onConfirm={() => {
@@ -142,8 +142,8 @@ export function AppDialogs({
 
     {dialog?.type === 'deleteTemplate' ? (
       <ConfirmDialog
-        title={`删除 ${dialog.vertebra} 模板变体？`}
-        message={`将删除来源为 ${dialog.sourceImage} 的活动模板变体；其他来源的模板会保留，已标注帧不受影响。`}
+        title={`删除 ${dialog.vertebra} 模板？`}
+        message={`将删除来源为 ${dialog.sourceImage} 的模板；其他来源的模板会保留，已标注帧不受影响。`}
         confirmLabel="删除模板"
         danger
         onCancel={() => setDialog(null)}
@@ -176,7 +176,7 @@ export function AppDialogs({
         }
         message={
           state.activeRepeat
-            ? `将在盲标副本 ${state.activeRepeat} 内，把上一帧该副本的全部已测量标注（不含缺失记录）复制到当前帧作为草稿，仅填充当前帧未记录的椎体；不会影响原始标注。`
+            ? `将在盲标副本 ${state.activeRepeat} 内，把上一帧该副本的全部已测量标注（不含缺失记录）复制到当前帧作为草稿，仅填充当前帧未记录的椎体；不会影响主标注。`
             : '将上一帧的全部已测量标注（不含缺失记录）复制到当前帧作为草稿，仅填充当前帧未记录的椎体。'
         }
         confirmLabel="沿用"

@@ -161,9 +161,9 @@ export function SettingsDialog({
       ? '保存后清除已保存的 Key'
       : fileKey
         ? baseChanged
-          ? '端点已变更，请重新输入 Key（留空将清除旧 Key）'
+          ? '服务地址已变更，请重新输入 Key（留空将清除旧 Key）'
           : '已保存，留空保持不变'
-        : '可选（本地端点可留空）';
+        : '可选（本地服务可留空）';
 
   const changeBaseUrl = (nextBase: string, syncCustom = true) => {
     const previous = normalizeBase(baseUrl);
@@ -175,7 +175,7 @@ export function SettingsDialog({
       setConfirmClearKey(false);
       if (config && next !== normalizeBase(config.base_url)) {
         setKeyNotice(
-          'Base URL 已变更，请重新输入 API Key；旧 Key 不会发送到新端点，留空保存将清除已保存的 Key。',
+          'Base URL 已变更，请重新输入 API Key；旧 Key 不会发送到新服务地址，留空保存将清除已保存的 Key。',
         );
       } else {
         setKeyNotice(null);
@@ -305,19 +305,19 @@ export function SettingsDialog({
   return (
     <Modal title="设置" onClose={onClose} width={520} closeDisabled={saving}>
       <form className="settings-form" onSubmit={handleSave}>
-        <section className="settings-section" aria-label="助手设置">
+        <section className="settings-section" aria-label="AI 助手设置">
           <div className="settings-section-head">
-            <span className="settings-title">助手</span>
+            <span className="settings-title">AI 助手</span>
             <div className="settings-switch-row">
               <span className="settings-switch-label" id="settings-enabled-label">
-                启用助手
+                启用 AI 助手
               </span>
               <button
                 type="button"
                 role="switch"
                 aria-checked={enabled}
                 aria-labelledby="settings-enabled-label"
-                aria-label="启用助手"
+                aria-label="启用 AI 助手"
                 className={`settings-switch ${enabled ? 'is-on' : ''}`}
                 disabled={!initialized || saving || testBusy}
                 onClick={() => setEnabled((value) => !value)}
@@ -372,7 +372,7 @@ export function SettingsDialog({
                 />
                 {baseChanged ? (
                   <span className="settings-key-notice">
-                    Base URL 已相对已保存配置变更；旧 API Key 不会发送到新端点。
+                    Base URL 已相对已保存配置变更；旧 API Key 不会发送到新服务地址。
                   </span>
                 ) : null}
               </div>

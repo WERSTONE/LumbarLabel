@@ -57,7 +57,7 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
           showToast(`${cand.vertebra} 草稿已保存`, 'success');
           if (advance) await stepFrameInternal(1);
         } else {
-          showToast('草稿已保存，但重新载入上下文失败', 'error');
+          showToast('草稿已保存，但重新载入当前帧失败', 'error');
         }
       } catch (error) {
         const detail = `${error instanceof ApiError ? error.message : ''} ${error instanceof ApiError ? error.detail : ''}`;
@@ -102,7 +102,7 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
           existing?.review_state === 'confirmed' ||
           existingMissing?.review_state === 'confirmed';
         if (existingConfirmed && !options?.overwriteConfirmed) {
-          showToast('覆盖已确认记录前需要显式确认', 'info');
+          showToast('覆盖已确认记录前需要再次确认', 'info');
           return;
         }
         if (!beginBusy('confirm')) return;
@@ -158,7 +158,7 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
             showToast(`${cand.vertebra} 已确认`, 'success');
             if (advance) await stepFrameInternal(1);
           } else {
-            showToast('已确认，但重新载入上下文失败', 'error');
+            showToast('已确认，但重新载入当前帧失败', 'error');
           }
         } catch (error) {
           if (saved) {
@@ -200,7 +200,7 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
           preserveSelection: true,
         });
         if (reloaded) showToast(`${level} 已确认`, 'success');
-        else showToast('已确认，但重新载入上下文失败', 'error');
+        else showToast('已确认，但重新载入当前帧失败', 'error');
       } catch (error) {
         showToast(`确认失败：${safeErrorMessage(error)}`, 'error');
       } finally {
@@ -238,7 +238,7 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
         preserveSelection: true,
       });
       if (reloaded) showToast('整帧草稿已确认', 'success');
-      else showToast('已确认，但重新载入上下文失败', 'error');
+      else showToast('已确认，但重新载入当前帧失败', 'error');
     } catch (error) {
       showToast(`确认整帧失败：${safeErrorMessage(error)}`, 'error');
     } finally {
@@ -280,7 +280,7 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
         preserveSelection: true,
       });
       if (reloaded) showToast(`${level} 标注已删除`, 'success');
-      else showToast('已删除，但重新载入上下文失败', 'error');
+      else showToast('已删除，但重新载入当前帧失败', 'error');
     } catch (error) {
       showToast(`删除失败：${safeErrorMessage(error)}`, 'error');
     } finally {
@@ -311,7 +311,7 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
         detail?.vertebrae?.[level]?.review_state === 'confirmed' ||
         detail?.missing?.[level]?.review_state === 'confirmed';
       if (existingConfirmed && !options?.overwriteConfirmed) {
-        return '修改已确认记录前需要显式确认覆盖。';
+        return '修改已确认记录前需要再次确认覆盖。';
       }
       if (!beginBusy('missing')) return '正在处理其他操作，请稍候。';
       try {
@@ -335,7 +335,7 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
           preserveSelection: true,
         });
         if (!reloaded) {
-          const message = '可见性已保存，但重新载入上下文失败。';
+          const message = '可见性已保存，但重新载入当前帧失败。';
           showToast(message, 'error');
           return message;
         }
@@ -344,7 +344,7 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
         const stateLabel = options?.reviewState === 'draft' ? '（草稿）' : '（已确认）';
         showToast(
           fullMissing
-            ? `${level} 已标记缺失${stateLabel}`
+            ? `${level} 已标记整椎缺失${stateLabel}`
             : directionMissing
               ? `${level} 方向已设为缺失${stateLabel}`
               : `${level} 可见性已更新${stateLabel}`,
@@ -372,7 +372,7 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
         detail?.vertebrae?.[level]?.review_state === 'confirmed' ||
         detail?.missing?.[level]?.review_state === 'confirmed';
       if (existingConfirmed && !options?.overwriteConfirmed) {
-        return '清除已确认记录前需要显式确认覆盖。';
+        return '清除已确认记录前需要再次确认覆盖。';
       }
       const subjectName = subjectRef.current;
       const seriesName = seriesRef.current;
@@ -395,11 +395,11 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
           preserveSelection: true,
         });
         if (!reloaded) {
-          const message = '可见性已清除，但重新载入上下文失败。';
+          const message = '可见性已清除，但重新载入当前帧失败。';
           showToast(message, 'error');
           return message;
         }
-        showToast(`${level} 缺失标记已清除`, 'success');
+        showToast(`${level} 缺失记录已清除`, 'success');
         return null;
       } catch (error) {
         const message = safeErrorMessage(error);

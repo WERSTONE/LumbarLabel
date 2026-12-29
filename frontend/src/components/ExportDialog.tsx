@@ -21,7 +21,7 @@ const FORMATS: Array<{
   {
     format: 'csv',
     title: '测量表 (CSV)',
-    description: '导出全部序列/帧的测量指标、状态与 QC 字段（ZIP 包内含 CSV）。',
+    description: '导出全部序列/帧的测量指标、状态与质控字段（ZIP 包内含 CSV）。',
     action: '下载 CSV ZIP',
   },
   {
@@ -124,7 +124,7 @@ export function ExportDialog({
                 <span className="metric-label">帧</span>
                 <strong>{summary.frames.total}</strong>
                 <span className="export-preflight-sub">
-                  完整确认 {summary.frames.confirmed} · 部分 {summary.frames.partial} · 草稿{' '}
+                  整帧确认 {summary.frames.confirmed} · 部分标注 {summary.frames.partial} · 草稿{' '}
                   {summary.frames.draft} · 未标注 {summary.frames.none}
                 </span>
               </div>
@@ -151,7 +151,7 @@ export function ExportDialog({
               </div>
             </div>
             <div className="export-preflight-note">
-              “完整确认帧”指 6/6 椎体均为已确认记录的帧；“已确认记录”按测量/缺失逐条统计。
+              “整帧确认”指 6/6 椎体均为已确认记录的帧；“已确认记录”按测量/缺失逐条统计。
             </div>
             {summary.drafts_total > 0 ? (
               <div className="dialog-warning export-warning">
@@ -159,14 +159,14 @@ export function ExportDialog({
                 <span>
                   {confirmedOnly
                     ? `已开启仅导出已确认记录：将排除 ${summary.drafts_total} 条草稿（含 AI ${summary.ai_drafts_total} 条）；摘要仍显示全部记录总数。`
-                    : `存在 ${summary.drafts_total} 条草稿（含 AI 草稿 ${summary.ai_drafts_total} 条），导出会保留 review_state=draft，不会自动确认。`}
+                    : `存在 ${summary.drafts_total} 条草稿（含 AI 草稿 ${summary.ai_drafts_total} 条），导出会保留草稿状态，不会自动确认。`}
                 </span>
               </div>
             ) : (
               <div className="dialog-hint export-ok">已保存记录中没有草稿。</div>
             )}
             <div className="export-preflight-note">
-              仅统计并导出主标注，不含盲标副本与未保存候选。
+              仅统计并导出主标注，不含盲标副本与未保存的调整。
             </div>
           </>
         ) : null}

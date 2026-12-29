@@ -230,7 +230,7 @@ export function useTemplateActions(core: AppCore, nav: FrameNavigation) {
       showToast(
         `${
           jumpedToSource ? `已跳转到模板来源帧 ${sourceImage}；` : ''
-        }编辑 ${level} 模板：${variantLabel(variant)} · 拖顶点 / Tab 切换弧段 / F 反转 / 回车保存`,
+        }编辑 ${level} 模板：${variantLabel(variant)} · 拖顶点 / Tab 切换弧段 / F 翻转 / 回车保存`,
         'info',
       );
     },
@@ -541,7 +541,7 @@ export function useTemplateActions(core: AppCore, nav: FrameNavigation) {
           'success',
         );
       } else {
-        showToast('模板已保存，但重新载入上下文失败', 'error');
+        showToast('模板已保存，但重新载入当前帧失败', 'error');
       }
     } catch (error) {
       showToast(`保存模板失败：${safeErrorMessage(error)}`, 'error');
@@ -575,7 +575,7 @@ export function useTemplateActions(core: AppCore, nav: FrameNavigation) {
       const source = sourceImage ?? template?.source_image;
       if (!subjectName || !source) {
         endBusy();
-        return '没有可删除的活动模板。';
+        return '没有可删除的模板。';
       }
       try {
         await deleteTemplateApi({
@@ -594,7 +594,7 @@ export function useTemplateActions(core: AppCore, nav: FrameNavigation) {
             preserveSelection: true,
           });
         }
-        showToast(`${level} 模板变体已删除`, 'success');
+        showToast(`${level} 模板已删除`, 'success');
         return null;
       } catch (error) {
         const message = safeErrorMessage(error);
@@ -746,16 +746,16 @@ export function useTemplateActions(core: AppCore, nav: FrameNavigation) {
         measurement.direction_status != null &&
         measurement.direction_status !== 'measured'
       ) {
-        showToast('该椎体方向缺失，无法反转；请先清除方向缺失', 'error');
+        showToast('该椎体方向缺失，无法翻转；请先清除方向缺失', 'error');
         return null;
       }
       if (!measurement.transform) {
-        showToast('缺少模板变换信息，无法反转方向', 'error');
+        showToast('缺少模板变换信息，无法翻转方向', 'error');
         return null;
       }
       const confirmed = measurement.review_state === 'confirmed';
       if (confirmed && !options?.overwriteConfirmed) {
-        return '覆盖已确认标注前需要显式确认。';
+        return '覆盖已确认标注前需要再次确认。';
       }
       if (!beginBusy('flip')) return '正在处理其他操作，请稍候。';
       try {
@@ -776,12 +776,12 @@ export function useTemplateActions(core: AppCore, nav: FrameNavigation) {
         const reloaded = await loadContextFor(subjectName, seriesName, frameName, {
           preserveSelection: true,
         });
-        if (reloaded) showToast(`${level} 方向已反转`, 'success');
-        else showToast('方向已保存，但重新载入上下文失败', 'error');
+        if (reloaded) showToast(`${level} 方向已翻转`, 'success');
+        else showToast('方向已保存，但重新载入当前帧失败', 'error');
         return null;
       } catch (error) {
         const message = safeErrorMessage(error);
-        showToast(`反转失败：${message}`, 'error');
+        showToast(`翻转失败：${message}`, 'error');
         return message;
       } finally {
         endBusy();

@@ -146,3 +146,10 @@
   }
 }
 
+/* Longer comparison summary labels can wrap inside narrow modal cells. */
+.repeat-dialog .summary-cell .metric-label,
+.compare-modal .summary-cell .metric-label,
+.compare-modal .summary-cell .summary-value {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

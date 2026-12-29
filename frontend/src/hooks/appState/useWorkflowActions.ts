@@ -200,7 +200,7 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
             showToast(
               normalized
                 ? `切换盲标 ${normalized} 失败，已保留原状态`
-                : '返回原始标注失败，已保留原状态',
+                : '返回主标注失败，已保留原状态',
               'error',
             );
             return;
@@ -211,7 +211,7 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
           setSelection(null);
           await refreshFrameListOnly(subjectName, seriesName, normalized);
           showToast(
-            normalized ? `已切换到盲标 ${normalized}` : '已返回原始标注',
+            normalized ? `已切换到盲标 ${normalized}` : '已返回主标注',
             'success',
           );
         } finally {
@@ -254,14 +254,14 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
         });
         if (!loaded) {
           setContextError(null);
-          return '进入盲标失败，请检查盲标 ID 或 API 是否支持盲标重复。';
+          return '进入盲标失败，请检查盲标编号后重试。';
         }
         setRepeatState(id);
         applyCandidate(null);
         applyTemplateDraft(null);
         setSelection(null);
         await refreshFrameListOnly(subjectName, seriesName, id);
-        showToast(`已进入盲标 ${id}（与原始标注隔离）`, 'success');
+        showToast(`已进入盲标 ${id}（与主标注隔离）`, 'success');
         return null;
       } finally {
         endBusy();
@@ -431,7 +431,7 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
           created === 0 ? 'info' : 'success',
         );
       } else {
-        showToast('已沿用上一帧，但重新载入上下文失败', 'error');
+        showToast('已沿用上一帧，但重新载入当前帧失败', 'error');
       }
       return null;
     } catch (error) {
@@ -555,7 +555,7 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
   const jumpToQcIssue = useCallback(
     async (issue: QCIssue): Promise<void> => {
       if (candidateRef.current || templateDraftRef.current) {
-        showToast('请先完成或取消当前操作，再跳转到 QC 帧', 'error');
+        showToast('请先完成或取消当前操作，再跳转到可疑帧', 'error');
         return;
       }
       if (!beginBusy('qc-jump')) return;

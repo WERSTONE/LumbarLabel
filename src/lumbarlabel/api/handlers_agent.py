@@ -140,7 +140,7 @@ def _agent_job_create_payload(
     if active is not None:
         raise ApiError(
             409,
-            "该对象已有助手任务正在运行",
+            "该对象已有 AI 助手任务正在运行",
             f"active job: {active.get('id')}",
         )
     try:

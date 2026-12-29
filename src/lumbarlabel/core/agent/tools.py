@@ -296,9 +296,9 @@ _WRITE_TOOLS = {"save_draft", "save_drafts", "mark_missing"}
 
 _TOOL_TITLES = {
     "get_annotation_guide": "读取标注指南",
-    "get_frame_context": "读取帧上下文",
+    "get_frame_context": "读取当前帧",
     "list_templates": "查看模板",
-    "get_qc_issues": "读取 QC 提示",
+    "get_qc_issues": "读取质控提示",
     "render_template": "渲染模板",
     "render_frame": "渲染帧",
     "render_vertebra": "渲染候选",

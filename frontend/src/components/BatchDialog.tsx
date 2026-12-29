@@ -54,7 +54,7 @@ export function BatchDialog({
         {repeatId ? (
           <div className="dialog-scope-banner">
             <Icon name="layers" size={14} />
-            <span>盲标副本 {repeatId} · 仅在该副本内批量生成草稿，不影响原始标注</span>
+            <span>盲标副本 {repeatId} · 仅在该副本内批量生成草稿，不影响主标注</span>
           </div>
         ) : null}
         <p className="dialog-hint">

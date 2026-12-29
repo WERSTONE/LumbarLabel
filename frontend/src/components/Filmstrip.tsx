@@ -236,7 +236,7 @@ export function Filmstrip({
   return (
     <section
       className={`filmstrip ${collapsed ? 'is-collapsed' : ''}`}
-      aria-label="帧胶片"
+      aria-label="帧序列"
     >
       <div className="film-header">
         <span className="section-label">帧序列</span>
@@ -291,8 +291,8 @@ export function Filmstrip({
             type="button"
             className="film-collapse-btn"
             aria-expanded={!collapsed}
-            aria-label={collapsed ? '展开帧胶片' : '收起帧胶片'}
-            title={collapsed ? '展开帧胶片' : '收起帧胶片（给画布更多空间）'}
+            aria-label={collapsed ? '展开帧序列' : '收起帧序列'}
+            title={collapsed ? '展开帧序列' : '收起帧序列（给画布更多空间）'}
             onClick={onToggleCollapsed}
           >
             <Icon name="chevronDown" size={13} />

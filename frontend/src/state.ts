@@ -79,7 +79,7 @@ export const MISSING_REASON_LABELS: Record<string, string> = Object.fromEntries(
 
 export const FRAME_STATUS_LABELS: Record<FrameStatus, string> = {
   none: '未标注',
-  partial: '部分',
+  partial: '部分标注',
   draft: '草稿',
   confirmed: '已确认',
 };
@@ -658,10 +658,16 @@ export const BRANCH_PHASE_OPTIONS = [
   { label: '整体', value: 'whole' },
 ];
 
-export const VISIBILITY_OPTIONS = [
+export const POSITION_VISIBILITY_OPTIONS = [
   { label: '已测量', value: 'measured' },
-  { label: '缺失', value: 'missing' },
-  { label: '未尝试', value: 'not_attempted' },
+  { label: '整椎缺失', value: 'missing' },
+  { label: '未评估', value: 'not_attempted' },
+];
+
+export const DIRECTION_VISIBILITY_OPTIONS = [
+  { label: '已测量', value: 'measured' },
+  { label: '方向缺失', value: 'missing' },
+  { label: '未评估', value: 'not_attempted' },
 ];
 
 export const QC_KIND_LABELS: Record<string, string> = {
@@ -748,9 +754,9 @@ export const REPEAT_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 
 export function validateRepeatId(raw: string): string | null {
   const id = raw.trim();
-  if (!id) return '请输入盲标 ID（如 R2）。';
+  if (!id) return '请输入盲标编号（如 R2）。';
   if (!REPEAT_ID_PATTERN.test(id)) {
-    return '盲标 ID 仅支持字母、数字、点、下划线和连字符（1–64 字符）。';
+    return '盲标编号仅支持字母、数字、点、下划线和连字符，最多 64 个字符。';
   }
   return null;
 }

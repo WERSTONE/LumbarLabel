@@ -231,7 +231,7 @@ export function safeErrorMessage(error: unknown): string {
       if (/外部修改|external|stale/i.test(detail)) {
         return '文件已被外部修改，请重新载入当前帧后再操作。';
       }
-      return '目标包含已确认记录，已确认内容不会被静默修改；请确认覆盖后重试。';
+      return '目标包含已确认记录，已确认内容不会被自动改写；请确认覆盖后重试。';
     }
     if (error.status === 400) {
       return `请求参数无效：${error.message}`;

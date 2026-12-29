@@ -180,7 +180,7 @@ export function QcDialog({
       ) : null}
       {loading ? (
         <div className="dialog-loading">
-          <span className="spinner spinner-sm" /> 扫描可疑标注…
+          <span className="spinner spinner-sm" /> 正在扫描可疑帧…
         </div>
       ) : issues.length === 0 ? (
         <div className="dialog-empty">

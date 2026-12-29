@@ -99,9 +99,9 @@ class AgentManager:
     def start_job(self, payload: dict[str, Any]) -> dict[str, Any]:
         config = self.config()
         if not config.enabled:
-            raise ValueError("助手未启用，请先在设置中启用")
+            raise ValueError("AI 助手未启用，请先在设置中启用")
         if not config.base_url or not config.model:
-            raise ValueError("助手尚未配置模型和端点")
+            raise ValueError("AI 助手尚未配置模型和服务地址")
         subject = str(payload.get("subject") or "")
         series = str(payload.get("series") or "")
         frame = str(payload.get("frame") or "")
@@ -154,7 +154,7 @@ class AgentManager:
         with self._jobs_lock:
             for existing in self._jobs.values():
                 if existing.subject == root.name and existing.status in {"queued", "running"}:
-                    raise RuntimeError("该对象已有助手任务正在运行")
+                    raise RuntimeError("该对象已有 AI 助手任务正在运行")
             self._jobs[job.id] = job
             self._prune_jobs_locked()
         thread = threading.Thread(

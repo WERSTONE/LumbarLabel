@@ -54,7 +54,7 @@ export function RepeatsDialog({
   }, [activeRepeat, repeatIds]);
 
   const selectorOptions = [
-    { value: '', label: '原始标注（主标注）' },
+    { value: '', label: '主标注' },
     ...allIds.map((id) => ({ value: id, label: id })),
   ];
   const compareTarget = activeRepeat ?? allIds[0] ?? null;
@@ -73,7 +73,7 @@ export function RepeatsDialog({
       return;
     }
     if (allIds.includes(newId.trim())) {
-      setError(`盲标 ID ${newId.trim()} 已存在，请在“标注副本”中直接选择切换`);
+      setError(`盲标编号 ${newId.trim()} 已存在，请在“盲标副本”中直接选择切换`);
       return;
     }
     setBusy(true);
@@ -103,20 +103,20 @@ export function RepeatsDialog({
   };
 
   return (
-    <Modal title="盲标 / 重复性" onClose={onClose} width={430}>
+    <Modal title="盲标与重复性" onClose={onClose} width={430}>
       <div className="repeat-dialog">
         <div className="repeat-scope-banner">
           <Icon name="layers" size={14} />
           <span>
             {activeRepeat
-              ? `当前编辑盲标副本 ${activeRepeat}（与原始标注隔离）`
-              : '当前编辑原始标注（主标注）'}
+              ? `当前编辑盲标副本 ${activeRepeat}（与主标注隔离）`
+              : '当前编辑主标注'}
           </span>
         </div>
         <div className="dialog-hint repeat-frame">{frameLabel}</div>
         <div className="field">
           <label className="field-label" htmlFor="repeat-selector">
-            标注副本
+            盲标副本
           </label>
           <Dropdown
             id="repeat-selector"
@@ -131,13 +131,13 @@ export function RepeatsDialog({
           />
         </div>
         <p className="dialog-hint">
-          切换后所有写入只作用于当前副本，不会改动原始标注。
+          切换后所有写入只作用于当前副本，不会改动主标注。
         </p>
 
         <div className="repeat-start-row">
           <div className="field repeat-start-field">
             <label className="field-label" htmlFor="repeat-new-id">
-              新建盲标 ID
+              新建盲标编号
             </label>
             <input
               id="repeat-new-id"
@@ -235,7 +235,7 @@ export function RepeatsDialog({
             type="button"
             className="btn"
             disabled={!compareTarget}
-            title={compareTarget ? `对比原始与 ${compareTarget}` : '还没有盲标副本可对比'}
+            title={compareTarget ? `对比主标注与 ${compareTarget}` : '还没有盲标副本可对比'}
             onClick={() => compareTarget && onOpenCompare(compareTarget)}
           >
             <Icon name="layers" size={14} />
@@ -267,7 +267,7 @@ interface RepeatCompareDialogProps {
 function rowStatusLabel(row: RepeatCompareRow): string {
   if (row.status === 'both') return '已配对';
   if (row.status === 'missing_in_repeat') return '副本缺失';
-  if (row.status === 'missing_in_primary') return '原始缺失';
+  if (row.status === 'missing_in_primary') return '主标注缺失';
   return row.status;
 }
 
@@ -346,7 +346,7 @@ export function RepeatCompareDialog({
         <>
           <div className="summary-grid">
             <div className="summary-cell">
-              <span className="metric-label">配对椎体（仅测量）</span>
+              <span className="metric-label">配对椎体（不含缺失）</span>
               <span className="summary-value">{summary?.n ?? 0}</span>
             </div>
             <div className="summary-cell">
@@ -366,7 +366,7 @@ export function RepeatCompareDialog({
               <span className="summary-value">{formatNum(summary?.mean_area_ratio, 3)}</span>
             </div>
             <div className="summary-cell">
-              <span className="metric-label">副本缺失 / 原始缺失 / 方向不一致</span>
+              <span className="metric-label">副本缺失 / 主标注缺失 / 方向不一致</span>
               <span className="summary-value">
                 {summary?.missing_in_repeat ?? 0} / {summary?.missing_in_primary ?? 0} /{' '}
                 {summary?.sign_mismatch ?? 0}
@@ -390,7 +390,7 @@ export function RepeatCompareDialog({
                     <th scope="col">质心距离</th>
                     <th scope="col">角度差</th>
                     <th scope="col">面积比</th>
-                    <th scope="col">原始 θ</th>
+                    <th scope="col">主标注 θ</th>
                     <th scope="col">副本 θ</th>
                     <th scope="col">方向</th>
                   </tr>
@@ -518,7 +518,7 @@ export function RepeatAggregateDialog({
         <>
           <div className="summary-grid">
             <div className="summary-cell">
-              <span className="metric-label">配对数量（仅测量）</span>
+              <span className="metric-label">配对数量（不含缺失）</span>
               <span className="summary-value">{summary?.pairs ?? 0}</span>
             </div>
             <div className="summary-cell">
@@ -538,7 +538,7 @@ export function RepeatAggregateDialog({
               </span>
             </div>
             <div className="summary-cell">
-              <span className="metric-label">副本缺失 / 原始缺失 / 方向不一致</span>
+              <span className="metric-label">副本缺失 / 主标注缺失 / 方向不一致</span>
               <span className="summary-value">
                 {summary?.missing_in_repeat ?? 0} / {summary?.missing_in_primary ?? 0} /{' '}
                 {summary?.sign_mismatch ?? 0}
@@ -546,7 +546,7 @@ export function RepeatAggregateDialog({
             </div>
           </div>
           <div className="compare-note">
-            统计仅纳入双方均已测量的配对椎体；副本独有缺失、原始独有缺失与方向不一致按计数单列。
+            统计仅纳入双方均已测量的配对椎体；副本独有缺失、主标注独有缺失与方向不一致按计数单列。
           </div>
           <div className="data-table-wrap">
             <table className="data-table">

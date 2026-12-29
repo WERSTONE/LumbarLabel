@@ -213,8 +213,8 @@ export function Toolbar({
           type="button"
           className="btn icon-btn"
           disabled={!canFlip || locked}
-          aria-label="反转方向"
-          title={templateDraft ? '反转模板方向（F）' : '反转方向（F）'}
+          aria-label="翻转方向"
+          title={templateDraft ? '翻转模板方向（F）' : '翻转方向（F）'}
           onClick={onFlip}
         >
           <Icon name="flip" size={15} />
@@ -259,8 +259,8 @@ export function Toolbar({
           type="button"
           className={`btn icon-btn ${onionSkin ? 'is-active' : ''}`}
           aria-pressed={onionSkin}
-          aria-label="洋葱皮：叠加上一帧轮廓"
-          title="洋葱皮：叠加上一帧轮廓（O）"
+          aria-label="上一帧轮廓"
+          title="上一帧轮廓（O）"
           onClick={onToggleOnionSkin}
         >
           <Icon name="layers" size={15} />
@@ -269,10 +269,10 @@ export function Toolbar({
           value={labelMode}
           options={LABEL_OPTIONS}
           onChange={(value) => onLabelModeChange(value as LabelMode)}
-          ariaLabel="轮廓标签密度"
+          ariaLabel="轮廓标签显示"
           className="toolbar-dropdown"
           size="sm"
-          title="轮廓标签密度"
+          title="轮廓标签显示"
           leadingIcon="tag"
         />
         <Dropdown
@@ -375,7 +375,7 @@ export function Toolbar({
             type="button"
             className="btn btn-primary"
             disabled={!canConfirm || locked}
-            title="确认并保存为已确认（Enter）"
+            title="保存为已确认（Enter）"
             onClick={onConfirm}
           >
             <Icon name="check" size={15} />

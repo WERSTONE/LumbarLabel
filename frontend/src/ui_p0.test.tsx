@@ -186,7 +186,7 @@ describe('ExportDialog isolation and disabled states', () => {
     await flush();
     expect(document.body.textContent).toContain('盲标模式下不可导出主标注，请先退出盲标');
     expect(onLoadSummary).not.toHaveBeenCalled();
-    expect(document.body.textContent).not.toContain('完整确认 2');
+    expect(document.body.textContent).not.toContain('整帧确认 2');
     const options = Array.from(document.querySelectorAll<HTMLButtonElement>('.export-option'));
     expect(options.length).toBe(4);
     expect(options.every((option) => option.disabled)).toBe(true);
@@ -217,7 +217,7 @@ describe('ExportDialog isolation and disabled states', () => {
     expect(onLoadSummary).toHaveBeenCalledTimes(2);
     options = Array.from(document.querySelectorAll<HTMLButtonElement>('.export-option'));
     expect(options.every((option) => !option.disabled)).toBe(true);
-    expect(document.body.textContent).toContain('完整确认 2');
+    expect(document.body.textContent).toContain('整帧确认 2');
     expect(document.body.textContent).toContain('已确认记录 8');
     unmount();
   });
@@ -424,7 +424,7 @@ describe('SettingsDialog API key safety', () => {
     );
     const { unmount } = mount();
     await flush();
-    expect(document.body.textContent).toContain('启用助手');
+    expect(document.body.textContent).toContain('启用 AI 助手');
     const code = document.querySelector<HTMLElement>('.settings-data-row code');
     expect(code?.getAttribute('tabindex')).toBe('0');
     expect(findButton('复制')).not.toBeNull();

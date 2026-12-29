@@ -339,7 +339,7 @@ export function Inspector({
           </div>
           <div className="readout-grid">
             <div className="readout-cell">
-              <span className="metric-label">方向 θ</span>
+              <span className="metric-label">角度 θ</span>
               <span className="metric-value">
                 {readout
                   ? readout.directionMissing
@@ -369,7 +369,7 @@ export function Inspector({
               <span className="guidance-detail">
                 dx {guidance.dx > 0 ? '+' : ''}
                 {guidance.dx} · dy {guidance.dy > 0 ? '+' : ''}
-                {guidance.dy} · 增益 {guidance.gain.toFixed(3)}
+                {guidance.dy} · 提升 {guidance.gain.toFixed(3)}
               </span>
               <button
                 type="button"
@@ -393,9 +393,9 @@ export function Inspector({
           ) : null}
         </section>
 
-        <section className="card measurements-card" aria-label="当前帧测量">
+        <section className="card measurements-card" aria-label="当前帧标注">
           <div className="card-head">
-            <h3 className="card-title">当前帧测量</h3>
+            <h3 className="card-title">当前帧标注</h3>
             <div className="card-head-right">
               {canConfirmFrame ? (
                 <button
@@ -445,7 +445,7 @@ export function Inspector({
                       const ai = Boolean(measurement.source?.toLowerCase().startsWith('llm'));
                       const activeName = activeTemplate
                         ? `v${activeTemplate.version} · ${basename(activeTemplate.source_image)}`
-                        : '无活动模板';
+                        : '无当前模板';
                       return (
                         <tr
                           key={level}
@@ -488,7 +488,7 @@ export function Inspector({
                               mismatch
                                 ? `测量模板 v${measurement.template_version ?? 1} · ${basename(
                                     measurement.template_source,
-                                  )}\n活动模板 ${activeName}`
+                                  )}\n当前模板 ${activeName}`
                                 : `v${measurement.template_version ?? 1} · ${basename(
                                     measurement.template_source,
                                   )}`
@@ -577,7 +577,7 @@ export function Inspector({
                       <Icon name="alert" size={13} />
                       <span>
                         测量模板 v{selectedMeasurement.template_version ?? 1}（
-                        {basename(selectedMeasurement.template_source)}）与活动模板 v
+                        {basename(selectedMeasurement.template_source)}）与当前模板 v
                         {activeTemplate.version}（{basename(activeTemplate.source_image)}）不一致
                       </span>
                     </div>
@@ -638,9 +638,9 @@ export function Inspector({
           </div>
         </section>
 
-        <section className="card template-card" aria-label="活动模板">
+        <section className="card template-card" aria-label="当前模板">
           <div className="card-head">
-            <h3 className="card-title">{templateDraft ? '模板编辑' : '活动模板'}</h3>
+            <h3 className="card-title">{templateDraft ? '模板编辑' : '当前模板'}</h3>
             <div className="card-head-right">
               <span className="chip chip-muted">{vertebra}</span>
               {templateDraft ? (
@@ -682,9 +682,9 @@ export function Inspector({
                     title={
                       templatesLocked
                         ? '盲标模式下不可修改共享模板，请先退出盲标'
-                        : '编辑活动模板轮廓与上终板（来源帧不同会自动跳转并提示）'
+                        : '编辑当前模板轮廓与上终板（来源帧不同会自动跳转并提示）'
                     }
-                    aria-label="编辑活动模板"
+                    aria-label="编辑当前模板"
                     onClick={onEditTemplate}
                   >
                     <Icon name="edit" size={14} />
@@ -696,9 +696,9 @@ export function Inspector({
                     title={
                       templatesLocked
                         ? '盲标模式下不可修改共享模板，请先退出盲标'
-                        : '删除当前活动模板变体'
+                        : '删除当前模板'
                     }
-                    aria-label="删除活动模板变体"
+                    aria-label="删除当前模板"
                     onClick={onDeleteTemplate}
                   >
                     <Icon name="trash" size={14} />
@@ -778,10 +778,10 @@ export function Inspector({
                       : '—'}
                   </span>
                 </div>
-                <div className="metric-box" title="方向符号（F 反转）">
+                <div className="metric-box" title="方向符号（F 翻转）">
                   <span className="metric-label">方向</span>
                   <span className="metric-value">
-                    {templateDraft.sign < 0 ? '反转' : '正向'}
+                    {templateDraft.sign < 0 ? '翻转' : '正向'}
                   </span>
                 </div>
               </div>
@@ -836,7 +836,7 @@ export function Inspector({
             <>
               {variants.length > 1 ? (
                 <div className="variant-row">
-                  <span className="field-label">模板变体</span>
+                  <span className="field-label">模板版本</span>
                   <Dropdown
                     value={activeKey}
                     options={variants.map((variant) => ({
@@ -847,7 +847,7 @@ export function Inspector({
                       const next = variants.find((variant) => variantKey(variant) === key);
                       if (next) onSelectVariant(next);
                     }}
-                    ariaLabel="选择活动模板变体"
+                    ariaLabel="选择当前模板"
                     disabled={Boolean(candidate) || locked}
                     className="variant-dropdown"
                   />
@@ -901,7 +901,7 @@ export function Inspector({
             type="button"
             className="btn btn-primary action-btn"
             disabled={!canConfirm || locked}
-            title="确认并保存为已确认（Enter）"
+            title="保存为已确认（Enter）"
             onClick={onConfirm}
           >
             <Icon name="check" size={15} />
@@ -923,11 +923,11 @@ export function Inspector({
             type="button"
             className="btn action-btn"
             disabled={!canFlip || locked}
-            title="反转方向（F）"
+            title="翻转方向（F）"
             onClick={onFlip}
           >
             <Icon name="flip" size={15} />
-            <span>反转</span>
+            <span>翻转</span>
           </button>
           <button
             type="button"

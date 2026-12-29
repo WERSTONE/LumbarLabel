@@ -214,7 +214,7 @@ export function useAgent({ subject, repeat = null, onJobFinished }: UseAgentOpti
 
   const startJob = useCallback(async (request: AgentJobRequest): Promise<string | null> => {
     if (activeJobIdRef.current) {
-      const message = '已有助手任务正在运行';
+      const message = '已有 AI 助手任务正在运行';
       setStartError(message);
       return message;
     }

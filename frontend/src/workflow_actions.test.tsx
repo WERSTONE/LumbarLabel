@@ -121,7 +121,7 @@ describe('blind repeat enter/switch rollback', () => {
     await act(async () => {
       result = await actions.startRepeat('bad id');
     });
-    expect(result).toContain('盲标 ID');
+    expect(result).toContain('盲标编号');
     expect(nav.loadContextFor).toHaveBeenCalledTimes(1);
 
     await act(async () => {

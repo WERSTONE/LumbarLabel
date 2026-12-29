@@ -7,7 +7,7 @@ reports and overlay renders go to a temporary directory (by default
 ``%TEMP%/lumbar_tracker_bench``).
 
 Usage:
-    uv run python scripts/tracker_full_bench.py
+    uv run python scripts/tracker_full_bench.py --subject D:/data/0001 --series 低剂量X线序列 --anchor f0233
 """
 from __future__ import annotations
 
@@ -41,9 +41,6 @@ from lumbarlabel.core.store import scan_subject
 from lumbarlabel.core.tracking import track_similarity
 
 LEVELS = [level for level in VERTEBRAE if level != "S1"]
-DEFAULT_SUBJECT = Path(r"D:/lumber/data/raw/0001")
-DEFAULT_SERIES = "低剂量X线序列"
-DEFAULT_ANCHOR = "f0233"
 DEFAULT_OUTDIR = Path(tempfile.gettempdir()) / "lumbar_tracker_bench"
 KEY_FRAMES = [
     "f0001",
@@ -674,9 +671,9 @@ def _render_key_frames(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--subject", type=Path, default=DEFAULT_SUBJECT)
-    parser.add_argument("--series", default=DEFAULT_SERIES)
-    parser.add_argument("--anchor", default=DEFAULT_ANCHOR)
+    parser.add_argument("--subject", type=Path, required=True)
+    parser.add_argument("--series", required=True)
+    parser.add_argument("--anchor", required=True)
     parser.add_argument("--outdir", type=Path, default=DEFAULT_OUTDIR)
     parser.add_argument("--no-render", action="store_true")
     parser.add_argument("--no-edge", action="store_true")

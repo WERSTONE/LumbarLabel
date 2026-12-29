@@ -302,7 +302,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       imageInfoRef.current = null;
       setImageInfo(null);
       setImageLoading(false);
-      setImageError('图像载入失败，请检查 API 或图像文件是否存在。');
+      setImageError('图像载入失败，请检查图像文件是否存在，或本地服务是否已启动。');
       scheduleDraw();
     };
     const display = imageDisplayOptions(imageMode);
@@ -904,11 +904,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       ? `新建 ${templateDraft.vertebra} 模板 · 点击添加顶点 · 点击起点/双击/回车闭合 · Esc 取消`
       : templateDraft.stage === 'endplate'
         ? `调整 ${templateDraft.vertebra} 轮廓 · 拖动顶点 · Alt+点击增删 · 点击上终板两端点 · Tab 弧段`
-        : `上终板已选 · Tab/X 切换弧段 · F 反转方向 · 回车保存 · Esc 返回调整`
+        : `上终板已选 · Tab/X 切换弧段 · F 翻转方向 · 回车保存 · Esc 返回调整`
     : candidate
       ? candidate.stage === 'place'
         ? `放置 ${candidate.vertebra} · 单击定位中心 · Esc 取消`
-        : `调整 ${candidate.vertebra} · 拖动平移 · R 旋转 · S 缩放 · 回车确认并保存为已确认 · Esc 取消`
+        : `调整 ${candidate.vertebra} · 拖动平移 · R 旋转 · S 缩放 · 回车保存为已确认 · Esc 取消`
       : null;
 
   return (
@@ -955,8 +955,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
           <div className="canvas-pill onion-pill" role="status">
             <span className="onion-swatch" aria-hidden="true" />
             {activeContext?.previous_frame
-              ? `洋葱皮 · 上一帧 ${activeContext.previous_frame}`
-              : '洋葱皮 · 首帧无上一帧'}
+              ? `上一帧轮廓 · ${activeContext.previous_frame}`
+              : '上一帧轮廓 · 首帧无上一帧'}
           </div>
         ) : null}
         {imageLoading ? (
@@ -1012,7 +1012,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               <Icon name="folder" size={24} />
             </div>
             <h2 className="empty-title">选择一帧开始标注</h2>
-            <p className="empty-message">从左侧选择对象、序列与帧，或使用底部胶片快速切换。</p>
+            <p className="empty-message">从左侧选择对象、序列与帧，或使用底部帧序列快速切换。</p>
           </div>
         </div>
       ) : contextLoading && !activeContext ? (
@@ -1022,7 +1022,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               <span className="spinner" />
             </div>
             <h2 className="empty-title">正在载入标注…</h2>
-            <p className="empty-message">读取当前帧上下文与模板。</p>
+            <p className="empty-message">读取当前帧标注与模板。</p>
           </div>
         </div>
       ) : null}

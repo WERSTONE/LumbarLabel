@@ -129,7 +129,7 @@ describe('confirmed protection in persistence actions', () => {
       await actions.confirmCurrent(false);
     });
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('显式确认'), 'info');
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('再次确认'), 'info');
 
     await act(async () => {
       await actions.confirmCurrent(false, { overwriteConfirmed: true });
@@ -161,7 +161,7 @@ describe('confirmed protection in persistence actions', () => {
     await act(async () => {
       result = await actions.submitMissing(payload, { reviewState: 'draft' });
     });
-    expect(result).toContain('显式确认');
+    expect(result).toContain('再次确认');
     expect(fetchMock).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -182,7 +182,7 @@ describe('confirmed protection in persistence actions', () => {
     await act(async () => {
       result = await actions.clearMissing('L3');
     });
-    expect(result).toContain('显式确认');
+    expect(result).toContain('再次确认');
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -262,7 +262,7 @@ describe('flipAction confirmed protection and blind template lock', () => {
     await act(async () => {
       result = await actions.flipAction();
     });
-    expect(result).toContain('显式确认');
+    expect(result).toContain('再次确认');
     expect(fetchMock).not.toHaveBeenCalled();
 
     await act(async () => {

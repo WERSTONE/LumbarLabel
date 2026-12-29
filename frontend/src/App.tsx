@@ -69,23 +69,23 @@ export default function App() {
     if (status === 'completed') {
       if (warnings.length > 0) {
         current.showToast(
-          `助手完成：${total} 条草稿，${warnings.length} 条提示`,
+          `AI 助手完成：${total} 条草稿，${warnings.length} 条提示`,
           total > 0 ? 'success' : 'info',
         );
       } else if (total > 0) {
-        current.showToast(`助手已生成 ${total} 条草稿`, 'success');
+        current.showToast(`AI 助手已生成 ${total} 条草稿`, 'success');
       } else {
-        current.showToast('助手已完成', 'success');
+        current.showToast('AI 助手已完成', 'success');
       }
     } else if (status === 'partial') {
       current.showToast(
-        `助手达到步骤上限：${total} 条草稿${warnings.length ? `，${warnings.length} 条提示` : ''}`,
+        `AI 助手达到步骤上限：${total} 条草稿${warnings.length ? `，${warnings.length} 条提示` : ''}`,
         'info',
       );
     } else if (finished.status === 'cancelled') {
-      current.showToast('助手任务已取消', 'info');
+      current.showToast('AI 助手任务已取消', 'info');
     } else {
-      current.showToast(`助手失败：${finished.error ?? '未知错误'}`, 'error');
+      current.showToast(`AI 助手失败：${finished.error ?? '未知错误'}`, 'error');
     }
     const sameTarget =
       current.subject === finished.subject &&
@@ -246,7 +246,7 @@ export default function App() {
     }
     const template = current.activeTemplate;
     if (!template) {
-      current.showToast('当前椎体没有可删除的活动模板', 'info');
+      current.showToast('当前椎体没有可删除的模板', 'info');
       return;
     }
     setDialog({
@@ -457,10 +457,10 @@ export default function App() {
           <EmptyCard
             icon="folder"
             title="还没有可标注的对象"
-            message="数据根目录中没有找到包含图像的采集对象。"
+            message="数据目录中没有找到包含图像的采集对象。"
             hint={
               <div className="empty-hint-block">
-                <div>将对象文件夹放入数据根目录后刷新即可。</div>
+                <div>将对象文件夹放入数据目录后刷新即可。</div>
                 <div>
                   也可以指定目录重新启动 API：
                   <code className="code-block">
@@ -692,7 +692,7 @@ export default function App() {
               className={`inspector-tab ${inspectorTab === 'agent' ? 'is-active' : ''}`}
               onClick={() => setInspectorTab('agent')}
             >
-              助手
+              AI 助手
               {agentRunning ? (
                 <span className="inspector-tab-dot is-running" aria-hidden="true" />
               ) : null}

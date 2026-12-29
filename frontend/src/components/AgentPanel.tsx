@@ -210,7 +210,7 @@ function JobView({
   };
 
   return (
-    <section className="agent-job" aria-label="助手运行">
+    <section className="agent-job" aria-label="AI 助手运行">
       <div className="agent-job-head">
         <span className={`agent-status is-${status}`}>
           <span className="agent-status-dot" aria-hidden="true" />
@@ -281,7 +281,7 @@ function JobView({
           <img
             key={job.preview_version}
             src={buildAgentPreviewUrl(job.id, job.preview_version)}
-            alt={job.repeat ? `盲标 ${job.repeat} 助手渲染预览` : '助手渲染预览'}
+            alt={job.repeat ? `盲标 ${job.repeat} · AI 预览图` : 'AI 预览图'}
             loading="lazy"
             decoding="async"
           />
@@ -575,10 +575,10 @@ export function AgentPanel({
             {configLoading
               ? '正在载入配置…'
               : configError
-                ? '无法读取助手配置'
+                ? '无法读取 AI 助手配置'
                 : config && !config.enabled
-                  ? '助手未启用'
-                  : '请配置模型端点'}
+                  ? 'AI 助手未启用'
+                  : '请配置模型服务'}
           </div>
           {configError ? (
             <button type="button" className="btn btn-sm" onClick={onRetryConfig}>
@@ -589,7 +589,7 @@ export function AgentPanel({
           {!configLoading ? (
             <button type="button" className="btn btn-primary" onClick={onOpenSettings}>
               <Icon name="settings" size={14} />
-              配置助手
+              配置 AI 助手
             </button>
           ) : null}
         </div>
@@ -621,7 +621,7 @@ export function AgentPanel({
               setTask(value as AgentTask);
               if (!running) onClearJob();
             }}
-            ariaLabel="助手任务"
+            ariaLabel="AI 助手任务"
             className="agent-task-dropdown"
             size="sm"
             disabled={running || starting}

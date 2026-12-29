@@ -1,6 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import type { Measurement, MissingRecord, ReviewState, Vertebra } from '../api/types';
-import { MISSING_REASONS, VISIBILITY_OPTIONS } from '../state';
+import {
+  DIRECTION_VISIBILITY_OPTIONS,
+  MISSING_REASONS,
+  POSITION_VISIBILITY_OPTIONS,
+} from '../state';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Dropdown } from './Dropdown';
 import { Modal } from './Modal';
@@ -22,7 +26,6 @@ interface MissingDialogProps {
   onClear: (overwriteConfirmed: boolean) => Promise<string | null>;
 }
 
-const POSITION_OPTIONS = VISIBILITY_OPTIONS;
 
 type PendingAction =
   | { kind: 'submit'; reviewState: ReviewState }
@@ -136,14 +139,14 @@ export function MissingDialog({
           {existingConfirmed ? (
             <div className="dialog-intro">
               <p className="dialog-warning">
-                该椎体已有已确认记录；保存或清除前会再次确认覆盖，已确认内容不会被静默修改。
+                该椎体已有已确认记录；保存或清除前会再次确认覆盖，已确认内容不会被自动改写。
               </p>
             </div>
           ) : null}
           {position !== 'measured' && measurement ? (
             <div className="dialog-intro">
               <p className="dialog-warning">
-                位置设为“缺失/未尝试”会移除当前 {vertebra} 的测量，并保存缺失记录。
+                位置设为“整椎缺失/未评估”会移除当前 {vertebra} 的标注轮廓，并保存缺失记录。
               </p>
             </div>
           ) : position === 'measured' && direction !== 'measured' ? (
@@ -155,7 +158,7 @@ export function MissingDialog({
           ) : position === 'measured' && direction === 'measured' && !measurement ? (
             <div className="dialog-intro">
               <p className="dialog-hint">
-                当前没有 {vertebra} 的测量几何；标记为已测量前请先应用模板完成标注。
+                当前没有 {vertebra} 的标注轮廓；标记为已测量前请先应用模板完成标注。
               </p>
             </div>
           ) : null}
@@ -168,7 +171,7 @@ export function MissingDialog({
               <Dropdown
                 id={`missing-position-${vertebra}`}
                 value={position}
-                options={POSITION_OPTIONS}
+                options={POSITION_VISIBILITY_OPTIONS}
                 onChange={setPosition}
                 ariaLabel="位置可见性"
                 className="field-dropdown"
@@ -183,7 +186,7 @@ export function MissingDialog({
               <Dropdown
                 id={`missing-direction-${vertebra}`}
                 value={direction}
-                options={POSITION_OPTIONS}
+                options={DIRECTION_VISIBILITY_OPTIONS}
                 onChange={setDirection}
                 ariaLabel="方向可见性"
                 className="field-dropdown"

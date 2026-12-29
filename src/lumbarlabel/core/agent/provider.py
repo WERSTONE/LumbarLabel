@@ -120,7 +120,7 @@ def _http_json(
         if exc.code in {401, 403}:
             message = "模型服务认证失败，请检查 API Key"
         elif exc.code == 404:
-            message = "模型端点返回 404，请检查 Base URL 与模型名称"
+            message = "模型服务返回 404，请检查 Base URL 与模型名称"
         elif exc.code == 429:
             message = "模型服务请求过于频繁或额度不足"
         else:

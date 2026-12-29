@@ -65,8 +65,8 @@ E. 相对微调：adjust_candidate(candidate, dx, dy, scale_factor, rotate_deg) 
 - 解析后的 cx/cy/lam/phi/angle/input_mode/lam_clamped 会回显在渲染和保存结果中；保存与渲染使用解析后的同一组参数。
 
 5. 多轮流程（建议按阶段执行）
-阶段 0：上下文与模板
-- 调用 get_annotation_guide 获取本指南；get_frame_context 看图像尺寸/模板/（非盲时）已有标注；list_templates / render_template / render_template_atlas 选模板版本和了解形态。盲测传 include_annotations=False。
+阶段 0：当前帧与模板
+- 调用 get_annotation_guide 获取本指南；get_frame_context 看图像尺寸/模板/（非盲时）已有标注；list_templates / render_template / render_template_atlas 选模板版本和了解形态。盲评传 include_annotations=False。
 阶段 1：先建立 S1→L1 层级与曲线（不要先抠轮廓）
 - 用 render_frame(..., grid=True) 看整帧增强图；低剂量可对比 temporal_window=8（降噪但可能模糊细终板）与 temporal_window=0/3–5（保细节）；denoise 可开关对比。
 - 提出 S1、L5、L4、L3、L2、L1 中心点，用 render_landmarks 画出并检查：S1 在 L5 下方、L5 紧邻 S1、五节腰椎完整、没有 T12 误计导致整体错位、中心沿弯曲链。render_landmarks 只验证点顺序，不验证点是否落在椎体主体内；必须继续用局部图确认每个点确实在目标椎体内。
@@ -100,7 +100,7 @@ E. 相对微调：adjust_candidate(candidate, dx, dy, scale_factor, rotate_deg) 
 - 候选：bbox / quad / endplate_points / 标准参数；adjust_candidate；render_candidate_sweep（假设对比）
 - 初值：propose_chain_from_seed / propose_chain_from_seeds；track_from_previous（均需视觉核对）
 - 写入：save_draft / save_drafts（仅 draft）, mark_missing（缺失草稿）
-- 质检：get_qc_issues；盲测时所有观察工具传 show_existing=False / include_annotations=False，且不要读取任何 GT 文件。
+- 质检：get_qc_issues；盲评时所有观察工具传 show_existing=False / include_annotations=False，且不要读取任何 GT 文件。
 """
 
 

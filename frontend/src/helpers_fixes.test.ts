@@ -72,7 +72,7 @@ describe('confirmed conflict error mapping', () => {
   it('maps 409 and validation errors to actionable Chinese', () => {
     const conflict = safeErrorMessage(new ApiError(409, 'refusing to overwrite confirmed annotation', 'pass overwrite_confirmed=true'));
     expect(conflict).toContain('已确认');
-    expect(conflict).toContain('不会被静默修改');
+    expect(conflict).toContain('不会被自动改写');
     expect(conflict).not.toContain('overwrite_confirmed');
     expect(safeErrorMessage(new ApiError(400, 'bad request'))).toContain('参数无效');
   });

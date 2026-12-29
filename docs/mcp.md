@@ -33,12 +33,12 @@ uv run python -m lumbarlabel.mcp_server
 
 | 工具 | 作用 |
 |---|---|
-| `list_subjects` | 列出数据根目录下的对象 |
+| `list_subjects` | 列出数据目录下的对象 |
 | `list_series` | 列出对象的序列（高剂量/低剂量/其他） |
 | `list_frames` | 分页列出帧及完成状态，可按 status 过滤；可选 `repeat` 按盲标副本统计状态（不回落主标注） |
 | `list_templates` | 列出某椎体的全部模板变体（版本、来源、角度、面积、质心、bbox） |
 | `get_annotation_guide` | 返回完整可读的视觉标注教学/流程/checklist（纯文本），任何客户端可主动获取 |
-| `get_frame_context` | 当前帧尺寸、已有标注/缺失、模板摘要、附近已标注帧；盲测用 `include_annotations=False`；可选 `repeat` 只读取该副本 |
+| `get_frame_context` | 当前帧尺寸、已有标注/缺失、模板摘要、附近已标注帧；盲评/盲标场景用 `include_annotations=False`；可选 `repeat` 只读取该副本 |
 | `render_template` | 渲染单个模板轮廓预览 |
 | `render_template_atlas` | 把所选模板叠加到其源图（如高剂量 R01），显示 L1–S1 形状/角度/顺序；盲标安全 |
 | `render_frame` | 增强帧（反相+对比度增强+CLAHE 可选+坐标网格），叠加已有标注和候选，支持 crop/zoom、`auto_crop`；可选 `repeat` 只叠加/读取该副本 |
@@ -83,7 +83,7 @@ uv run python -m lumbarlabel.mcp_server
 
 完整分椎体解剖教学示例、合成候选示例与逐轮检查清单在 `get_annotation_guide()` 中；`mcp_server.instructions` 与其保持一致。要点：
 
-1. **上下文与模板**：`get_annotation_guide()` → `get_frame_context()`（盲标/盲测场景传 `include_annotations=False`）→ `list_templates` / `render_template` / `render_template_atlas` 确认模板版本与来源。
+1. **当前帧与模板**：`get_annotation_guide()` → `get_frame_context()`（盲标/盲评场景传 `include_annotations=False`）→ `list_templates` / `render_template` / `render_template_atlas` 确认模板版本与来源。
 2. **先层级、后轮廓**：用 `render_frame(grid=True)` 看整帧增强图（低剂量默认 `temporal_window=8` 时域平均，可对比 `temporal_window=0`/3–5 与 `denoise`）；用 `render_landmarks` 画 S1/L5/L4/L3/L2/L1 候选中心校验顺序（S1→L5 相邻、五节完整、无 T12/L1 错位、中心沿弯曲链）。层级不清时不要保存精修轮廓。
 3. **给每节初值**：用 `bbox` / `quad` / `endplate_points` 或粗略标准参数；有可靠种子时用 `propose_chain_from_seed(s)` 生成粗链作参照；`render_grid` 可做粗到细网格定位。整帧用 `render_frame(candidates=..., auto_crop=True)`，局部用 `render_vertebra(..., zoom=3, grid_step=10–25)`；需要精修终板时用 `focus_endplate=True` 或 `endplate_points`。
 4. **逐轮观察→微调→重渲染**：依据最新图中具体可见差异，每轮做一次小幅 `adjust_candidate`（典型 dx/dy 几 px、scale 0.95–1.05、rotate 2–5°）或修正 bbox/quad/endplate_points，然后**必须重新 render 并看图**。`render_candidate_sweep` 只生成假设，`edge_score` 区分度弱，二者都不能单独作为自动验收。

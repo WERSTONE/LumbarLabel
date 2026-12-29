@@ -437,7 +437,7 @@ export function ReviewQueueDialog({
                       </td>
                       <td>
                         {item.ai ? (
-                          <span className="ai-tag">AI 草稿</span>
+                          <span className="ai-tag">AI</span>
                         ) : (
                           <span className="cell-muted">人工</span>
                         )}

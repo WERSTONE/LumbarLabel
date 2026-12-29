@@ -125,7 +125,7 @@ describe('AgentPanel partial/recent/preflight states', () => {
       <AgentPanel {...panelProps({ job: null, recentJobs: [] })} />,
     );
     const taskTrigger = document.querySelector<HTMLButtonElement>(
-      'button[aria-label="助手任务"]',
+      'button[aria-label="AI 助手任务"]',
     );
     click(taskTrigger);
     const trackOption = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
