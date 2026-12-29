@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import geometry
 from .models import FrameAnnotation, Measurement, MissingRecord, frame_status
-from .series import Branch, SeriesMeta, alpha_for_frame, branch_u
+from .series import alpha_for_frame, branch_u
 from .store import SubjectStore, scan_subject
 
 CSV_FIELDS = [

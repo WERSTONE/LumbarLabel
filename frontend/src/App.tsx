@@ -3,105 +3,25 @@ import { getApiBase, getApiConfigError, hasApiToken } from './api/client';
 import {
   VERTEBRAE,
   type AgentJobSnapshot,
-  type FrameDetail,
   type FrameStatus,
   type ReviewQueueItem,
   type Vertebra,
 } from './api/types';
-import { clamp, normalizeDeg } from './geometry';
 import { AgentPanel } from './components/AgentPanel';
-import { BatchDialog } from './components/BatchDialog';
-import { BranchesDialog } from './components/BranchesDialog';
+import { AppDialogs } from './components/AppDialogs';
 import { Canvas, type CanvasHandle } from './components/Canvas';
-import { ConfirmDialog } from './components/ConfirmDialog';
 import { EmptyCard } from './components/EmptyState';
-import { ExportDialog } from './components/ExportDialog';
 import { Filmstrip } from './components/Filmstrip';
 import { Icon } from './components/Icons';
 import { Inspector } from './components/Inspector';
-import { MissingDialog } from './components/MissingDialog';
-import { QcDialog } from './components/QcDialog';
-import {
-  RepeatAggregateDialog,
-  RepeatCompareDialog,
-  RepeatsDialog,
-} from './components/RepeatDialogs';
-import { ReviewQueueDialog } from './components/ReviewQueueDialog';
-import { SettingsDialog } from './components/SettingsDialog';
-import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { Sidebar, type SidebarHandle } from './components/Sidebar';
 import { Titlebar } from './components/Titlebar';
 import { Toast } from './components/Toast';
 import { Toolbar } from './components/Toolbar';
+import { frameDraftEntries, type DialogState } from './dialogs';
 import { useAgent } from './hooks/useAgent';
+import { useAppShortcuts } from './hooks/useAppShortcuts';
 import { useAppState } from './hooks/useAppState';
-
-type DialogState =
-  | { type: 'missing'; vertebra: Vertebra }
-  | { type: 'delete'; vertebra: Vertebra }
-  | { type: 'deleteTemplate'; vertebra: Vertebra; sourceImage: string }
-  | { type: 'batch'; vertebra: Vertebra }
-  | { type: 'carry' }
-  | { type: 'confirmFrame' }
-  | { type: 'branches' }
-  | { type: 'qc' }
-  | { type: 'reviewQueue' }
-  | { type: 'leaveRepeat'; nextSeries: string }
-  | { type: 'leaveRepeatSubject'; nextSubject: string }
-  | { type: 'export' }
-  | { type: 'repeats' }
-  | { type: 'repeatCompare'; repeat: string }
-  | { type: 'repeatAggregate' }
-  | { type: 'shortcuts' }
-  | { type: 'settings' }
-  | null;
-
-function frameDraftEntries(
-  detail: FrameDetail | undefined,
-): Array<{ vertebra: string; ai: boolean }> {
-  if (!detail) return [];
-  const entries: Array<{ vertebra: string; ai: boolean }> = [];
-  const collect = (records: Record<string, { review_state?: string; source?: string }> | undefined) => {
-    if (!records) return;
-    for (const [vertebra, record] of Object.entries(records)) {
-      if (record?.review_state !== 'draft') continue;
-      entries.push({
-        vertebra,
-        ai: Boolean(record.source?.toLowerCase().startsWith('llm')),
-      });
-    }
-  };
-  collect(detail.vertebrae);
-  collect(detail.missing);
-  return entries.sort(
-    (a, b) =>
-      VERTEBRAE.indexOf(a.vertebra as Vertebra) - VERTEBRAE.indexOf(b.vertebra as Vertebra),
-  );
-}
-
-function confirmFrameMessage(entries: Array<{ vertebra: string; ai: boolean }>): string {
-  const list = entries
-    .map((entry) => `${entry.vertebra}${entry.ai ? '（AI）' : ''}`)
-    .join('、');
-  return `将确认当前帧的 ${entries.length} 条草稿：${list}。未记录椎体保持不变；可用撤销恢复。`;
-}
-
-function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return (
-    tag === 'INPUT' ||
-    tag === 'TEXTAREA' ||
-    tag === 'SELECT' ||
-    target.isContentEditable ||
-    target.closest('[contenteditable="true"]') !== null
-  );
-}
-
-function isInteractiveTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return Boolean(target.closest('button, a, input, textarea, select, [role="combobox"], [role="button"]'));
-}
 
 export default function App() {
   const state = useAppState();
@@ -322,281 +242,16 @@ export default function App() {
     setDialog({ type: 'branches' });
   }, []);
 
-  // Global keyboard shortcuts. Dialogs handle their own Escape/Tab.
-  useEffect(() => {
-    const handler = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
-      if (dialogRef.current) return;
-      const s = stateRef.current;
-      const key = event.key;
-      const lower = key.toLowerCase();
-      const ctrl = event.ctrlKey || event.metaKey;
-      const shift = event.shiftKey;
 
-      if (key === 'F5') {
-        event.preventDefault();
-        void s.reloadFrame();
-        return;
-      }
-      if (key === 'F1') {
-        event.preventDefault();
-        setDialog({ type: 'shortcuts' });
-        return;
-      }
-      if (ctrl && !event.altKey) {
-        if (lower === 'f') {
-          event.preventDefault();
-          sidebarRef.current?.focusSearch();
-          return;
-        }
-        if (key === ',') {
-          event.preventDefault();
-          setDialog({ type: 'settings' });
-          return;
-        }
-        if (lower === 's') {
-          event.preventDefault();
-          if (!s.busy && s.candidate) void s.saveDraft();
-          return;
-        }
-        if (key === '0') {
-          event.preventDefault();
-          canvasRef.current?.fit();
-          return;
-        }
-        if (key === '1') {
-          event.preventDefault();
-          canvasRef.current?.actualSize();
-          return;
-        }
-        if (lower === 'z') {
-          if (shift) {
-            if (!isTypingTarget(event.target)) {
-              event.preventDefault();
-              void s.redo();
-            }
-            return;
-          }
-          if (s.templateDraft && s.templateDraft.stage === 'contour') {
-            event.preventDefault();
-            s.popDraftPoint();
-            return;
-          }
-          if (!isTypingTarget(event.target)) {
-            event.preventDefault();
-            void s.undo();
-          }
-          return;
-        }
-        if (lower === 'y') {
-          if (!isTypingTarget(event.target)) {
-            event.preventDefault();
-            void s.redo();
-          }
-          return;
-        }
-        return;
-      }
-      if (event.altKey) return;
-
-      if (isTypingTarget(event.target)) return;
-      if (
-        (key === 'Enter' || key === ' ') &&
-        isInteractiveTarget(event.target) &&
-        !(s.candidate && key === 'Enter' && !isInteractiveTarget(event.target))
-      ) {
-        // Let focused buttons/comboboxes handle Enter/Space themselves.
-        return;
-      }
-
-      if (key === 'Escape') {
-        if (s.templateDraft) {
-          event.preventDefault();
-          if (s.templateDraft.stage === 'ready') s.rewindDraftToEndplate();
-          else s.cancelTemplateDraft(true);
-          return;
-        }
-        if (s.candidate) {
-          event.preventDefault();
-          s.cancelCandidate(true);
-        }
-        return;
-      }
-
-      if (lower >= '1' && lower <= '6' && lower.length === 1) {
-        event.preventDefault();
-        s.selectVertebra(VERTEBRAE[Number(lower) - 1]);
-        return;
-      }
-      if (lower === 'h') {
-        event.preventDefault();
-        s.toggleOverlay();
-        return;
-      }
-      if (lower === 'i') {
-        event.preventDefault();
-        s.toggleInvert();
-        return;
-      }
-      if (lower === 'g') {
-        event.preventDefault();
-        s.toggleCrosshair();
-        return;
-      }
-      if (lower === 'o') {
-        event.preventDefault();
-        s.toggleOnionSkin();
-        return;
-      }
-      if (lower === 'm') {
-        event.preventDefault();
-        requestMissing();
-        return;
-      }
-
-      const draft = s.templateDraft;
-      if (draft) {
-        if (key === 'Enter') {
-          event.preventDefault();
-          if (draft.stage === 'contour') s.closeDraftContour();
-          else if (draft.stage === 'ready') void s.saveTemplateDraft();
-          return;
-        }
-        if (key === 'Backspace') {
-          event.preventDefault();
-          if (draft.stage === 'contour') s.popDraftPoint();
-          return;
-        }
-        if (lower === 'f') {
-          event.preventDefault();
-          s.flipAction();
-          return;
-        }
-        if (key === 'Tab' || lower === 'x') {
-          event.preventDefault();
-          s.toggleDraftArcLong();
-          return;
-        }
-        return;
-      }
-
-      const cand = s.candidate;
-      if (cand) {
-        if (lower === 'a' && s.guidance) {
-          event.preventDefault();
-          s.applyGuidance();
-          return;
-        }
-        const step = shift ? 10 : 1;
-        const t = { ...cand.transform };
-        if (key === 'ArrowLeft') {
-          event.preventDefault();
-          t.cx -= step;
-          s.updateCandidateTransform(t);
-          return;
-        }
-        if (key === 'ArrowRight') {
-          event.preventDefault();
-          t.cx += step;
-          s.updateCandidateTransform(t);
-          return;
-        }
-        if (key === 'ArrowUp') {
-          event.preventDefault();
-          t.cy -= step;
-          s.updateCandidateTransform(t);
-          return;
-        }
-        if (key === 'ArrowDown') {
-          event.preventDefault();
-          t.cy += step;
-          s.updateCandidateTransform(t);
-          return;
-        }
-        if (key === 'Enter') {
-          event.preventDefault();
-          void s.confirmCurrent(shift);
-          return;
-        }
-        if (lower === 'f') {
-          event.preventDefault();
-          s.flipAction();
-          return;
-        }
-        if (key === '[' || key === '-' || key === '_') {
-          event.preventDefault();
-          t.lam = clamp(t.lam * 0.99, 0.15, 8);
-          s.updateCandidateTransform(t);
-          return;
-        }
-        if (key === ']' || key === '=' || key === '+') {
-          event.preventDefault();
-          t.lam = clamp(t.lam * 1.01, 0.15, 8);
-          s.updateCandidateTransform(t);
-          return;
-        }
-        if (key === ',') {
-          event.preventDefault();
-          t.phi_deg = normalizeDeg(t.phi_deg - 1);
-          s.updateCandidateTransform(t);
-          return;
-        }
-        if (key === '.') {
-          event.preventDefault();
-          t.phi_deg = normalizeDeg(t.phi_deg + 1);
-          s.updateCandidateTransform(t);
-          return;
-        }
-        if (lower === 'r') {
-          event.preventDefault();
-          t.phi_deg = normalizeDeg(t.phi_deg + (shift ? -1 : 1));
-          s.updateCandidateTransform(t);
-          return;
-        }
-        if (lower === 's') {
-          event.preventDefault();
-          t.lam = clamp(t.lam * (shift ? 0.99 : 1.01), 0.15, 8);
-          s.updateCandidateTransform(t);
-          return;
-        }
-        return;
-      }
-
-      if (key === 'ArrowLeft') {
-        event.preventDefault();
-        s.navigateFrame(-1);
-        return;
-      }
-      if (key === 'ArrowRight') {
-        event.preventDefault();
-        s.navigateFrame(1);
-        return;
-      }
-      if (key === 'Delete' || key === 'Backspace') {
-        event.preventDefault();
-        requestDelete();
-        return;
-      }
-      if (lower === 'f') {
-        event.preventDefault();
-        s.flipAction();
-        return;
-      }
-      if (lower === 't') {
-        event.preventDefault();
-        s.enterPlacement();
-        return;
-      }
-      if (lower === 'e') {
-        event.preventDefault();
-        s.editSelected();
-        return;
-      }
-    };
-
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [requestDelete, requestMissing]);
+  useAppShortcuts({
+    stateRef,
+    dialogRef,
+    sidebarRef,
+    canvasRef,
+    setDialog,
+    requestDelete,
+    requestMissing,
+  });
 
   const contextText = (() => {
     if (state.phase === 'booting') return '正在载入…';
@@ -787,24 +442,6 @@ export default function App() {
       state.history.undo_label === agent.job.result.history_label &&
       !workflowLocked,
   );
-
-  const dialogVertebra =
-    dialog &&
-    (dialog.type === 'missing' ||
-      dialog.type === 'delete' ||
-      dialog.type === 'deleteTemplate' ||
-      dialog.type === 'batch')
-      ? dialog.vertebra
-      : null;
-  const dialogMeasurement =
-    dialogVertebra && state.context
-      ? state.context.frame_detail?.vertebrae?.[dialogVertebra] ?? null
-      : null;
-  const dialogMissing =
-    dialogVertebra && state.context
-      ? state.context.frame_detail?.missing?.[dialogVertebra] ?? null
-      : null;
-  const confirmFrameDrafts = frameDraftEntries(state.context?.frame_detail);
 
   return (
     <div className="app-shell">
@@ -1049,227 +686,16 @@ export default function App() {
 
       <Toast toast={state.toast} onDismiss={state.dismissToast} />
 
-      {dialog?.type === 'missing' && dialogVertebra ? (
-        <MissingDialog
-          vertebra={dialogVertebra}
-          record={dialogMissing}
-          measurement={dialogMeasurement}
-          onClose={() => setDialog(null)}
-          onSubmit={state.submitMissing}
-          onClear={() => state.clearMissing(dialogVertebra)}
-        />
-      ) : null}
-
-      {dialog?.type === 'confirmFrame' ? (
-        <ConfirmDialog
-          title="确认整帧草稿？"
-          message={confirmFrameMessage(confirmFrameDrafts)}
-          confirmLabel="确认整帧"
-          onCancel={() => setDialog(null)}
-          onConfirm={() => {
-            const current = stateRef.current;
-            const drafts = frameDraftEntries(current.context?.frame_detail);
-            setDialog(null);
-            if (drafts.length === 0) return;
-            void state.confirmFrame();
-          }}
-        />
-      ) : null}
-
-      {dialog?.type === 'delete' && dialogVertebra ? (
-        <ConfirmDialog
-          title={`删除 ${dialogVertebra} 标注？`}
-          message={
-            dialogMissing?.review_state === 'confirmed' ||
-            dialogMeasurement?.review_state === 'confirmed'
-              ? dialogMissing && !dialogMeasurement
-                ? `将清除 ${dialogVertebra} 已确认的缺失记录，并立即保存；可用撤销恢复。`
-                : `将删除 ${dialogVertebra} 已确认的标注，并立即保存；可用撤销恢复。`
-              : dialogMissing && !dialogMeasurement
-                ? `将清除 ${dialogVertebra} 在当前帧的缺失记录，并立即保存。`
-                : `将删除 ${dialogVertebra} 在当前帧的标注，并立即保存。`
-          }
-          confirmLabel="删除"
-          danger
-          onCancel={() => setDialog(null)}
-          onConfirm={() => {
-            setDialog(null);
-            void state.deleteSelected();
-          }}
-        />
-      ) : null}
-
-      {dialog?.type === 'deleteTemplate' ? (
-        <ConfirmDialog
-          title={`删除 ${dialog.vertebra} 模板变体？`}
-          message={`将删除来源为 ${dialog.sourceImage} 的活动模板变体；其他来源的模板会保留，已标注帧不受影响。`}
-          confirmLabel="删除模板"
-          danger
-          onCancel={() => setDialog(null)}
-          onConfirm={() => {
-            const target = dialog.vertebra;
-            const source = dialog.sourceImage;
-            setDialog(null);
-            void state.deleteTemplateVariant(target, source);
-          }}
-        />
-      ) : null}
-
-      {dialog?.type === 'batch' ? (
-        <BatchDialog
-          vertebra={dialog.vertebra}
-          repeatId={state.activeRepeat}
-          onClose={() => setDialog(null)}
-          onSubmit={(count, allTemplates) =>
-            state.batchApply(dialog.vertebra, count, allTemplates)
-          }
-        />
-      ) : null}
-
-      {dialog?.type === 'carry' ? (
-        <ConfirmDialog
-          title={
-            state.activeRepeat
-              ? `沿用上一帧标注（盲标 ${state.activeRepeat}）？`
-              : '沿用上一帧标注？'
-          }
-          message={
-            state.activeRepeat
-              ? `将在盲标副本 ${state.activeRepeat} 内，把上一帧该副本的全部椎体标注复制到当前帧作为草稿，仅填充当前帧未记录的椎体；不会影响原始标注。`
-              : '将上一帧的全部椎体标注复制到当前帧作为草稿，仅填充当前帧未记录的椎体。'
-          }
-          confirmLabel="沿用"
-          onCancel={() => setDialog(null)}
-          onConfirm={() => {
-            setDialog(null);
-            void state.carryPrevious();
-          }}
-        />
-      ) : null}
-
-      {dialog?.type === 'branches' && state.subject && state.series ? (
-        <BranchesDialog
-          subject={state.subject}
-          series={state.series}
-          branches={state.branches}
-          frames={state.frames}
-          currentFrame={state.frame}
-          onClose={() => setDialog(null)}
-          onRefresh={state.refreshBranches}
-          onSave={state.saveBranch}
-          onDelete={state.deleteBranch}
-          onJump={(frameName) => state.selectFrame(frameName)}
-        />
-      ) : null}
-
-      {dialog?.type === 'qc' && state.subject ? (
-        <QcDialog
-          subject={state.subject}
-          repeatActive={state.activeRepeat}
-          onClose={() => setDialog(null)}
-          loadIssues={state.runQc}
-          onJump={(issue) => void state.jumpToQcIssue(issue)}
-        />
-      ) : null}
-
-      {dialog?.type === 'reviewQueue' && state.subject ? (
-        <ReviewQueueDialog
-          subject={state.subject}
-          repeatActive={state.activeRepeat}
-          onClose={() => setDialog(null)}
-          onJump={handleReviewJump}
-          onChanged={handleReviewChanged}
-          onNotify={handleReviewNotify}
-        />
-      ) : null}
-
-      {dialog?.type === 'leaveRepeat' ? (
-        <ConfirmDialog
-          title="切换序列？"
-          message={`将离开盲标副本 ${state.activeRepeat ?? ''} 并切换到 ${dialog.nextSeries}；盲标记录会保留，可稍后重新进入。`}
-          confirmLabel="切换序列"
-          onCancel={() => setDialog(null)}
-          onConfirm={() => {
-            const next = dialog.nextSeries;
-            setDialog(null);
-            stateRef.current.selectSeries(next);
-          }}
-        />
-      ) : null}
-
-      {dialog?.type === 'leaveRepeatSubject' ? (
-        <ConfirmDialog
-          title="切换对象？"
-          message={`将离开盲标副本 ${state.activeRepeat ?? ''} 并切换对象；盲标记录会保留，可稍后重新进入。`}
-          confirmLabel="切换对象"
-          onCancel={() => setDialog(null)}
-          onConfirm={() => {
-            const next = dialog.nextSubject;
-            setDialog(null);
-            stateRef.current.selectSubject(next);
-          }}
-        />
-      ) : null}
-
-      {dialog?.type === 'export' && state.subject ? (
-        <ExportDialog
-          subject={state.subject}
-          repeatActive={state.activeRepeat}
-          onClose={() => setDialog(null)}
-          onExport={state.exportData}
-          onLoadSummary={state.runExportSummary}
-        />
-      ) : null}
-
-      {dialog?.type === 'repeats' && state.subject ? (
-        <RepeatsDialog
-          frameLabel={`${state.subject} · ${state.series ?? ''} · ${state.frame ?? ''}`}
-          activeRepeat={state.activeRepeat}
-          repeatIds={state.repeatIds}
-          onClose={() => setDialog(null)}
-          onSwitch={state.selectRepeat}
-          onStart={state.startRepeat}
-          onRefresh={state.refreshRepeatIds}
-          onDelete={state.deleteRepeat}
-          onOpenCompare={(repeat) => setDialog({ type: 'repeatCompare', repeat })}
-          onOpenAggregate={() => setDialog({ type: 'repeatAggregate' })}
-        />
-      ) : null}
-
-      {dialog?.type === 'repeatCompare' ? (
-        <RepeatCompareDialog
-          frameLabel={`${state.subject ?? ''} · ${state.series ?? ''} · ${state.frame ?? ''}`}
-          repeatIds={state.repeatIds}
-          initialRepeat={dialog.repeat}
-          onClose={() => setDialog(null)}
-          onLoad={state.getRepeatCompare}
-        />
-      ) : null}
-
-      {dialog?.type === 'repeatAggregate' && state.subject ? (
-        <RepeatAggregateDialog
-          subject={state.subject}
-          onClose={() => setDialog(null)}
-          onLoad={state.getRepeatAggregate}
-        />
-      ) : null}
-
-      {dialog?.type === 'shortcuts' ? (
-        <ShortcutsDialog onClose={() => setDialog(null)} />
-      ) : null}
-
-      {dialog?.type === 'settings' ? (
-        <SettingsDialog
-          config={agent.config}
-          configLoading={agent.configLoading}
-          configError={agent.configError}
-          onClose={() => setDialog(null)}
-          onRetryConfig={() => void agent.loadConfig()}
-          onSave={agent.saveConfig}
-          onTest={agent.testConnection}
-          onTestCapabilities={agent.testCapabilities}
-        />
-      ) : null}
+      <AppDialogs
+        dialog={dialog}
+        setDialog={setDialog}
+        state={state}
+        stateRef={stateRef}
+        agent={agent}
+        onReviewJump={handleReviewJump}
+        onReviewChanged={handleReviewChanged}
+        onReviewNotify={handleReviewNotify}
+      />
     </div>
   );
 }

@@ -1,0 +1,137 @@
+/* Shared data table (QC / compare / aggregate) */
+.data-table-wrap {
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  background: rgba(15, 16, 17, 0.45);
+  overflow: auto;
+  max-height: 340px;
+  margin-top: 8px;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  text-align: left;
+  padding: 6px 8px;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.025em;
+  color: var(--faint);
+  background: #242427;
+  border-bottom: 1px solid var(--border-soft);
+  white-space: nowrap;
+}
+
+.data-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.035);
+  color: var(--muted);
+  vertical-align: middle;
+}
+
+.data-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.data-table tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.data-table td.num-right,
+.data-table th.num-right {
+  text-align: right;
+}
+
+.qc-table td:nth-child(5),
+.qc-table th:nth-child(5) {
+  text-align: right;
+}
+
+.cell-muted {
+  color: var(--faint) !important;
+}
+
+.cell-mono {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: #d1d1d6 !important;
+}
+
+.cell-strong {
+  color: var(--text) !important;
+  font-weight: 600;
+}
+
+.cell-message {
+  white-space: normal;
+  min-width: 150px;
+  color: var(--muted) !important;
+}
+
+.cell-action {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.cell-ok {
+  color: #7ee787 !important;
+}
+
+.cell-warn {
+  color: #ffbf69 !important;
+}
+
+.qc-toolbar,
+.compare-toolbar,
+.branch-dialog-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  margin-bottom: 8px;
+}
+
+.qc-toolbar {
+  flex-wrap: wrap;
+}
+
+.dropdown.qc-filter {
+  width: 124px;
+  flex: none;
+}
+
+.export-scope-row {
+  display: flex;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.muted-inline {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.dialog-loading,
+.dialog-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 26px 16px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.dialog-empty {
+  flex-direction: column;
+  color: var(--faint);
+}
+

@@ -1,0 +1,131 @@
+/* ------------------------------------------------------------------ */
+/* Responsive                                                          */
+/* ------------------------------------------------------------------ */
+@media (max-width: 1279px) {
+  :root {
+    --sidebar-w: 222px;
+    --inspector-w: 318px;
+  }
+
+  .btn .btn-label {
+    display: none;
+  }
+
+  .btn .btn-label + kbd {
+    display: none;
+  }
+
+  .toolbar .btn:not(.btn-11) {
+    width: 30px;
+    padding: 0;
+  }
+
+  .toolbar .btn:not(.btn-11) .btn-label {
+    display: none;
+  }
+
+  .toolbar .btn:not(.btn-11) kbd {
+    display: none;
+  }
+
+  .dropdown.toolbar-dropdown {
+    width: 118px;
+  }
+}
+
+@media (max-width: 1100px) {
+  :root {
+    --sidebar-w: 208px;
+    --inspector-w: 306px;
+  }
+
+  .toolbar {
+    height: auto;
+    min-height: var(--toolbar-h);
+    flex-wrap: wrap;
+    overflow: visible;
+    row-gap: 4px;
+    gap: 5px;
+    padding: 5px 8px;
+  }
+
+  .toolbar-spacer {
+    display: none;
+  }
+
+  .toolbar .actions-group {
+    margin-left: auto;
+  }
+
+  .toolbar .actions-group .btn:not(.icon-btn):not(.btn-11) {
+    width: auto;
+    padding: 0 10px;
+  }
+
+  .toolbar .actions-group .btn .btn-label {
+    display: inline;
+  }
+
+  .tool-divider {
+    margin: 0 1px;
+  }
+
+  .search-field {
+    padding: 0 6px;
+  }
+
+  .filter-toggle {
+    padding: 0 6px;
+  }
+
+  .film-series {
+    max-width: 110px;
+  }
+}
+
+@media (max-height: 760px) {
+  .inspector-scroll {
+    padding-bottom: 18px;
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      #000 0,
+      #000 calc(100% - 18px),
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      #000 0,
+      #000 calc(100% - 18px),
+      transparent 100%
+    );
+  }
+}
+
+@media (max-height: 720px) {
+  .filmstrip {
+    padding: 5px 10px 4px;
+  }
+
+  .film-cell {
+    padding: 2px;
+    gap: 1px;
+  }
+
+  .film-thumb {
+    aspect-ratio: 60 / 55;
+  }
+
+  .film-caption {
+    font-size: 9.5px;
+  }
+
+  .canvas-panel {
+    padding: 6px;
+  }
+
+  .sidebar-section {
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+}
+

@@ -1,0 +1,234 @@
+"""Per-subject in-memory undo/redo history and snapshot helpers."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import os
+from pathlib import Path
+from typing import Any
+import uuid
+
+from ..core import mcp_ops
+from ..core.session import Session
+from ..core.store import scan_subject
+from .common import (
+    ApiError,
+    _body_required_str,
+    _parse_repeat,
+    _query_value,
+)
+
+@dataclass(frozen=True)
+class _FileSnapshot:
+    path: Path
+    existed: bool
+    data: bytes
+
+
+@dataclass
+class _HistoryEntry:
+    label: str
+    before: list[_FileSnapshot]
+    after: list[_FileSnapshot]
+
+
+class _HistoryState:
+    def __init__(self) -> None:
+        self.undo: list[_HistoryEntry] = []
+        self.redo: list[_HistoryEntry] = []
+
+
+HISTORY_LIMIT = 30
+
+
+def _frame_history_paths(
+    session: Session, image_path: Path, repeat: str | None
+) -> list[Path]:
+    if repeat is not None:
+        return [session.store.repeat_path(image_path, repeat)]
+    return [session.store.frame_path(image_path)]
+
+
+def _capture_history_files(paths: list[Path]) -> list[_FileSnapshot]:
+    snapshots: list[_FileSnapshot] = []
+    seen: set[str] = set()
+    for raw_path in paths:
+        path = Path(raw_path)
+        key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            data = path.read_bytes()
+            snapshots.append(_FileSnapshot(path=path, existed=True, data=data))
+        except FileNotFoundError:
+            snapshots.append(_FileSnapshot(path=path, existed=False, data=b""))
+        except OSError as exc:
+            raise ApiError(
+                500,
+                "failed to capture undo snapshot",
+                f"{path}: {exc}",
+            ) from exc
+    return snapshots
+
+
+def _restore_history_files(snapshots: list[_FileSnapshot]) -> None:
+    for snapshot in snapshots:
+        path = snapshot.path
+        try:
+            if snapshot.existed:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                temp = path.with_name(f".{path.name}.restore-{uuid.uuid4().hex}")
+                try:
+                    temp.write_bytes(snapshot.data)
+                    os.replace(temp, path)
+                finally:
+                    try:
+                        temp.unlink()
+                    except FileNotFoundError:
+                        pass
+            else:
+                path.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise ApiError(
+                500,
+                "failed to restore history snapshot",
+                f"{path}: {exc}",
+            ) from exc
+
+
+def _snapshots_match(
+    first: list[_FileSnapshot], second: list[_FileSnapshot]
+) -> bool:
+    return len(first) == len(second) and all(
+        left.path == right.path
+        and left.existed == right.existed
+        and left.data == right.data
+        for left, right in zip(first, second)
+    )
+
+
+def _record_history(
+    state: ApiState,
+    root: Path,
+    label: str,
+    before: list[_FileSnapshot],
+) -> bool:
+    after = _capture_history_files([snapshot.path for snapshot in before])
+    if _snapshots_match(before, after):
+        return False
+    entry = _HistoryEntry(label=label, before=before, after=after)
+    history = state.history_for(root)
+    with state._history_lock:
+        history.undo.append(entry)
+        if len(history.undo) > HISTORY_LIMIT:
+            del history.undo[: len(history.undo) - HISTORY_LIMIT]
+        history.redo.clear()
+    return True
+
+
+def _history_state_payload(history: _HistoryState) -> dict[str, Any]:
+    return {
+        "can_undo": bool(history.undo),
+        "can_redo": bool(history.redo),
+        "undo_label": history.undo[-1].label if history.undo else None,
+        "redo_label": history.redo[-1].label if history.redo else None,
+        "undo_count": len(history.undo),
+        "redo_count": len(history.redo),
+    }
+
+
+def _history_summary(state: ApiState, root: Path) -> dict[str, Any]:
+    history = state.history_for(root)
+    with state._history_lock:
+        return _history_state_payload(history)
+
+
+def _history_get_payload(
+    state: ApiState, query: dict[str, list[str]]
+) -> dict[str, Any]:
+    subject = _query_value(query, "subject", required=True)
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    return {
+        "subject": root.name,
+        **_history_summary(state, root),
+    }
+
+
+def _history_step_payload(
+    state: ApiState, body: dict[str, Any], direction: str
+) -> dict[str, Any]:
+    subject = _body_required_str(body, "subject")
+    with state.mutation_lock:
+        root = mcp_ops.resolve_subject(subject, state.data_root)
+        history = state.history_for(root)
+        with state._history_lock:
+            source = history.undo if direction == "undo" else history.redo
+            target = history.redo if direction == "undo" else history.undo
+            if not source:
+                raise ApiError(
+                    409,
+                    f"nothing to {direction}",
+                    f"{direction} stack is empty",
+                )
+            entry = source[-1]
+        # Restore outside the narrow stack read, still under mutation_lock.
+        snapshots = entry.before if direction == "undo" else entry.after
+        _restore_history_files(snapshots)
+        with state._history_lock:
+            source.pop()
+            target.append(entry)
+            summary = _history_state_payload(history)
+        return {
+            "ok": True,
+            "subject": root.name,
+            "action": entry.label,
+            "history": summary,
+        }
+
+
+def _repeat_history_paths(root: Path, repeat: str) -> list[Path]:
+    session = Session(root)
+    paths: list[Path] = []
+    for series in scan_subject(root):
+        for image in series.images:
+            if repeat in session.store.list_repeats(image):
+                paths.append(session.store.repeat_path(image, repeat))
+    return paths
+
+
+def _delete_repeat_payload(
+    state: ApiState, body: dict[str, Any]
+) -> dict[str, Any]:
+    subject = _body_required_str(body, "subject")
+    repeat = _parse_repeat(body.get("repeat"), "field 'repeat'")
+    if not repeat:
+        raise ApiError(
+            400,
+            "field 'repeat' is required",
+            "repeat must not be empty",
+        )
+    with state.mutation_lock:
+        root = mcp_ops.resolve_subject(subject, state.data_root)
+        paths = _repeat_history_paths(root, repeat)
+        if not paths:
+            raise ApiError(
+                404,
+                f"repeat not found: {repeat}",
+                "no blind repeat files exist for this subject",
+            )
+        before = _capture_history_files(paths)
+        for path in paths:
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                continue
+        _record_history(state, root, f"删除盲标 {repeat}", before)
+        return {
+            "ok": True,
+            "subject": root.name,
+            "repeat": repeat,
+            "deleted": len(paths),
+            "history": _history_summary(state, root),
+        }

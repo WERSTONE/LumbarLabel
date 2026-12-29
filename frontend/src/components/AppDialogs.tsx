@@ -1,0 +1,285 @@
+import type { Dispatch, SetStateAction } from 'react';
+import type { ReviewQueueItem } from '../api/types';
+import { confirmFrameMessage, frameDraftEntries, type DialogState } from '../dialogs';
+import type { AgentState } from '../hooks/useAgent';
+import type { AppState, ToastTone } from '../hooks/useAppState';
+import { BatchDialog } from './BatchDialog';
+import { BranchesDialog } from './BranchesDialog';
+import { ConfirmDialog } from './ConfirmDialog';
+import { ExportDialog } from './ExportDialog';
+import { MissingDialog } from './MissingDialog';
+import { QcDialog } from './QcDialog';
+import {
+  RepeatAggregateDialog,
+  RepeatCompareDialog,
+  RepeatsDialog,
+} from './RepeatDialogs';
+import { ReviewQueueDialog } from './ReviewQueueDialog';
+import { SettingsDialog } from './SettingsDialog';
+import { ShortcutsDialog } from './ShortcutsDialog';
+
+interface AppDialogsProps {
+  dialog: DialogState;
+  setDialog: Dispatch<SetStateAction<DialogState>>;
+  state: AppState;
+  stateRef: { current: AppState };
+  agent: AgentState;
+  onReviewJump: (item: ReviewQueueItem) => void;
+  onReviewChanged: (item: ReviewQueueItem) => void;
+  onReviewNotify: (message: string, tone: ToastTone) => void;
+}
+
+export function AppDialogs({
+  dialog,
+  setDialog,
+  state,
+  stateRef,
+  agent,
+  onReviewJump,
+  onReviewChanged,
+  onReviewNotify,
+}: AppDialogsProps) {
+  const dialogVertebra =
+    dialog &&
+    (dialog.type === 'missing' ||
+      dialog.type === 'delete' ||
+      dialog.type === 'deleteTemplate' ||
+      dialog.type === 'batch')
+      ? dialog.vertebra
+      : null;
+  const dialogMeasurement =
+    dialogVertebra && state.context
+      ? state.context.frame_detail?.vertebrae?.[dialogVertebra] ?? null
+      : null;
+  const dialogMissing =
+    dialogVertebra && state.context
+      ? state.context.frame_detail?.missing?.[dialogVertebra] ?? null
+      : null;
+  const confirmFrameDrafts = frameDraftEntries(state.context?.frame_detail);
+
+  return (
+    <>
+    {dialog?.type === 'missing' && dialogVertebra ? (
+      <MissingDialog
+        vertebra={dialogVertebra}
+        record={dialogMissing}
+        measurement={dialogMeasurement}
+        onClose={() => setDialog(null)}
+        onSubmit={state.submitMissing}
+        onClear={() => state.clearMissing(dialogVertebra)}
+      />
+    ) : null}
+
+    {dialog?.type === 'confirmFrame' ? (
+      <ConfirmDialog
+        title="确认整帧草稿？"
+        message={confirmFrameMessage(confirmFrameDrafts)}
+        confirmLabel="确认整帧"
+        onCancel={() => setDialog(null)}
+        onConfirm={() => {
+          const current = stateRef.current;
+          const drafts = frameDraftEntries(current.context?.frame_detail);
+          setDialog(null);
+          if (drafts.length === 0) return;
+          void state.confirmFrame();
+        }}
+      />
+    ) : null}
+
+    {dialog?.type === 'delete' && dialogVertebra ? (
+      <ConfirmDialog
+        title={`删除 ${dialogVertebra} 标注？`}
+        message={
+          dialogMissing?.review_state === 'confirmed' ||
+          dialogMeasurement?.review_state === 'confirmed'
+            ? dialogMissing && !dialogMeasurement
+              ? `将清除 ${dialogVertebra} 已确认的缺失记录，并立即保存；可用撤销恢复。`
+              : `将删除 ${dialogVertebra} 已确认的标注，并立即保存；可用撤销恢复。`
+            : dialogMissing && !dialogMeasurement
+              ? `将清除 ${dialogVertebra} 在当前帧的缺失记录，并立即保存。`
+              : `将删除 ${dialogVertebra} 在当前帧的标注，并立即保存。`
+        }
+        confirmLabel="删除"
+        danger
+        onCancel={() => setDialog(null)}
+        onConfirm={() => {
+          setDialog(null);
+          void state.deleteSelected();
+        }}
+      />
+    ) : null}
+
+    {dialog?.type === 'deleteTemplate' ? (
+      <ConfirmDialog
+        title={`删除 ${dialog.vertebra} 模板变体？`}
+        message={`将删除来源为 ${dialog.sourceImage} 的活动模板变体；其他来源的模板会保留，已标注帧不受影响。`}
+        confirmLabel="删除模板"
+        danger
+        onCancel={() => setDialog(null)}
+        onConfirm={() => {
+          const target = dialog.vertebra;
+          const source = dialog.sourceImage;
+          setDialog(null);
+          void state.deleteTemplateVariant(target, source);
+        }}
+      />
+    ) : null}
+
+    {dialog?.type === 'batch' ? (
+      <BatchDialog
+        vertebra={dialog.vertebra}
+        repeatId={state.activeRepeat}
+        onClose={() => setDialog(null)}
+        onSubmit={(count, allTemplates) =>
+          state.batchApply(dialog.vertebra, count, allTemplates)
+        }
+      />
+    ) : null}
+
+    {dialog?.type === 'carry' ? (
+      <ConfirmDialog
+        title={
+          state.activeRepeat
+            ? `沿用上一帧标注（盲标 ${state.activeRepeat}）？`
+            : '沿用上一帧标注？'
+        }
+        message={
+          state.activeRepeat
+            ? `将在盲标副本 ${state.activeRepeat} 内，把上一帧该副本的全部椎体标注复制到当前帧作为草稿，仅填充当前帧未记录的椎体；不会影响原始标注。`
+            : '将上一帧的全部椎体标注复制到当前帧作为草稿，仅填充当前帧未记录的椎体。'
+        }
+        confirmLabel="沿用"
+        onCancel={() => setDialog(null)}
+        onConfirm={() => {
+          setDialog(null);
+          void state.carryPrevious();
+        }}
+      />
+    ) : null}
+
+    {dialog?.type === 'branches' && state.subject && state.series ? (
+      <BranchesDialog
+        subject={state.subject}
+        series={state.series}
+        branches={state.branches}
+        frames={state.frames}
+        currentFrame={state.frame}
+        onClose={() => setDialog(null)}
+        onRefresh={state.refreshBranches}
+        onSave={state.saveBranch}
+        onDelete={state.deleteBranch}
+        onJump={(frameName) => state.selectFrame(frameName)}
+      />
+    ) : null}
+
+    {dialog?.type === 'qc' && state.subject ? (
+      <QcDialog
+        subject={state.subject}
+        repeatActive={state.activeRepeat}
+        onClose={() => setDialog(null)}
+        loadIssues={state.runQc}
+        onJump={(issue) => void state.jumpToQcIssue(issue)}
+      />
+    ) : null}
+
+    {dialog?.type === 'reviewQueue' && state.subject ? (
+      <ReviewQueueDialog
+        subject={state.subject}
+        repeatActive={state.activeRepeat}
+        onClose={() => setDialog(null)}
+        onJump={onReviewJump}
+        onChanged={onReviewChanged}
+        onNotify={onReviewNotify}
+      />
+    ) : null}
+
+    {dialog?.type === 'leaveRepeat' ? (
+      <ConfirmDialog
+        title="切换序列？"
+        message={`将离开盲标副本 ${state.activeRepeat ?? ''} 并切换到 ${dialog.nextSeries}；盲标记录会保留，可稍后重新进入。`}
+        confirmLabel="切换序列"
+        onCancel={() => setDialog(null)}
+        onConfirm={() => {
+          const next = dialog.nextSeries;
+          setDialog(null);
+          stateRef.current.selectSeries(next);
+        }}
+      />
+    ) : null}
+
+    {dialog?.type === 'leaveRepeatSubject' ? (
+      <ConfirmDialog
+        title="切换对象？"
+        message={`将离开盲标副本 ${state.activeRepeat ?? ''} 并切换对象；盲标记录会保留，可稍后重新进入。`}
+        confirmLabel="切换对象"
+        onCancel={() => setDialog(null)}
+        onConfirm={() => {
+          const next = dialog.nextSubject;
+          setDialog(null);
+          stateRef.current.selectSubject(next);
+        }}
+      />
+    ) : null}
+
+    {dialog?.type === 'export' && state.subject ? (
+      <ExportDialog
+        subject={state.subject}
+        repeatActive={state.activeRepeat}
+        onClose={() => setDialog(null)}
+        onExport={state.exportData}
+        onLoadSummary={state.runExportSummary}
+      />
+    ) : null}
+
+    {dialog?.type === 'repeats' && state.subject ? (
+      <RepeatsDialog
+        frameLabel={`${state.subject} · ${state.series ?? ''} · ${state.frame ?? ''}`}
+        activeRepeat={state.activeRepeat}
+        repeatIds={state.repeatIds}
+        onClose={() => setDialog(null)}
+        onSwitch={state.selectRepeat}
+        onStart={state.startRepeat}
+        onRefresh={state.refreshRepeatIds}
+        onDelete={state.deleteRepeat}
+        onOpenCompare={(repeat) => setDialog({ type: 'repeatCompare', repeat })}
+        onOpenAggregate={() => setDialog({ type: 'repeatAggregate' })}
+      />
+    ) : null}
+
+    {dialog?.type === 'repeatCompare' ? (
+      <RepeatCompareDialog
+        frameLabel={`${state.subject ?? ''} · ${state.series ?? ''} · ${state.frame ?? ''}`}
+        repeatIds={state.repeatIds}
+        initialRepeat={dialog.repeat}
+        onClose={() => setDialog(null)}
+        onLoad={state.getRepeatCompare}
+      />
+    ) : null}
+
+    {dialog?.type === 'repeatAggregate' && state.subject ? (
+      <RepeatAggregateDialog
+        subject={state.subject}
+        onClose={() => setDialog(null)}
+        onLoad={state.getRepeatAggregate}
+      />
+    ) : null}
+
+    {dialog?.type === 'shortcuts' ? (
+      <ShortcutsDialog onClose={() => setDialog(null)} />
+    ) : null}
+
+    {dialog?.type === 'settings' ? (
+      <SettingsDialog
+        config={agent.config}
+        configLoading={agent.configLoading}
+        configError={agent.configError}
+        onClose={() => setDialog(null)}
+        onRetryConfig={() => void agent.loadConfig()}
+        onSave={agent.saveConfig}
+        onTest={agent.testConnection}
+        onTestCapabilities={agent.testCapabilities}
+      />
+    ) : null}
+    </>
+  );
+}

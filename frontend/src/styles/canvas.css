@@ -1,0 +1,225 @@
+/* ------------------------------------------------------------------ */
+/* Canvas                                                              */
+/* ------------------------------------------------------------------ */
+.canvas-panel {
+  min-width: 0;
+  min-height: 0;
+  padding: 8px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.canvas-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-soft);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  outline: none;
+}
+
+.canvas:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.canvas-badges {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+  max-width: calc(100% - 20px);
+}
+
+.mode-badge {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(22, 22, 24, 0.86);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.mode-badge.is-place {
+  border-color: rgba(10, 132, 255, 0.55);
+  color: #cfe8ff;
+}
+
+.mode-badge.is-transform {
+  border-color: rgba(191, 90, 242, 0.5);
+  color: #e8d3ff;
+}
+
+.canvas-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(22, 22, 24, 0.86);
+  border: 1px solid var(--border-soft);
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.canvas-pill.onion-pill {
+  color: #e2b3ff;
+  border-color: rgba(191, 90, 242, 0.34);
+  background: rgba(27, 20, 33, 0.84);
+}
+
+.onion-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px dashed #bf5af2;
+  flex: none;
+}
+
+.canvas-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(11, 12, 13, 0.52);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+/* Empty cards */
+.empty-card {
+  width: min(460px, 100%);
+  padding: 26px 28px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(43, 43, 46, 0.94), rgba(33, 33, 36, 0.94));
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  text-align: center;
+}
+
+.empty-card-compact {
+  width: min(360px, 100%);
+  padding: 22px 24px;
+}
+
+.empty-icon {
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 12px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(180deg, #36363a, #27272a);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--muted);
+}
+
+.empty-title {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.empty-message {
+  margin: 0 auto;
+  max-width: 390px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+  user-select: text;
+}
+
+.empty-hint {
+  margin-top: 14px;
+  text-align: left;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.empty-hint-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  user-select: text;
+}
+
+.code-block {
+  display: block;
+  margin-top: 5px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(15, 16, 17, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: #d1d1d6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  color: #e5e5ea;
+}
+
+.code-block code,
+code.code-block {
+  background: transparent;
+  padding: 0;
+}
+
+.empty-actions {
+  margin-top: 16px;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.spinner {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  border-top-color: var(--accent);
+  animation: spin 0.85s linear infinite;
+  display: inline-block;
+}
+
+.spinner-sm {
+  width: 11px;
+  height: 11px;
+  border-width: 1.5px;
+}
+

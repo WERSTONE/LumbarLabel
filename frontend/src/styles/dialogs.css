@@ -1,0 +1,237 @@
+/* ------------------------------------------------------------------ */
+/* Modal / dialogs                                                     */
+/* ------------------------------------------------------------------ */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.46);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  animation: fade-in 0.14s ease-out;
+}
+
+.modal-panel {
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 40px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(41, 41, 44, 0.99), rgba(35, 35, 38, 0.99));
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: 0 26px 74px rgba(0, 0, 0, 0.58), 0 0 0 0.5px rgba(0, 0, 0, 0.7),
+    inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  outline: none;
+  animation: modal-in 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 12px 4px 16px;
+  flex: none;
+}
+
+.modal-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.modal-close {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--muted);
+}
+
+.modal-close:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text);
+}
+
+.modal-body {
+  padding: 4px 16px 16px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.modal-panel .field-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.modal-panel .dialog-warning {
+  padding: 8px 10px;
+  line-height: 1.55;
+}
+
+.modal-actions-spacer {
+  flex: 1;
+}
+
+.modal-action-left {
+  margin-right: auto;
+}
+
+.dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.dialog-form .modal-actions {
+  margin-top: 4px;
+}
+
+.dialog-intro {
+  min-height: 0;
+}
+
+.dialog-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.dialog-warning {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(255, 214, 10, 0.09);
+  border: 1px solid rgba(255, 214, 10, 0.24);
+  color: #ffe066;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.dialog-error {
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(255, 69, 58, 0.12);
+  border: 1px solid rgba(255, 69, 58, 0.3);
+  color: #ffb3ae;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.dialog-message {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+  user-select: text;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field-dropdown {
+  width: 100%;
+}
+
+.text-input {
+  width: 100%;
+  border-radius: var(--radius-control);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(19, 19, 21, 0.92);
+  color: var(--text);
+  font-size: 12.5px;
+  padding: 7px 9px;
+  outline: none;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.text-input::placeholder {
+  color: var(--faint);
+}
+
+.text-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.22);
+}
+
+.dialog-textarea {
+  resize: none;
+  min-height: 58px;
+  line-height: 1.5;
+}
+
+/* Shortcuts dialog */
+.shortcuts-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.shortcut-group-title {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.shortcut-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.shortcut-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.shortcut-row dt {
+  flex: 0 0 132px;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.shortcut-row dd {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+kbd {
+  display: inline-block;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  line-height: 1.4;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e5e5ea;
+  white-space: nowrap;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
+}
+

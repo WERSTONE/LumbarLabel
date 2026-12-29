@@ -1,0 +1,227 @@
+/* ------------------------------------------------------------------ */
+/* Phase 2: authoring, branches, QC, repeats, export                   */
+/* ------------------------------------------------------------------ */
+.titlebar-repeat-btn {
+  height: 24px;
+  padding: 0 9px 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.titlebar-repeat-btn:hover {
+  background: rgba(255, 255, 255, 0.11);
+  color: var(--text);
+}
+
+.titlebar-repeat-btn.is-active {
+  background: rgba(255, 159, 10, 0.15);
+  border-color: rgba(255, 159, 10, 0.4);
+  color: #ffd18c;
+}
+
+.tool-mode-chip {
+  height: 30px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: var(--radius-control);
+  background: rgba(255, 55, 95, 0.11);
+  border: 1px solid rgba(255, 55, 95, 0.28);
+  color: #ffb8c6;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mode-badge.is-draft {
+  border-color: rgba(255, 55, 95, 0.55);
+  color: #ffd0da;
+}
+
+.btn-icon-plain {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex: none;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.btn-icon-plain:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--border-soft);
+  color: var(--text);
+}
+
+.btn-icon-plain:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+
+.btn-icon-plain.btn-icon-danger:hover:not(:disabled) {
+  background: rgba(255, 69, 58, 0.14);
+  color: #ffb3ae;
+}
+
+.frame-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 1px;
+}
+
+.frame-summary-row .frame-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frame-quick-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+}
+
+.link-btn {
+  border: 0;
+  background: transparent;
+  color: #8fc7ff;
+  font-size: 11px;
+  font-weight: 500;
+  min-height: 22px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.link-btn:hover:not(:disabled) {
+  background: rgba(10, 132, 255, 0.14);
+  color: #cfe8ff;
+}
+
+.link-btn:disabled {
+  color: #5f6066;
+  cursor: default;
+}
+
+.draft-source-row {
+  min-width: 0;
+}
+
+.draft-source {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.draft-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.draft-actions-row .btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  gap: 4px;
+  font-size: 10.5px;
+}
+
+.draft-actions-row .draft-save-btn {
+  flex: 1.4 1 68px;
+}
+
+.film-manage-btn {
+  height: 24px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 6px;
+  border: 1px solid var(--border-soft);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--muted);
+  font-size: 10.5px;
+  cursor: pointer;
+  flex: none;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.film-manage-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.film-collapse-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex: none;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.film-collapse-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text);
+}
+
+.film-collapse-btn svg {
+  transition: transform 0.16s ease;
+}
+
+.filmstrip.is-collapsed .film-collapse-btn svg {
+  transform: rotate(180deg);
+}
+
+.filmstrip.is-collapsed .film-header {
+  padding-bottom: 1px;
+}
+
+.field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+

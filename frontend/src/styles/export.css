@@ -1,0 +1,154 @@
+/* Export dialog */
+.export-preflight {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+
+.export-preflight-loading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.export-preflight-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: rgba(255, 69, 58, 0.08);
+  border: 1px solid rgba(255, 69, 58, 0.24);
+  color: #ffb3ae;
+  font-size: 10.5px;
+}
+
+.export-preflight-error span {
+  flex: 1;
+  min-width: 0;
+}
+
+.export-preflight-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.export-preflight-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-soft);
+}
+
+.export-preflight-cell strong {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.export-preflight-sub {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.export-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.export-warning svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.export-ok {
+  margin: 0;
+}
+
+.export-preflight-note {
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.export-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.export-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.export-option:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.065);
+  border-color: var(--border);
+}
+
+.export-option:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.export-option-icon {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: rgba(10, 132, 255, 0.13);
+  border: 1px solid rgba(10, 132, 255, 0.22);
+  color: #8fc7ff;
+}
+
+.export-option-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.export-option-text strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.export-option-text span {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.export-option-action {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--accent-hover);
+  white-space: nowrap;
+}
+

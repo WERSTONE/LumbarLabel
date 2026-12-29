@@ -1,0 +1,257 @@
+"""Read-only workspace endpoints: health, listings, context, image and atlas."""
+from __future__ import annotations
+
+import io
+from pathlib import Path
+import tempfile
+from typing import Any
+
+from PIL import Image
+
+from .. import __version__
+from ..core import imaging, mcp_ops
+from ..core.models import VERTEBRAE, frame_status
+from .common import (
+    ApiError,
+    _content_type_for_image,
+    _file_signature,
+    _parse_repeat,
+    _query_bool,
+    _query_int,
+    _query_value,
+)
+from .frame_store import (
+    _frame_detail,
+    _load_frame_session,
+    _repeat_payload_fields,
+    _templates_payload,
+)
+from .history import _history_summary
+
+def _health_payload(state: ApiState) -> dict[str, Any]:
+    return {
+        "ok": True,
+        "version": str(__version__),
+        "data_root": str(state.data_root),
+    }
+
+
+def _subjects_payload(state: ApiState) -> dict[str, Any]:
+    return {
+        "subjects": mcp_ops.list_subjects(data_root=str(state.data_root))
+    }
+
+
+def _series_payload(state: ApiState, query: dict[str, list[str]]) -> dict[str, Any]:
+    subject = _query_value(query, "subject", required=True)
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    rows = mcp_ops.list_series(subject, data_root=str(state.data_root))
+    return {
+        "subject": root.name,
+        "series": [
+            {
+                "name": row["name"],
+                "kind": row["kind"],
+                "count": row["count"],
+                "first": row["first"],
+                "last": row["last"],
+            }
+            for row in rows
+        ],
+    }
+
+
+def _frames_payload(state: ApiState, query: dict[str, list[str]]) -> dict[str, Any]:
+    subject = _query_value(query, "subject", required=True)
+    series = _query_value(query, "series", required=True)
+    offset = _query_int(query, "offset", default=0)
+    limit = _query_int(query, "limit", default=5000)
+    status = _query_value(query, "status", required=False, default=None)
+    if status is not None:
+        status = str(status).strip()
+        if status == "":
+            status = None
+    repeat = _parse_repeat(
+        _query_value(query, "repeat", required=False, default=None)
+    )
+    return mcp_ops.list_frames(
+        subject,
+        series,
+        data_root=str(state.data_root),
+        status=status,
+        repeat=repeat,
+        limit=int(limit or 0),
+        offset=int(offset or 0),
+    )
+
+
+def _context_payload(state: ApiState, query: dict[str, list[str]]) -> dict[str, Any]:
+    subject = _query_value(query, "subject", required=True)
+    series = _query_value(query, "series", required=True)
+    frame = _query_value(query, "frame", required=True)
+    repeat = _parse_repeat(
+        _query_value(query, "repeat", required=False, default=None)
+    )
+    root, entry, image_path, session, annotation, (width, height) = (
+        _load_frame_session(state, subject, series, frame, repeat=repeat)
+    )
+    index = entry.images.index(image_path)
+    recorded = set(annotation.vertebrae) | set(annotation.missing)
+    meta = session.series_meta_for(entry.name)
+    order = {image.stem: idx for idx, image in enumerate(entry.images)}
+    active_branches = meta.branches_for(image_path.stem, order=order)
+    previous_frame: str | None = None
+    previous_annotations: dict[str, Any] = {}
+    if index > 0:
+        previous_image = entry.images[index - 1]
+        previous_frame = previous_image.name
+        if repeat is not None:
+            previous = session.store.load_repeat(
+                previous_image, repeat, int(width), int(height)
+            )
+        else:
+            previous = session.store.load_frame(
+                previous_image, int(width), int(height)
+            )
+        previous_annotations = {
+            str(level): {**measurement.to_dict(), "vertebra": str(level)}
+            for level, measurement in previous.vertebrae.items()
+        }
+    return {
+        "subject": root.name,
+        **_repeat_payload_fields(session),
+
+        "subject_path": str(root),
+        "series": entry.name,
+        "kind": entry.kind,
+        "frame": image_path.name,
+        "frame_stem": image_path.stem,
+        "frame_index": index + 1,
+        "frame_count": entry.count,
+        "image_size": [int(width), int(height)],
+        "frame_status": frame_status(annotation),
+        "required_vertebrae": list(VERTEBRAE),
+        "unrecorded": [level for level in VERTEBRAE if level not in recorded],
+        "annotations": {
+            str(level): mcp_ops._measurement_summary(measurement)
+            for level, measurement in annotation.vertebrae.items()
+        },
+        "missing": {
+            str(level): record.to_dict()
+            for level, record in annotation.missing.items()
+        },
+        "templates": _templates_payload(session),
+        "frame_detail": _frame_detail(annotation, session.store, image_path),
+        "previous_frame": previous_frame,
+        "previous_annotations": previous_annotations,
+        "branches": [
+            {**branch.to_dict(), "label": branch.label}
+            for branch in meta.branches
+        ],
+        "active_branches": [
+            {**branch.to_dict(), "label": branch.label}
+            for branch in active_branches
+        ],
+        "history": _history_summary(state, root),
+    }
+
+
+def _image_response(state: ApiState, query: dict[str, list[str]]) -> tuple[bytes, str]:
+    subject = _query_value(query, "subject", required=True)
+    series = _query_value(query, "series", required=True)
+    frame = _query_value(query, "frame", required=True)
+    mode = _query_value(query, "mode", required=False, default="display")
+    if mode not in {"display", "raw"}:
+        raise ApiError(
+            400,
+            f"invalid mode: {mode!r}",
+            "available: display, raw",
+        )
+    # Repeat selection does not change the source image; accept/validate the
+    # parameter so clients can use one shared query builder.
+    _parse_repeat(_query_value(query, "repeat", required=False, default=None))
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    entry = mcp_ops._resolve_series(root, series)
+    image_path = mcp_ops._resolve_frame(entry, frame)
+
+    if mode == "raw":
+        return image_path.read_bytes(), _content_type_for_image(image_path)
+
+    invert = _query_bool(query, "invert", default=None)
+    enhance = _query_bool(query, "enhance", default=True)
+    denoise = _query_bool(query, "denoise", default=False)
+    temporal_window = _query_int(query, "temporal_window", default=0) or 0
+    temporal_window = max(0, min(30, int(temporal_window)))
+    index = entry.images.index(image_path)
+
+    key_parts: list[Any] = [
+        str(image_path),
+        _file_signature(image_path),
+        invert,
+        bool(enhance),
+        bool(denoise),
+        temporal_window,
+    ]
+    if temporal_window > 0:
+        start = max(0, index - temporal_window)
+        end = min(len(entry.images), index + temporal_window + 1)
+        key_parts.append(
+            tuple(
+                (str(path), _file_signature(path))
+                for path in entry.images[start:end]
+            )
+        )
+    cache_key = tuple(key_parts)
+    cached = state.cache_get(cache_key)
+    if cached is not None:
+        return cached, "image/png"
+
+    gray = imaging._source_gray(
+        image_path,
+        temporal_paths=entry.images,
+        temporal_index=index,
+        temporal_window=temporal_window,
+    )
+    display, _was_inverted = imaging.normalize_display(
+        gray,
+        invert=invert,
+        enhance=bool(enhance),
+        denoise=bool(denoise),
+    )
+    buffer = io.BytesIO()
+    Image.fromarray(display).save(buffer, format="PNG")
+    data = buffer.getvalue()
+    state.cache_put(cache_key, data)
+    return data, "image/png"
+
+
+def _template_atlas_response(
+    state: ApiState, query: dict[str, list[str]]
+) -> tuple[bytes, str]:
+    subject = _query_value(query, "subject", required=True)
+    template_version = _query_int(query, "template_version", default=None)
+    template_source = _query_value(
+        query, "template_source", required=False, default=None
+    )
+    max_size = _query_int(query, "max_size", default=1100) or 1100
+    max_size = max(64, min(4096, int(max_size)))
+    handle = tempfile.NamedTemporaryFile(
+        prefix="lumbarlabel_atlas_", suffix=".png", delete=False
+    )
+    output_path = Path(handle.name)
+    handle.close()
+    try:
+        mcp_ops.render_template_atlas(
+            subject,
+            template_version=template_version,
+            template_source=template_source,
+            max_size=max_size,
+            output_path=str(output_path),
+            data_root=str(state.data_root),
+        )
+        return output_path.read_bytes(), "image/png"
+    finally:
+        try:
+            output_path.unlink()
+        except OSError:
+            pass

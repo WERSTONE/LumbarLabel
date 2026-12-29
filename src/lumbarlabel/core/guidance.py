@@ -1,8 +1,6 @@
 """Image-edge guidance for template placement (pure NumPy, no Qt)."""
 from __future__ import annotations
 
-import math
-
 import numpy as np
 
 from . import geometry
