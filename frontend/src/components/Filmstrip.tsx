@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { buildImageUrl } from '../api/client';
+import { buildThumbnailUrl } from '../api/client';
 import type { BranchInfo, BranchRecord, ContextResponse, FrameInfo, FrameStatus } from '../api/types';
+import {
+  computeFilmstripScrollTarget,
+  computeFilmstripWindow,
+  FILM_CELL_GAP,
+  FILM_CELL_WIDTH,
+  FILM_CELLS_HEIGHT,
+  FILM_STEP,
+  FILM_THUMBNAIL_MAX_SIZE,
+} from '../lib/filmstripVirtual';
 import {
   branchColor,
   branchLabel,
@@ -8,10 +17,6 @@ import {
   FRAME_STATUS_LABELS,
 } from '../state';
 import { Icon } from './Icons';
-
-const CELL_WIDTH = 66;
-const CELL_GAP = 8;
-const STEP = CELL_WIDTH + CELL_GAP;
 
 interface FilmstripProps {
   subject: string;
@@ -55,37 +60,14 @@ function LazyThumb({
   activeRepeat?: string | null;
   onSelect: (name: string) => void;
 }) {
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const [visible, setVisible] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
-    const element = buttonRef.current;
-    if (!element) return;
-    if (typeof IntersectionObserver === 'undefined') {
-      setVisible(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setVisible(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: '240px' },
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
   return (
     <button
-      ref={buttonRef}
       type="button"
       className={`film-cell ${active ? 'is-active' : ''}`}
-      style={{ width: CELL_WIDTH }}
+      style={{ width: FILM_CELL_WIDTH }}
       title={`${frame.name} · ${FRAME_STATUS_LABELS[status]}${
         (frame.ai_drafts ?? 0) > 0 ? ` · ${frame.ai_drafts} 条 AI 草稿` : ''
       }`}
@@ -96,24 +78,25 @@ function LazyThumb({
       onClick={() => onSelect(frame.name)}
     >
       <span className="film-thumb">
-        {visible ? (
-          <img
-            src={buildImageUrl({
+        <img
+          src={buildThumbnailUrl(
+            {
               subject,
               series,
               frame: frame.name,
               mode: 'display',
               repeat: activeRepeat ?? undefined,
-            })}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-            className={loaded ? 'is-loaded' : ''}
-            onLoad={() => setLoaded(true)}
-            onError={() => setFailed(true)}
-          />
-        ) : null}
+            },
+            FILM_THUMBNAIL_MAX_SIZE,
+          )}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          className={loaded ? 'is-loaded' : ''}
+          onLoad={() => setLoaded(true)}
+          onError={() => setFailed(true)}
+        />
         {!loaded && !failed ? <span className="film-placeholder" aria-hidden="true" /> : null}
         {failed ? (
           <span className="film-failed" aria-hidden="true">
@@ -157,6 +140,9 @@ export function Filmstrip({
   onManageBranches,
 }: FilmstripProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const [scrollLeft, setScrollLeft] = useState(0);
+
   const branches: BranchInfo[] = useMemo(() => {
     if (branchesProp) return branchesProp;
     const list = context?.branches ?? context?.series_meta?.branches ?? [];
@@ -195,33 +181,62 @@ export function Filmstrip({
     ? frames.findIndex((frame) => frame.name === currentFrame)
     : -1;
 
+  // Measure the scroll viewport. Fall back to window resize events when
+  // ResizeObserver is unavailable (older browsers / jsdom).
   useEffect(() => {
+    if (collapsed) return;
+    const container = scrollRef.current;
+    if (!container) return;
+    const measure = () => {
+      const width = container.clientWidth;
+      if (width > 0) {
+        setViewportWidth((previous) => (previous === width ? previous : width));
+      }
+      const nextScroll = container.scrollLeft;
+      setScrollLeft((previous) => (previous === nextScroll ? previous : nextScroll));
+    };
+    measure();
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => measure());
+      observer.observe(container);
+    } else {
+      window.addEventListener('resize', measure);
+    }
+    return () => {
+      if (observer) observer.disconnect();
+      else window.removeEventListener('resize', measure);
+    };
+  }, [collapsed]);
+
+  // Keep the current frame in view. Compute the target position from the
+  // frame index so it works even when that cell is not currently mounted.
+  useEffect(() => {
+    if (collapsed) return;
     const container = scrollRef.current;
     if (!container || !currentFrame) return;
-    const cell = container.querySelector<HTMLElement>(
-      `[data-frame="${CSS.escape(currentFrame)}"]`,
-    );
-    if (!cell) return;
-    const containerRect = container.getBoundingClientRect();
-    const cellRect = cell.getBoundingClientRect();
-    if (
-      cellRect.left < containerRect.left + 8 ||
-      cellRect.right > containerRect.right - 8
-    ) {
-      const delta =
-        cellRect.left -
-        containerRect.left -
-        (containerRect.width - cellRect.width) / 2;
+    const index = frameIndex.get(currentFrame);
+    if (index === undefined) return;
+    const measured = container.clientWidth;
+    const viewport = measured > 0 ? measured : viewportWidth;
+    const { shouldScroll, target } = computeFilmstripScrollTarget({
+      index,
+      frameCount: frames.length,
+      scrollLeft: container.scrollLeft,
+      viewportWidth: viewport,
+    });
+    if (shouldScroll) {
       const reduce =
         typeof window.matchMedia === 'function' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (typeof container.scrollBy === 'function') {
-        container.scrollBy({ left: delta, behavior: reduce ? 'auto' : 'smooth' });
+      if (typeof container.scrollTo === 'function') {
+        container.scrollTo({ left: target, behavior: reduce ? 'auto' : 'smooth' });
       } else {
-        container.scrollLeft += delta;
+        container.scrollLeft = target;
       }
+      setScrollLeft(target);
     }
-  }, [currentFrame, frames]);
+  }, [currentFrame, frames, frameIndex, collapsed, viewportWidth]);
 
   if (frames.length === 0) return null;
 
@@ -230,8 +245,29 @@ export function Filmstrip({
   const currentBranches = branchSpans.filter(
     (span) => currentIndex >= span.startIndex && currentIndex <= span.endIndex,
   );
-  const trackWidth = frames.length * STEP - CELL_GAP;
+  const trackWidth = frames.length * FILM_STEP - FILM_CELL_GAP;
   const lanes = Math.min(branchSpans.length, 4);
+
+  const { firstIndex, lastIndex } = computeFilmstripWindow({
+    frameCount: frames.length,
+    scrollLeft,
+    viewportWidth,
+  });
+  const visibleFrames: Array<{ frame: FrameInfo; index: number }> = [];
+  for (let index = firstIndex; index <= lastIndex; index += 1) {
+    const frame = frames[index];
+    if (frame) visibleFrames.push({ frame, index });
+  }
+
+  const handleScroll = () => {
+    const container = scrollRef.current;
+    if (!container) return;
+    setScrollLeft(container.scrollLeft);
+    const width = container.clientWidth;
+    if (width > 0) {
+      setViewportWidth((previous) => (previous === width ? previous : width));
+    }
+  };
 
   return (
     <section
@@ -318,10 +354,10 @@ export function Filmstrip({
       </div>
 
       {collapsed ? null : (
-      <div className="film-scroll" ref={scrollRef}>
+      <div className="film-scroll" ref={scrollRef} onScroll={handleScroll}>
         <div className="film-track" style={{ width: trackWidth }}>
-          <div className="film-cells">
-            {frames.map((frame, index) => {
+          <div className="film-cells" style={{ height: FILM_CELLS_HEIGHT }}>
+            {visibleFrames.map(({ frame, index }) => {
               const status = frame.status ?? 'none';
               const colors = branchSpans
                 .filter((span) => index >= span.startIndex && index <= span.endIndex)
@@ -331,7 +367,7 @@ export function Filmstrip({
                   key={frame.name}
                   className="film-cell-wrap"
                   data-frame={frame.name}
-                  style={{ width: CELL_WIDTH }}
+                  style={{ width: FILM_CELL_WIDTH, left: index * FILM_STEP }}
                 >
                   <LazyThumb
                     subject={subject}
@@ -360,8 +396,8 @@ export function Filmstrip({
                   type="button"
                   className="branch-bar"
                   style={{
-                    left: span.startIndex * STEP,
-                    width: (span.endIndex - span.startIndex) * STEP + CELL_WIDTH,
+                    left: span.startIndex * FILM_STEP,
+                    width: (span.endIndex - span.startIndex) * FILM_STEP + FILM_CELL_WIDTH,
                     top: Math.min(index, lanes - 1) * 5,
                     backgroundColor: span.color,
                   }}

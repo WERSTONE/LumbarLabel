@@ -2,13 +2,18 @@
 from __future__ import annotations
 
 import base64
+import errno
+import http.client
 import io
 import json
+import os
+import select
+import socket
+import ssl
 import threading
 import time
 from typing import Any
-from urllib import error as urlerror
-from urllib import request as urlrequest
+from urllib.parse import urljoin, urlsplit
 
 from PIL import Image, ImageDraw
 
@@ -20,6 +25,13 @@ from .config import (
     redact_secrets,
 )
 from .tools import _tool
+
+_CONNECT_IN_PROGRESS = {
+    errno.EINPROGRESS,
+    errno.EALREADY,
+    errno.EWOULDBLOCK,
+}
+
 
 def _chat_url(base_url: str) -> str:
     base = base_url.rstrip("/")
@@ -42,37 +54,317 @@ def _auth_headers(api_key: str) -> dict[str, str]:
     return headers
 
 
-def _urlopen_read(
-    req: urlrequest.Request,
+class _SocketHandle:
+    """Tracks the active socket so cancellation can shut it down."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._sock: socket.socket | None = None
+        self.aborted = False
+
+    def set_socket(self, sock: socket.socket) -> None:
+        with self._lock:
+            aborted = self.aborted
+            if not aborted:
+                self._sock = sock
+        if aborted:
+            try:
+                sock.close()
+            except OSError:
+                pass
+            raise ProviderError("已取消")
+
+    def clear_socket(self, sock: socket.socket | None = None) -> None:
+        with self._lock:
+            if sock is None or self._sock is sock:
+                self._sock = None
+
+    def abort(self) -> None:
+        with self._lock:
+            self.aborted = True
+            sock = self._sock
+        if sock is None:
+            return
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        except Exception:  # noqa: BLE001 - socket may already be closed
+            pass
+        try:
+            sock.close()
+        except OSError:
+            pass
+        except Exception:  # noqa: BLE001
+            pass
+        # socket.close() defers the real close when a makefile() wrapper is
+        # still active (as inside http.client). Force the OS handle shut so a
+        # blocked recv/send wakes immediately on every platform.
+        real_close = getattr(sock, "_real_close", None)
+        if callable(real_close):
+            try:
+                real_close()
+            except OSError:
+                pass
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _check_cancelled(
+    cancel_event: threading.Event | None,
+    handle: _SocketHandle | None,
+) -> None:
+    if (cancel_event is not None and cancel_event.is_set()) or (
+        handle is not None and handle.aborted
+    ):
+        raise ProviderError("已取消")
+
+
+def _connect_socket(
+    host: str,
+    port: int,
     timeout: float,
-    cancel_event: threading.Event | None = None,
+    deadline: float,
+    cancel_event: threading.Event | None,
+    handle: _SocketHandle | None,
+) -> socket.socket:
+    _check_cancelled(cancel_event, handle)
+    infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    last_exc: BaseException | None = None
+    for af, socktype, proto, _canonname, sockaddr in infos:
+        _check_cancelled(cancel_event, handle)
+        raw = socket.socket(af, socktype, proto)
+        try:
+            if handle is not None:
+                handle.set_socket(raw)
+            raw.setblocking(False)
+            err = raw.connect_ex(sockaddr)
+            if err not in _CONNECT_IN_PROGRESS and err != 0:
+                raise OSError(err, os.strerror(err))
+            if err != 0:
+                while True:
+                    _check_cancelled(cancel_event, handle)
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("timed out")
+                    try:
+                        _readable, writable, exceptional = select.select(
+                            [], [raw], [raw], min(0.05, remaining)
+                        )
+                    except (OSError, ValueError) as exc:
+                        _check_cancelled(cancel_event, handle)
+                        raise exc
+                    if writable or exceptional:
+                        so_err = raw.getsockopt(
+                            socket.SOL_SOCKET, socket.SO_ERROR
+                        )
+                        if so_err != 0:
+                            raise OSError(so_err, os.strerror(so_err))
+                        break
+            _check_cancelled(cancel_event, handle)
+            raw.setblocking(True)
+            remaining = max(0.05, deadline - time.monotonic())
+            raw.settimeout(remaining)
+            return raw
+        except BaseException as exc:
+            if handle is not None:
+                handle.clear_socket(raw)
+            try:
+                raw.close()
+            except OSError:
+                pass
+            if isinstance(exc, ProviderError):
+                raise
+            if (cancel_event is not None and cancel_event.is_set()) or (
+                handle is not None and handle.aborted
+            ):
+                raise ProviderError("已取消") from exc
+            last_exc = exc
+            if isinstance(exc, TimeoutError) or time.monotonic() >= deadline:
+                break
+            continue
+    if last_exc is not None:
+        raise last_exc
+    raise OSError(f"no addresses found for {host}")
+
+
+def _read_response_body(
+    response: http.client.HTTPResponse,
+    cancel_event: threading.Event | None,
 ) -> bytes:
+    chunks: list[bytes] = []
+    while True:
+        if cancel_event is not None and cancel_event.is_set():
+            raise ProviderError("已取消")
+        chunk = response.read(65536)
+        if not chunk:
+            break
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _exchange(
+    method: str,
+    url: str,
+    body: bytes | None,
+    headers: dict[str, str],
+    timeout: float,
+    cancel_event: threading.Event | None,
+    handle: _SocketHandle | None,
+    redirects_left: int = 5,
+) -> tuple[int, bytes]:
+    _check_cancelled(cancel_event, handle)
+    parsed = urlsplit(url)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"}:
+        raise OSError(f"unsupported URL scheme: {scheme or '<none>'}")
+    host = parsed.hostname
+    if not host:
+        raise OSError("URL has no host")
+    try:
+        port = parsed.port or (443 if scheme == "https" else 80)
+    except ValueError as exc:
+        raise OSError(str(exc)) from exc
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+    timeout_f = max(0.05, float(timeout))
+    deadline = time.monotonic() + timeout_f
+    sock: socket.socket | None = _connect_socket(
+        host, port, timeout_f, deadline, cancel_event, handle
+    )
+    conn: http.client.HTTPConnection | None = None
+    response: http.client.HTTPResponse | None = None
+    try:
+        if scheme == "https":
+            context = ssl.create_default_context()
+            raw_sock = sock
+            ssl_sock = context.wrap_socket(
+                raw_sock,
+                server_hostname=host,
+                do_handshake_on_connect=False,
+            )
+            if handle is not None:
+                handle.clear_socket(raw_sock)
+                handle.set_socket(ssl_sock)
+            sock = ssl_sock
+            ssl_sock.settimeout(timeout_f)
+            ssl_sock.do_handshake()
+        _check_cancelled(cancel_event, handle)
+        conn = http.client.HTTPConnection(host, port, timeout=timeout_f)
+        conn.sock = sock
+        conn.request(method, path, body=body, headers=dict(headers))
+        _check_cancelled(cancel_event, handle)
+        response = conn.getresponse()
+        status = int(response.status)
+        _check_cancelled(cancel_event, handle)
+        location = response.getheader("Location")
+        if (
+            status in {301, 302, 303, 307, 308}
+            and location
+            and redirects_left > 0
+        ):
+            next_url = urljoin(url, location)
+            next_method = method
+            next_body = body
+            next_headers = dict(headers)
+            if status == 303 or (
+                status in {301, 302} and method.upper() == "POST"
+            ):
+                next_method = "GET"
+                next_body = None
+                next_headers.pop("Content-Type", None)
+            response.close()
+            conn.close()
+            response = None
+            conn = None
+            if handle is not None:
+                handle.clear_socket(sock)
+            sock = None
+            return _exchange(
+                next_method,
+                next_url,
+                next_body,
+                next_headers,
+                timeout,
+                cancel_event,
+                handle,
+                redirects_left - 1,
+            )
+        if 200 <= status < 300:
+            raw_body = _read_response_body(response, cancel_event)
+        else:
+            raw_body = response.read(4096)
+        _check_cancelled(cancel_event, handle)
+        return status, raw_body
+    finally:
+        if response is not None:
+            try:
+                response.close()
+            except Exception:  # noqa: BLE001
+                pass
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+        elif sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        if handle is not None and sock is not None:
+            handle.clear_socket(sock)
+
+
+def _request_raw(
+    method: str,
+    url: str,
+    body: bytes | None,
+    headers: dict[str, str],
+    timeout: float,
+    cancel_event: threading.Event | None,
+) -> tuple[int, bytes]:
     if cancel_event is None:
-        with urlrequest.urlopen(req, timeout=timeout) as response:
-            return response.read()
+        return _exchange(
+            method, url, body, headers, timeout, None, None
+        )
     if cancel_event.is_set():
         raise ProviderError("已取消")
-    result: dict[str, Any] = {}
-    done = threading.Event()
+    handle = _SocketHandle()
+    stop = threading.Event()
 
-    def worker() -> None:
+    def watch() -> None:
+        while not stop.is_set():
+            if cancel_event.wait(0.05):
+                handle.abort()
+                return
+
+    watcher = threading.Thread(
+        target=watch,
+        name="lumbarlabel-agent-cancel",
+        daemon=True,
+    )
+    watcher.start()
+    try:
         try:
-            with urlrequest.urlopen(req, timeout=timeout) as response:
-                result["raw"] = response.read()
-        except BaseException as exc:  # noqa: BLE001 - forwarded to caller
-            result["exc"] = exc
-        finally:
-            done.set()
-
-    threading.Thread(
-        target=worker, name="lumbarlabel-agent-http", daemon=True
-    ).start()
-    while not done.wait(0.05):
-        if cancel_event.is_set():
+            result = _exchange(
+                method, url, body, headers, timeout, cancel_event, handle
+            )
+        except ProviderError:
+            if cancel_event.is_set() or handle.aborted:
+                raise ProviderError("已取消")
+            raise
+        except (OSError, TimeoutError, http.client.HTTPException) as exc:
+            if cancel_event.is_set() or handle.aborted:
+                raise ProviderError("已取消") from exc
+            raise
+        if cancel_event.is_set() or handle.aborted:
             raise ProviderError("已取消")
-    if "exc" in result:
-        raise result["exc"]
-    return result.get("raw", b"")
+        return result
+    finally:
+        stop.set()
+        watcher.join(timeout=1.0)
 
 
 def _http_json(
@@ -87,29 +379,43 @@ def _http_json(
     data = None
     if payload is not None:
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req = urlrequest.Request(
-        url,
-        data=data,
-        headers=_auth_headers(api_key),
-        method=method or ("POST" if data is not None else "GET"),
-    )
+    method_name = method or ("POST" if data is not None else "GET")
+    headers = _auth_headers(api_key)
     try:
-        raw = _urlopen_read(req, timeout, cancel_event=cancel_event)
+        status, raw = _request_raw(
+            method_name,
+            url,
+            data,
+            headers,
+            timeout,
+            cancel_event,
+        )
     except ProviderError:
         raise
-    except urlerror.HTTPError as exc:
+    except (
+        TimeoutError,
+        OSError,
+        http.client.HTTPException,
+    ) as exc:
+        if cancel_event is not None and cancel_event.is_set():
+            raise ProviderError("已取消") from exc
+        reason = getattr(exc, "reason", None) or str(exc) or type(exc).__name__
+        raise ProviderError(
+            redact_secrets(f"无法连接模型服务：{reason}", api_key)
+        ) from exc
+    if status < 200 or status >= 300:
         detail = ""
         try:
-            body = exc.read(4096).decode("utf-8", errors="replace")
+            body = raw.decode("utf-8", errors="replace")
             try:
-                parsed = json.loads(body)
-                if isinstance(parsed, dict):
-                    err = parsed.get("error")
+                parsed_error = json.loads(body)
+                if isinstance(parsed_error, dict):
+                    err = parsed_error.get("error")
                     if isinstance(err, dict):
                         detail = str(err.get("message") or err.get("code") or "")
                     elif err:
                         detail = str(err)
-                    detail = detail or str(parsed.get("message") or "")
+                    detail = detail or str(parsed_error.get("message") or "")
             except json.JSONDecodeError:
                 detail = body
         except OSError:
@@ -117,25 +423,22 @@ def _http_json(
         detail = redact_secrets(
             detail.strip().replace("\n", " ")[:400], api_key
         )
-        if exc.code in {401, 403}:
+        if status in {401, 403}:
             if not api_key:
                 message = "模型服务要求认证，但当前未填写 API Key"
             else:
                 message = "模型服务认证失败，请检查 API Key"
-        elif exc.code == 404:
+        elif status == 404:
             message = "模型服务返回 404，请检查 Base URL 与模型名称"
-        elif exc.code == 429:
+        elif status == 429:
             message = "模型服务请求过于频繁或额度不足"
         else:
-            message = f"模型服务返回 HTTP {exc.code}"
+            message = f"模型服务返回 HTTP {status}"
         if detail:
             message = f"{message}：{detail}"
-        raise ProviderError(redact_secrets(message, api_key), status=exc.code) from exc
-    except (urlerror.URLError, TimeoutError, OSError) as exc:
-        reason = getattr(exc, "reason", exc)
         raise ProviderError(
-            redact_secrets(f"无法连接模型服务：{reason}", api_key)
-        ) from exc
+            redact_secrets(message, api_key), status=status
+        )
     if cancel_event is not None and cancel_event.is_set():
         raise ProviderError("已取消")
     try:

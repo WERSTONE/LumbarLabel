@@ -239,3 +239,352 @@ kbd {
   box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
 }
 
+/* Template import dialog */
+.template-import-form {
+  gap: 10px;
+}
+
+.template-import-empty {
+  gap: 4px;
+  padding: 20px 12px;
+  color: var(--muted);
+  text-align: center;
+  font-size: 12px;
+}
+
+.template-import-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.template-import-error > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.import-vertebra-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: min(250px, 36vh);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.import-vertebra-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--border-soft);
+  background: rgba(255, 255, 255, 0.025);
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.import-vertebra-row:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.import-vertebra-row.is-checked {
+  border-color: rgba(10, 132, 255, 0.3);
+  background: rgba(10, 132, 255, 0.07);
+}
+
+.import-vertebra-row input,
+.import-overwrite-row input {
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+  flex: none;
+}
+
+.import-vertebra-level {
+  width: 22px;
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.import-vertebra-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.import-target-note {
+  align-self: flex-start;
+  height: auto;
+  min-height: 19px;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  white-space: normal;
+}
+
+.import-selection-hint {
+  color: #ffd08a;
+}
+
+.import-overwrite-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-soft);
+  cursor: pointer;
+}
+
+.import-overwrite-row > span {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.import-overwrite-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+/* Backup and restore dialog */
+.backup-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.backup-load-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.backup-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(48, 209, 88, 0.09);
+  border: 1px solid rgba(48, 209, 88, 0.25);
+  color: #8ee99f;
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.backup-notice svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.backup-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.028);
+  border: 1px solid var(--border-soft);
+  min-width: 0;
+}
+
+.backup-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.backup-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.backup-health {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  min-width: 0;
+}
+
+.backup-health.is-ok {
+  background: rgba(48, 209, 88, 0.08);
+  border: 1px solid rgba(48, 209, 88, 0.22);
+  color: #8ee99f;
+}
+
+.backup-health.is-warning {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  background: rgba(255, 159, 10, 0.075);
+  border: 1px solid rgba(255, 159, 10, 0.24);
+  color: #ffd08a;
+}
+
+.backup-health-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  color: #ffcf87;
+}
+
+.backup-health svg {
+  flex: none;
+}
+
+.backup-issue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: min(170px, 26vh);
+  overflow-y: auto;
+}
+
+.backup-issue {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  min-width: 0;
+}
+
+.backup-issue-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.backup-issue-kind {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: #ffcf87;
+}
+
+.backup-issue-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  background: transparent;
+  padding: 0;
+}
+
+.backup-issue-detail {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.backup-issue-more,
+.backup-note {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--faint);
+}
+
+.backup-last {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.backup-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: min(220px, 30vh);
+  overflow-y: auto;
+}
+
+.backup-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-soft);
+  min-width: 0;
+}
+
+.backup-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.backup-name {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.backup-meta {
+  font-size: 10.5px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.backup-empty {
+  padding: 14px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--border-soft);
+  background: transparent;
+  font-size: 11.5px;
+}
+
+@media (max-width: 1100px) {
+  .backup-section,
+  .backup-dialog {
+    gap: 6px;
+  }
+
+  .import-vertebra-list {
+    max-height: min(210px, 32vh);
+  }
+}
+

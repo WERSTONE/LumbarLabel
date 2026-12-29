@@ -19,6 +19,8 @@ interface TitlebarProps {
   onOpenRepeats?: () => void;
   onOpenReviewQueue?: () => void;
   reviewCount?: number;
+  onOpenBackup?: () => void;
+  backupIssueCount?: number;
   onOpenQc?: () => void;
   onOpenExport?: () => void;
   exportDisabled?: boolean;
@@ -45,6 +47,8 @@ export function Titlebar({
   onOpenRepeats,
   onOpenReviewQueue,
   reviewCount = 0,
+  onOpenBackup,
+  backupIssueCount = 0,
   onOpenQc,
   onOpenExport,
   exportDisabled = false,
@@ -238,6 +242,31 @@ export function Titlebar({
             onClick={onOpenQc}
           >
             <Icon name="qc" size={15} />
+          </button>
+        ) : null}
+        {onOpenBackup ? (
+          <button
+            type="button"
+            className="icon-btn titlebar-help titlebar-backup-btn"
+            data-no-drag
+            aria-label={
+              backupIssueCount > 0
+                ? `备份与恢复（${backupIssueCount} 条提示）`
+                : '备份与恢复'
+            }
+            title={
+              backupIssueCount > 0
+                ? `备份与恢复：发现 ${backupIssueCount} 条标注文件提示`
+                : '备份与恢复（备份 / 恢复标注）'
+            }
+            onClick={onOpenBackup}
+          >
+            <Icon name="archive" size={15} />
+            {backupIssueCount > 0 ? (
+              <span className="titlebar-badge titlebar-badge-alert" aria-hidden="true">
+                {backupIssueCount > 99 ? '99+' : backupIssueCount}
+              </span>
+            ) : null}
           </button>
         ) : null}
         {onOpenSettings ? (

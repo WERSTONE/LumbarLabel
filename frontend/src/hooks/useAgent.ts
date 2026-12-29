@@ -5,6 +5,7 @@ import {
   fetchAgentConfig,
   fetchAgentJob,
   fetchAgentJobs,
+  retryAgentJob,
   startAgentJob,
   testAgentCapabilities,
   testAgentConnection,
@@ -51,6 +52,7 @@ export function useAgent({ subject, repeat = null, onJobFinished }: UseAgentOpti
   const [pollRetryKey, setPollRetryKey] = useState(0);
   const activeJobIdRef = useRef<string | null>(null);
   const activeJobRef = useRef<AgentJobSnapshot | null>(null);
+  const startingRef = useRef(false);
   const onJobFinishedRef = useRef(onJobFinished);
   onJobFinishedRef.current = onJobFinished;
   activeJobIdRef.current = activeJobId;
@@ -233,11 +235,12 @@ export function useAgent({ subject, repeat = null, onJobFinished }: UseAgentOpti
   );
 
   const startJob = useCallback(async (request: AgentJobRequest): Promise<string | null> => {
-    if (activeJobIdRef.current) {
+    if (activeJobIdRef.current || startingRef.current) {
       const message = '已有 AI 助手任务正在运行';
       setStartError(message);
       return message;
     }
+    startingRef.current = true;
     setStarting(true);
     setStartError(null);
     setPollError(null);
@@ -262,6 +265,48 @@ export function useAgent({ subject, repeat = null, onJobFinished }: UseAgentOpti
       setStartError(message);
       return message;
     } finally {
+      startingRef.current = false;
+      setStarting(false);
+    }
+  }, [setActiveJobSnapshot]);
+
+  const retryJob = useCallback(async (jobId: string): Promise<string | null> => {
+    if (activeJobIdRef.current) {
+      const message = '已有 AI 助手任务正在运行';
+      setStartError(message);
+      return message;
+    }
+    if (startingRef.current) {
+      const message = '正在启动 AI 助手任务';
+      setStartError(message);
+      return message;
+    }
+    startingRef.current = true;
+    setStarting(true);
+    setStartError(null);
+    setPollError(null);
+    try {
+      const created = await retryAgentJob(jobId);
+      setActiveJobSnapshot(created);
+      setActiveJobId(created.id);
+      activeJobIdRef.current = created.id;
+      if (
+        scopeRef.current.subject === created.subject &&
+        scopeRef.current.repeat === (created.repeat ?? null)
+      ) {
+        setJob(created);
+        setRecentJobs((list) => [
+          created,
+          ...list.filter((item) => item.id !== created.id),
+        ].slice(0, 8));
+      }
+      return null;
+    } catch (error) {
+      const message = errorMessage(error);
+      setStartError(message);
+      return message;
+    } finally {
+      startingRef.current = false;
       setStarting(false);
     }
   }, [setActiveJobSnapshot]);
@@ -321,6 +366,7 @@ export function useAgent({ subject, repeat = null, onJobFinished }: UseAgentOpti
     testConnection,
     testCapabilities,
     startJob,
+    retryJob,
     cancelJob,
     retryPoll,
     selectJob,

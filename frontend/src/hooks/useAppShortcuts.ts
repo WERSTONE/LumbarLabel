@@ -73,8 +73,13 @@ export function useAppShortcuts({
         setDialog({ type: 'shortcuts' });
         return;
       }
-      if (isComboboxOrListboxTarget(event.target)) return;
       if (dialogRef.current) return;
+      if (ctrl && !event.altKey && lower === 'k') {
+        event.preventDefault();
+        setDialog({ type: 'command' });
+        return;
+      }
+      if (isComboboxOrListboxTarget(event.target)) return;
       if (key === 'F5') {
         event.preventDefault();
         void s.reloadFrame();

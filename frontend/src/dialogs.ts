@@ -24,6 +24,9 @@ export type DialogState =
   | { type: 'repeatAggregate' }
   | { type: 'shortcuts' }
   | { type: 'settings' }
+  | { type: 'command' }
+  | { type: 'backup' }
+  | { type: 'templateImport' }
   | null;
 
 export function frameDraftEntries(

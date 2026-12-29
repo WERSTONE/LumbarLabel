@@ -176,3 +176,25 @@ def _agent_job_cancel_payload(
     if job is None:
         raise ApiError(404, "agent job not found", f"job id: {job_id}")
     return job
+
+
+def _agent_job_retry_payload(
+    state: ApiState, job_id: str
+) -> dict[str, Any]:
+    try:
+        job = state.agent_manager.retry_job(job_id)
+    except RuntimeError as exc:
+        raise ApiError(
+            409, str(exc), "agent job cannot be retried"
+        ) from exc
+    except ValueError as exc:
+        raise ApiError(
+            400, str(exc), "agent job cannot be retried"
+        ) from exc
+    except FileNotFoundError as exc:
+        raise ApiError(
+            404, str(exc), "agent job cannot be retried"
+        ) from exc
+    if job is None:
+        raise ApiError(404, "agent job not found", f"job id: {job_id}")
+    return job

@@ -10,6 +10,7 @@
 @import "./styles/filmstrip.css";
 @import "./styles/toast.css";
 @import "./styles/dialogs.css";
+@import "./styles/command-palette.css";
 @import "./styles/responsive.css";
 @import "./styles/motion.css";
 @import "./styles/workflows.css";

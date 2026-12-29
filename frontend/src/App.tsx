@@ -4,9 +4,7 @@ import {
   getApiBase,
   getApiConfigError,
   hasApiToken,
-  safeErrorMessage,
 } from './api/client';
-import { pickDataDirectory } from './dataDirectory';
 import {
   VERTEBRAE,
   type AgentJobSnapshot,
@@ -17,6 +15,7 @@ import {
 import { AgentPanel } from './components/AgentPanel';
 import { AppDialogs } from './components/AppDialogs';
 import { Canvas, type CanvasHandle } from './components/Canvas';
+import { DataRootOnboarding } from './components/DataRootOnboarding';
 import { EmptyCard } from './components/EmptyState';
 import { Filmstrip } from './components/Filmstrip';
 import { Icon } from './components/Icons';
@@ -27,12 +26,17 @@ import { Toast } from './components/Toast';
 import { Toolbar } from './components/Toolbar';
 import { frameDraftEntries, type DialogState } from './dialogs';
 import { dedupeAgentWarnings, effectiveAgentStatus } from './lib/agentRun';
+import { buildCommandActions } from './lib/commandActions';
 import { useAgent } from './hooks/useAgent';
 import { useAppShortcuts } from './hooks/useAppShortcuts';
 import { useAppState } from './hooks/useAppState';
+import { useBackupStatus } from './hooks/useBackupStatus';
+import { useRecentDataRoots } from './hooks/useRecentDataRoots';
 
 export default function App() {
   const state = useAppState();
+  const { recentRoots, recordRecentRoot } = useRecentDataRoots(state.dataRoot, state.phase);
+  const { backupIssueCount, refreshBackupStatus } = useBackupStatus(state.subject);
   const canvasRef = useRef<CanvasHandle>(null);
   const sidebarRef = useRef<SidebarHandle>(null);
   const [zoom, setZoom] = useState(1);
@@ -366,47 +370,6 @@ export default function App() {
     requestFlip,
   });
 
-  const handleChooseDataRoot = useCallback(async (): Promise<boolean> => {
-    const current = stateRef.current;
-    const selected = await pickDataDirectory(current.dataRoot);
-    if (!selected) return false;
-    if (selected === current.dataRoot) {
-      current.showToast('当前已是该数据目录', 'info');
-      return false;
-    }
-    try {
-      await current.changeDataRoot(selected);
-      current.showToast('已切换数据目录', 'success');
-      return true;
-    } catch (error) {
-      current.showToast(safeErrorMessage(error), 'error');
-      return false;
-    }
-  }, []);
-
-  const handleCopyDataRoot = useCallback(async () => {
-    const current = stateRef.current;
-    const root = current.dataRoot;
-    if (!root) return;
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(root);
-      } else {
-        const input = document.createElement('textarea');
-        input.value = root;
-        input.style.position = 'fixed';
-        input.style.opacity = '0';
-        document.body.appendChild(input);
-        input.select();
-        document.execCommand('copy');
-        input.remove();
-      }
-      current.showToast('已复制数据目录', 'success');
-    } catch {
-      current.showToast('复制失败，请手动选择路径', 'error');
-    }
-  }, []);
-
   const contextText = (() => {
     if (state.phase === 'booting') return '正在载入…';
     if (state.phase === 'boot-error') return 'API 不可用';
@@ -423,6 +386,33 @@ export default function App() {
     state.frames.find((item) => item.name === state.frame)?.status ??
     null;
 
+  const buildCommands = useCallback(
+    () =>
+      buildCommandActions(stateRef.current, {
+        selectSubject: handleSelectSubject,
+        selectSeries: handleSelectSeries,
+        openReviewQueue: () => {
+          if (stateRef.current.subject) setDialog({ type: 'reviewQueue' });
+        },
+        openQc: () => {
+          if (stateRef.current.subject) setDialog({ type: 'qc' });
+        },
+        openExport: requestExport,
+        openRepeats: () => {
+          if (stateRef.current.subject) setDialog({ type: 'repeats' });
+        },
+        openBackup: () => {
+          if (stateRef.current.subject) setDialog({ type: 'backup' });
+        },
+        openTemplateImport: () => {
+          if (stateRef.current.subject) setDialog({ type: 'templateImport' });
+        },
+        openSettings: () => setDialog({ type: 'settings' }),
+        openShortcuts: () => setDialog({ type: 'shortcuts' }),
+      }),
+    [handleSelectSeries, handleSelectSubject, requestExport],
+  );
+
   const overlays = (
     <>
       <Toast toast={state.toast} onDismiss={state.dismissToast} />
@@ -435,6 +425,8 @@ export default function App() {
         onReviewJump={handleReviewJump}
         onReviewChanged={handleReviewChanged}
         onReviewNotify={handleReviewNotify}
+        onBackupChanged={refreshBackupStatus}
+        buildCommands={buildCommands}
       />
     </>
   );
@@ -540,47 +532,13 @@ export default function App() {
         <div className="app-shell app-shell-message">
           <Titlebar contextText={contextText} />
           <div className="message-area">
-            <EmptyCard
-              icon="folder"
-              title="还没有可标注的对象"
-              message="数据目录中没有找到包含图像的采集对象。"
-              hint={
-                <div className="empty-hint-block">
-                  <div>当前数据目录</div>
-                  <code className="code-block">{state.dataRoot ?? '—'}</code>
-                  <div>
-                    请按「数据目录 / 对象 / 序列 / 图像文件」结构放入数据，例如
-                    <code>&lt;数据目录&gt;/0001/高剂量X线/R01.jpg</code>，或选择已有的数据目录。
-                    目录选择会自动记住，下次启动继续使用。
-                  </div>
-                </div>
-              }
-              actions={
-                <>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => void handleChooseDataRoot()}
-                  >
-                    <Icon name="folder" size={15} /> 选择数据目录
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => void state.initialize()}
-                  >
-                    <Icon name="refresh" size={15} /> 刷新
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={!state.dataRoot}
-                    onClick={() => void handleCopyDataRoot()}
-                  >
-                    复制路径
-                  </button>
-                </>
-              }
+            <DataRootOnboarding
+              dataRoot={state.dataRoot}
+              recentRoots={recentRoots}
+              onChangeDataRoot={state.changeDataRoot}
+              onRefresh={state.initialize}
+              onRecordRecentRoot={recordRecentRoot}
+              showToast={state.showToast}
             />
           </div>
         </div>
@@ -671,6 +629,8 @@ export default function App() {
         onOpenReviewQueue={() => {
           if (stateRef.current.subject) setDialog({ type: 'reviewQueue' });
         }}
+        onOpenBackup={() => setDialog({ type: 'backup' })}
+        backupIssueCount={backupIssueCount}
         onOpenQc={() => setDialog({ type: 'qc' })}
         onOpenExport={requestExport}
         exportDisabled={Boolean(state.activeRepeat)}
@@ -843,6 +803,7 @@ export default function App() {
             onNewTemplate={() => state.startNewTemplate()}
             onEditTemplate={() => void state.editActiveTemplate()}
             onDeleteTemplate={requestDeleteTemplate}
+            onImportTemplate={() => setDialog({ type: 'templateImport' })}
             onToggleDraftArc={state.toggleDraftArcLong}
             onRewindDraft={state.rewindDraftToEndplate}
             onSaveTemplate={() => void state.saveTemplateDraft()}
@@ -881,6 +842,10 @@ export default function App() {
               recentJobs={agent.recentJobs}
               onSelectJob={agent.selectJob}
               onClearJob={agent.clearJob}
+              onRetryJob={(job) => void agent.retryJob(job.id)}
+              onOpenReviewQueue={() => {
+                if (stateRef.current.subject) setDialog({ type: 'reviewQueue' });
+              }}
             />
           )}
         </div>

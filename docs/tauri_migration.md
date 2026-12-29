@@ -53,19 +53,23 @@ where applicable.
 | Endpoint | Purpose / key params |
 | --- | --- |
 | `/api/health` | `{ ok, version, data_root, data_root_error }`（数据目录不可访问时 `ok:false` 并给出错误） |
+| `/api/settings/scan?path=` | Read-only data-root scan (defaults to current root): never creates directories/`.anno`; returns `exists/is_dir/readable/writable`, subject/series/image counts and up to 50 subject summaries |
+| `/api/backup?subject=` | Read-only annotation health and backup list: `health.issues` reports `invalid_json`/`quarantined` without renaming files; `backups`/`last_backup` from `.anno/backups/*.zip` |
 | `/api/subjects` | Subjects with series summaries and image counts |
 | `/api/series?subject=` | Series list (`name`, `kind`, `count`, `first`, `last`) |
 | `/api/frames?subject=&series=&offset=&limit=&status=&repeat=` | Paged frame list + status (`none/partial/draft/confirmed`) and `drafts`/`ai_drafts` counts; with `repeat`, reads repeat-scoped statuses only |
 | `/api/context?subject=&series=&frame=&repeat=` | Image size, status, annotations/missing, templates, frame detail, `previous_frame`/`previous_annotations` (same repeat scope, for onion skin) |
-| `/api/image?subject=&series=&frame=&mode=display\|raw&invert=&enhance=&denoise=&temporal_window=&repeat=` | PNG display image or raw bytes (in-memory cache) |
+| `/api/image?subject=&series=&frame=&mode=display\|raw&invert=&enhance=&denoise=&temporal_window=&repeat=&max_size=` | PNG display image or raw bytes (in-memory cache); optional `max_size` 32–512 returns a downscaled thumbnail cached separately |
+| `/api/templates?subject=` | Read all template variants and active template per vertebra for a subject |
 | `/api/template_atlas?subject=&template_version=&template_source=` | Render template atlas image |
 | `/api/branches?subject=&series=` | Series action branches |
 | `/api/qc?subject=&series=&repeat=&limit=` | QC issues from `scan_subject_qc` (`limit` 1–5000, default 1000; repeat scope scans repeat frames only); response `{subject, count, total, truncated, issues}` |
 | `/api/export/summary?subject=` | Read-only preflight counts for frames/measurements/missing, confirmed vs draft and AI draft counts (primary annotations only) |
 | `/api/review/queue?subject=&repeat=&series=&kind=&limit=&offset=` | Pending draft queue; `subject` omitted = global across subjects (items carry `subject`), `repeat` requires `subject` and scans only that repeat; `kind` is `all` / `ai` / `manual` / `missing` and filters before pagination; `limit` 1–2000 default 500, `offset` >= 0; `counts` reflect the current subject/repeat + series filter; response has `items`, `offset`, `total`, `truncated` |
 | `/api/export?subject=&format=csv\|labelme\|branches\|all&confirmed_only=0\|1` | ZIP download (`Export`/`LabelMe`/branch files); `confirmed_only=1` excludes draft/AI records and skips frames with no confirmed records; `format=all` includes `summary.json`; LabelMe `imagePath` is relative POSIX path; `frame_index` falls back to 1-based series order |
+| `/api/export/qc-report?subject=` | Self-contained printable HTML QC report (frame/record stats, QC issues, repeatability summary, notes; always all records) |
 | `/api/repeats?subject=&series=&frame=` | Object-wide repeat IDs across all frames of the subject; `series` and `frame` remain required for compatibility but do not limit the list |
-| `/api/repeats/compare?subject=&series=&frame=&repeat=` | Frame comparison primary vs repeat; object-level repeat with no file on this frame compares as empty copy |
+| `/api/repeats/compare?subject=&series=&frame=&repeat=&allow_empty=0\|1` | Frame comparison primary vs repeat; object-level repeat with no file on this frame compares as empty copy; `allow_empty=1` also allows a valid repeat ID with no files yet (baseline comparison) |
 | `/api/repeats/aggregate?subject=` | Subject repeatability aggregate |
 | `/api/history?subject=` | Undo/redo availability and labels for the subject (sidecar session history); undo/redo return 409 if files changed externally since the snapshot |
 | `/api/agent/config` | Read built-in assistant config (never returns API key; `has_api_key`/`key_source` only) |
@@ -86,22 +90,27 @@ All `POST /api/*` requests must use `Content-Type: application/json`. Requests c
 | `/api/measurements/confirm` | Confirm listed `vertebrae` (or all current records) and save; only flips `review_state` and backfills empty derived `edge_score`, never changes geometry. |
 | `/api/measurements/delete` | Delete measurement/missing for a vertebra; 409 on confirmed record unless `overwrite_confirmed: true`. |
 | `/api/measurements/batch_apply` | Apply/carry next `count` frames with anchor interpolation; skips existing records; `all_templates: true` applies all active templates in one undoable mutation. |
+| `/api/measurements/batch_preview` | Read-only preview for batch apply (same body): returns per-frame planned levels and skipped reasons (`existing/confirmed/missing`), `total_planned/total_skipped` |
 | `/api/measurements/carry` | Copy missing vertebrae from previous frame as drafts. |
 | `/api/missing` | Save/update `MissingRecord` (full or direction-only; `position`/`direction`, `reason`, `note`, `review_state`; new records default confirmed for compatibility, but replacing/modifying confirmed measurement/missing requires `overwrite_confirmed: true`). |
 | `/api/missing/clear` | Clear missing record and restore measured status where applicable; clearing confirmed missing or confirmed measurement missing fields requires `overwrite_confirmed: true` (body bool). |
 | `/api/templates` | Create/update template variant from `contour` + `arc_indices` (`long_arc`, `sign`) on source image. |
+| `/api/templates/import` | Import template variants from `source_subject` into `subject` for selected `vertebrae`; `overwrite_existing` replaces same-source variants by default skip; recorded in undo history |
 | `/api/templates/delete` | Delete template variant by `source_image`. |
 | `/api/templates/select` | Activate template variant for subject (`template_version`, `template_source`). |
 | `/api/branches` | Create/update branch (`action`, `phase`, `start`, `end`, optional `index`). |
 | `/api/branches/delete` | Delete branch by `index`. |
 | `/api/repeats/delete` | Delete all files of a blind repeat ID across the subject; repeat IDs validated `[A-Za-z0-9._-]{1,64}`. |
 | `/api/settings/data_root` | Switch active data root (`data_root`); creates the directory if needed, persists it to `~/.lumbarlabel/settings.json`, updates the running sidecar, and returns `{ok, data_root}`. |
+| `/api/backup/create` | Create a zip backup of active annotation files under the subject's `.anno/backups/` (raw images untouched) |
+| `/api/backup/restore` | Restore `{subject, name}` from a backup; requires `overwrite_confirmed: true`, creates a safety backup and undo history entry |
 | `/api/history/undo` / `/api/history/redo` | Restore previous/next file snapshot; validates current files match expected snapshot, returns 409 on external modification and keeps history. |
 | `/api/agent/config` | Update built-in assistant config (never returns API key); changing `base_url` without a new `api_key` automatically clears the saved key. |
 | `/api/agent/test` | Test an OpenAI-compatible endpoint (`/models`); error strings redact API keys; base_url override different from saved endpoint never falls back to saved key. |
 | `/api/agent/test_capabilities` | Optional endpoint/model/key overrides; tests vision + tool calling with a tiny synthetic image; errors redacted; same no-fallback key rule. |
 | `/api/agent/jobs` | Create in-memory assistant job (`annotate_vertebra`, `annotate_frame`, `review`, `track_frames` with `frame_count`; repeat disables track_frames). |
-| `/api/agent/jobs/<id>/cancel` | Request cancellation; in-flight provider HTTP requests are interruptible via cancel event. |
+| `/api/agent/jobs/<id>/cancel` | Request cancellation; in-flight provider HTTP connections/sockets are closed promptly |
+| `/api/agent/jobs/<id>/retry` | Retry a terminal job (creates a new job with `retry_of`); 409 while still running, 404 if unknown |
 
 ## Conventions and safety
 
@@ -131,6 +140,10 @@ All `POST /api/*` requests must use `Content-Type: application/json`. Requests c
   back to primary annotations. Export summary and export ZIP scan primary annotations only.
 - Edge guidance (`guidance.suggest_translation`) is advisory (`applied: false`, read-only); applying
   a suggestion only adjusts the in-memory candidate and still requires explicit save/confirm.
+- Source images are never modified. Annotation backups live under the subject `.anno/backups/`
+  directory and contain only active annotation JSON; restore requires explicit `overwrite_confirmed: true`,
+  creates a safety backup first, and records an undo history entry. Health scans (`/api/backup`,
+  `/api/settings/scan`) are strictly read-only and never quarantine/rename files.
 - Built-in agent jobs reuse `core/mcp_ops` with their own safety wrapper: draft-only writes,
   confirmed protection, never overwrites existing human/non-LLM drafts, read-only tool allowlist
   for `review`, repeat/blind isolation (no `get_qc_issues`/`track_from_previous` in repeat),

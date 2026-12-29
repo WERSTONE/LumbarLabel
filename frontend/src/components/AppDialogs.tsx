@@ -3,8 +3,11 @@ import type { ReviewQueueItem } from '../api/types';
 import { confirmFrameMessage, frameDraftEntries, type DialogState } from '../dialogs';
 import type { AgentState } from '../hooks/useAgent';
 import type { AppState, ToastTone } from '../hooks/useAppState';
+import { summarizeTemplateImportResult } from '../lib/templateImport';
+import { BackupDialog } from './BackupDialog';
 import { BatchDialog } from './BatchDialog';
 import { BranchesDialog } from './BranchesDialog';
+import { CommandPalette, type CommandAction } from './CommandPalette';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ExportDialog } from './ExportDialog';
 import { MissingDialog } from './MissingDialog';
@@ -17,6 +20,7 @@ import {
 import { ReviewQueueDialog } from './ReviewQueueDialog';
 import { SettingsDialog } from './SettingsDialog';
 import { ShortcutsDialog } from './ShortcutsDialog';
+import { TemplateImportDialog } from './TemplateImportDialog';
 
 interface AppDialogsProps {
   dialog: DialogState;
@@ -27,6 +31,8 @@ interface AppDialogsProps {
   onReviewJump: (item: ReviewQueueItem) => void;
   onReviewChanged: (item: ReviewQueueItem) => void;
   onReviewNotify: (message: string, tone: ToastTone) => void;
+  onBackupChanged?: () => void;
+  buildCommands?: () => CommandAction[];
 }
 
 export function AppDialogs({
@@ -38,6 +44,8 @@ export function AppDialogs({
   onReviewJump,
   onReviewChanged,
   onReviewNotify,
+  onBackupChanged,
+  buildCommands,
 }: AppDialogsProps) {
   const dialogVertebra =
     dialog &&
@@ -161,6 +169,9 @@ export function AppDialogs({
         vertebra={dialog.vertebra}
         repeatId={state.activeRepeat}
         onClose={() => setDialog(null)}
+        onPreview={(count, allTemplates) =>
+          state.batchPreview(dialog.vertebra, count, allTemplates)
+        }
         onSubmit={(count, allTemplates) =>
           state.batchApply(dialog.vertebra, count, allTemplates)
         }
@@ -296,6 +307,39 @@ export function AppDialogs({
         subject={state.subject}
         onClose={() => setDialog(null)}
         onLoad={state.getRepeatAggregate}
+      />
+    ) : null}
+
+    {dialog?.type === 'templateImport' && state.subject ? (
+      <TemplateImportDialog
+        subject={state.subject}
+        subjects={state.subjects.map((item) => item.name)}
+        existingTemplates={state.context?.templates}
+        onClose={() => setDialog(null)}
+        onImported={(result) => {
+          const summary = summarizeTemplateImportResult(result);
+          stateRef.current.showToast(summary.message, summary.tone);
+          void stateRef.current.reloadFrame(true);
+        }}
+      />
+    ) : null}
+
+    {dialog?.type === 'backup' && state.subject ? (
+      <BackupDialog
+        subject={state.subject}
+        onClose={() => setDialog(null)}
+        onNotify={(message, tone) => stateRef.current.showToast(message, tone)}
+        onRestored={() => {
+          void stateRef.current.reloadFrame(true);
+          onBackupChanged?.();
+        }}
+      />
+    ) : null}
+
+    {dialog?.type === 'command' ? (
+      <CommandPalette
+        actions={buildCommands?.() ?? []}
+        onClose={() => setDialog(null)}
       />
     ) : null}
 

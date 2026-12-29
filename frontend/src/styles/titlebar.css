@@ -133,6 +133,10 @@
   position: relative;
 }
 
+.titlebar-backup-btn {
+  position: relative;
+}
+
 .titlebar-badge {
   position: absolute;
   top: 1px;
@@ -150,6 +154,11 @@
   font-variant-numeric: tabular-nums;
   box-shadow: 0 0 0 1.5px rgba(31, 31, 34, 0.95);
   pointer-events: none;
+}
+
+.titlebar-badge.titlebar-badge-alert {
+  background: var(--red);
+  color: #fff;
 }
 
 .titlebar-status {

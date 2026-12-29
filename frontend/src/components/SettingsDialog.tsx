@@ -7,6 +7,8 @@ import type {
   AgentConfigUpdate,
   AgentTestResult,
 } from '../api/types';
+import { useDataRootScan } from '../hooks/useDataRootScan';
+import { DataRootScanStatus } from './DataRootScanStatus';
 import { Dropdown } from './Dropdown';
 import { Icon } from './Icons';
 import { Modal } from './Modal';
@@ -118,6 +120,9 @@ export function SettingsDialog({
   const [copiedRoot, setCopiedRoot] = useState(false);
   const [copiedMcp, setCopiedMcp] = useState(false);
   const customValuesRef = useRef<{ baseUrl: string; model: string } | null>(null);
+  const { scanState, retryScan } = useDataRootScan(
+    dataRootError ? undefined : dataRootProp ?? dataRoot,
+  );
 
   useEffect(() => {
     if (config && !initialized) {
@@ -612,6 +617,16 @@ export function SettingsDialog({
               </button>
             ) : null}
           </div>
+          {!dataRootError && dataRoot ? (
+            <DataRootScanStatus
+              state={scanState}
+              onRetry={retryScan}
+              retryLabel="检查"
+              alwaysShowRetry
+              variant="settings"
+              className="settings-data-scan"
+            />
+          ) : null}
           {dataRootProblem ? (
             <span className="settings-key-notice" role="alert">
               {dataRootProblem}

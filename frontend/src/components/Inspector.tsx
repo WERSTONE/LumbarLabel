@@ -60,6 +60,7 @@ interface InspectorProps {
   onNewTemplate: () => void;
   onEditTemplate: () => void;
   onDeleteTemplate: () => void;
+  onImportTemplate?: () => void;
   onToggleDraftArc: () => void;
   onRewindDraft: () => void;
   onSaveTemplate: () => void;
@@ -251,6 +252,7 @@ export function Inspector({
   onNewTemplate,
   onEditTemplate,
   onDeleteTemplate,
+  onImportTemplate,
   onToggleDraftArc,
   onRewindDraft,
   onSaveTemplate,
@@ -680,6 +682,26 @@ export function Inspector({
                 </span>
               ) : (
                 <>
+                  {onImportTemplate ? (
+                    <button
+                      type="button"
+                      className="btn-icon-plain template-import-btn"
+                      disabled={
+                        templatesLocked || locked || Boolean(candidate) || Boolean(templateDraft)
+                      }
+                      title={
+                        templatesLocked
+                          ? '盲标模式下不可修改共享模板，请先退出盲标'
+                          : locked || candidate || templateDraft
+                            ? '请先完成或取消当前操作，再导入模板'
+                            : '从其他对象导入模板'
+                      }
+                      aria-label="导入模板"
+                      onClick={onImportTemplate}
+                    >
+                      <Icon name="download" size={14} />
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="btn-icon-plain"

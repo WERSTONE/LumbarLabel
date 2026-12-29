@@ -65,10 +65,16 @@ from .handlers_agent import (
     _agent_job_cancel_payload,
     _agent_job_create_payload,
     _agent_job_get_payload,
+    _agent_job_retry_payload,
     _agent_jobs_list_payload,
     _agent_test_capabilities_payload,
     _agent_test_payload,
     _agent_track_preflight_payload,
+)
+from .handlers_backup import (
+    _backup_create_payload,
+    _backup_restore_payload,
+    _backup_status_payload,
 )
 from .handlers_branches import (
     _branch_rows,
@@ -93,6 +99,7 @@ from .handlers_review import (
     _export_response,
     _export_summary_payload,
     _qc_payload,
+    _qc_report_response,
     _repeat_aggregate_payload,
     _repeat_compare_payload,
     _repeats_payload,
@@ -100,13 +107,17 @@ from .handlers_review import (
 )
 from .handlers_templates_batch import (
     _batch_apply_payload,
+    _batch_preview_payload,
     _carry_payload,
     _delete_template_payload,
+    _import_templates_payload,
     _save_template_payload,
+    _templates_get_payload,
 )
 from .handlers_workspace import (
     _context_payload,
     _data_root_payload,
+    _data_root_scan_payload,
     _frames_payload,
     _health_payload,
     _image_response,
@@ -450,6 +461,12 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/health":
             self._send_json(200, _health_payload(state))
             return
+        if path == "/api/settings/scan":
+            self._send_json(200, _data_root_scan_payload(state, query))
+            return
+        if path == "/api/backup":
+            self._send_json(200, _backup_status_payload(state, query))
+            return
         if path == "/api/subjects":
             self._send_json(200, _subjects_payload(state))
             return
@@ -477,6 +494,9 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
                 200, data, content_type, {"Cache-Control": "no-store"}
             )
             return
+        if path == "/api/templates":
+            self._send_json(200, _templates_get_payload(state, query))
+            return
         if path == "/api/branches":
             self._send_json(200, _branches_payload(state, query))
             return
@@ -488,6 +508,18 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/export/summary":
             self._send_json(200, _export_summary_payload(state, query))
+            return
+        if path == "/api/export/qc-report":
+            data, filename = _qc_report_response(state, query)
+            self._send_bytes(
+                200,
+                data,
+                "text/html; charset=utf-8",
+                {
+                    "Content-Disposition": _content_disposition(filename),
+                    "Cache-Control": "no-store",
+                },
+            )
             return
         if path == "/api/export":
             data, filename = _export_response(state, query)
@@ -553,6 +585,12 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/settings/data_root":
             self._send_json(200, _data_root_payload(state, body))
             return
+        if path == "/api/backup/create":
+            self._send_json(200, _backup_create_payload(state, body))
+            return
+        if path == "/api/backup/restore":
+            self._send_json(200, _backup_restore_payload(state, body))
+            return
         if path == "/api/resolve":
             self._send_json(200, _resolve_payload(state, body))
             return
@@ -571,6 +609,9 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/measurements/batch_apply":
             self._send_json(200, _batch_apply_payload(state, body))
             return
+        if path == "/api/measurements/batch_preview":
+            self._send_json(200, _batch_preview_payload(state, body))
+            return
         if path == "/api/measurements/carry":
             self._send_json(200, _carry_payload(state, body))
             return
@@ -582,6 +623,9 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/templates":
             self._send_json(200, _save_template_payload(state, body))
+            return
+        if path == "/api/templates/import":
+            self._send_json(200, _import_templates_payload(state, body))
             return
         if path == "/api/templates/delete":
             self._send_json(200, _delete_template_payload(state, body))
@@ -621,6 +665,11 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
         if cancel_match:
             job_id = unquote(cancel_match.group(1))
             self._send_json(200, _agent_job_cancel_payload(state, job_id))
+            return
+        retry_match = re.fullmatch(r"/api/agent/jobs/([^/]+)/retry", path)
+        if retry_match:
+            job_id = unquote(retry_match.group(1))
+            self._send_json(200, _agent_job_retry_payload(state, job_id))
             return
         raise ApiError(404, "not found", f"unknown API endpoint: {path}")
 

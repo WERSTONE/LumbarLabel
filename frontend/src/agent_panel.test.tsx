@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentPanel } from './components/AgentPanel';
 import type { AgentConfig, AgentJobSnapshot } from './api/types';
-import { click, findButton, flush, render } from './test_utils';
+import { click, findButton, findButtonContaining, flush, render } from './test_utils';
 
 const config: AgentConfig = {
   enabled: true,
@@ -139,4 +139,112 @@ describe('AgentPanel partial/recent/preflight states', () => {
     expect(start?.disabled).toBe(true);
     unmount();
   });
+  it('shows retry for failed jobs and invokes onRetryJob', () => {
+    const job = makeJob({ status: 'failed', error: '请求失败' });
+    const onRetryJob = vi.fn();
+    const { unmount } = render(
+      <AgentPanel {...panelProps({ job, recentJobs: [job], onRetryJob })} />,
+    );
+    const retry = findButton('重试任务');
+    expect(retry).not.toBeNull();
+    expect(retry?.disabled).toBe(false);
+    expect(findButtonContaining('前往待复核队列')).toBeNull();
+    click(retry);
+    expect(onRetryJob).toHaveBeenCalledWith(job);
+    unmount();
+  });
+
+  it('offers continue-remaining and review-queue actions for partial track runs', () => {
+    const job = makeJob({
+      status: 'partial',
+      task: 'track_frames',
+      frame_count: 2,
+      target_frames: ['f1.jpg', 'f2.jpg'],
+      result: {
+        drafts: [{ vertebra: 'L3', frame: 'f1.jpg', series: 'high' }],
+        missing: [{ vertebra: 'L4', frame: 'f2.jpg', reason: 'occluded' }],
+        warnings: [],
+        message: '',
+        usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+        history_recorded: true,
+        history_label: '再次运行',
+        frames: [],
+      },
+    });
+    const onRetryJob = vi.fn();
+    const onOpenReviewQueue = vi.fn();
+    const { unmount } = render(
+      <AgentPanel
+        {...panelProps({
+          job,
+          recentJobs: [job],
+          canUndoJob: true,
+          onRetryJob,
+          onOpenReviewQueue,
+        })}
+      />,
+    );
+    const retry = findButton('继续剩余帧');
+    expect(retry).not.toBeNull();
+    expect(retry?.getAttribute('title')).toContain('已完成帧会跳过');
+    click(retry);
+    expect(onRetryJob).toHaveBeenCalledWith(job);
+
+    const review = findButton('前往待复核队列（2）');
+    expect(review).not.toBeNull();
+    click(review);
+    expect(onOpenReviewQueue).toHaveBeenCalledTimes(1);
+    expect(findButton('撤销本次运行')).not.toBeNull();
+    unmount();
+  });
+
+  it('hides retry and review-queue actions while running and without callbacks', () => {
+    const runningJob = makeJob({
+      status: 'running',
+      result: {
+        drafts: [{ vertebra: 'L3', frame: 'f1.jpg', series: 'high' }],
+        missing: [],
+        warnings: [],
+        message: '',
+        usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+        history_recorded: false,
+        history_label: null,
+      },
+    });
+    const first = render(
+      <AgentPanel
+        {...panelProps({
+          job: runningJob,
+          recentJobs: [],
+          onRetryJob: vi.fn(),
+          onOpenReviewQueue: vi.fn(),
+        })}
+      />,
+    );
+    expect(findButtonContaining('重试任务')).toBeNull();
+    expect(findButtonContaining('继续剩余帧')).toBeNull();
+    expect(findButtonContaining('前往待复核队列')).toBeNull();
+    first.unmount();
+
+    const failed = makeJob({
+      status: 'failed',
+      error: '请求失败',
+      result: {
+        drafts: [{ vertebra: 'L3', frame: 'f1.jpg', series: 'high' }],
+        missing: [],
+        warnings: [],
+        message: '',
+        usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+        history_recorded: false,
+        history_label: null,
+      },
+    });
+    const second = render(
+      <AgentPanel {...panelProps({ job: failed, recentJobs: [failed] })} />,
+    );
+    expect(findButtonContaining('重试任务')).toBeNull();
+    expect(findButtonContaining('前往待复核队列')).toBeNull();
+    second.unmount();
+  });
+
 });

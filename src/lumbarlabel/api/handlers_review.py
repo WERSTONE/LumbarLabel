@@ -1,6 +1,8 @@
 """QC, review queue, export and repeatability read/delete endpoints."""
 from __future__ import annotations
 
+from datetime import datetime
+import html
 import io
 from pathlib import Path
 import shutil
@@ -250,11 +252,7 @@ def _review_queue_payload(
     }
 
 
-def _export_summary_payload(
-    state: ApiState, query: dict[str, list[str]]
-) -> dict[str, Any]:
-    subject = _query_value(query, "subject", required=True)
-    root = mcp_ops.resolve_subject(subject, state.data_root)
+def _export_summary_for_root(root: Path) -> dict[str, Any]:
     session = Session(root)
     frame_counts = {
         "total": 0,
@@ -324,6 +322,254 @@ def _export_summary_payload(
             measurement_counts["ai_drafts"] + missing_counts["ai_drafts"]
         ),
     }
+
+
+def _export_summary_payload(
+    state: ApiState, query: dict[str, list[str]]
+) -> dict[str, Any]:
+    subject = _query_value(query, "subject", required=True)
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    return _export_summary_for_root(root)
+
+
+def _collect_report_notes(root: Path) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    session = Session(root)
+    for series in scan_subject(root):
+        for image in series.images:
+            if not session.store.is_annotated(image):
+                continue
+            frame = session.store.load_frame(image)
+            for vertebra, record in frame.missing.items():
+                note = str(record.note or "").strip()
+                if note:
+                    rows.append(
+                        {
+                            "series": series.name,
+                            "frame": image.name,
+                            "vertebra": vertebra,
+                            "kind": "缺失记录",
+                            "review_state": record.review_state,
+                            "note": note,
+                        }
+                    )
+            for vertebra, measurement in frame.vertebrae.items():
+                note = str(measurement.missing_note or "").strip()
+                if note:
+                    rows.append(
+                        {
+                            "series": series.name,
+                            "frame": image.name,
+                            "vertebra": vertebra,
+                            "kind": "测量备注",
+                            "review_state": measurement.review_state,
+                            "note": note,
+                        }
+                    )
+    return rows
+
+
+def _qc_report_number(value: Any, digits: int = 2) -> str:
+    if value is None:
+        return "—"
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return html.escape(str(value), quote=True)
+    if not (number == number and abs(number) != float("inf")):
+        return html.escape(str(value), quote=True)
+    return f"{number:.{digits}f}"
+
+
+def _qc_report_response(
+    state: ApiState, query: dict[str, list[str]]
+) -> tuple[bytes, str]:
+    subject = _query_value(query, "subject", required=True)
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    summary = _export_summary_for_root(root)
+    issues = scan_subject_qc(root)
+    repeatability = aggregate_repeatability(root)
+    notes = _collect_report_notes(root)
+    generated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    def esc(value: Any) -> str:
+        return html.escape("" if value is None else str(value), quote=True)
+
+    frames = summary["frames"]
+    measurements = summary["measurements"]
+    missing = summary["missing"]
+    kind_counts: dict[str, int] = {}
+    for issue in issues:
+        kind_counts[issue.kind] = kind_counts.get(issue.kind, 0) + 1
+
+    kind_items = "".join(
+        f"<span class=\"badge\">{esc(kind)}: {count}</span>"
+        for kind, count in sorted(kind_counts.items())
+    ) or "<span class=\"muted\">无</span>"
+    qc_rows = "".join(
+        "<tr>"
+        f"<td>{esc(issue.series)}</td>"
+        f"<td>{esc(issue.frame)}</td>"
+        f"<td>{esc(issue.vertebra)}</td>"
+        f"<td>{esc(issue.kind)}</td>"
+        f"<td class=\"num\">{_qc_report_number(issue.value, 2)}</td>"
+        f"<td>{esc(issue.reference)}</td>"
+        f"<td>{esc(issue.message)}</td>"
+        "</tr>"
+        for issue in issues
+    )
+    if qc_rows:
+        qc_table = (
+            "<table><thead><tr>"
+            "<th>序列</th><th>帧</th><th>椎体</th><th>类型</th>"
+            "<th>值</th><th>参考</th><th>说明</th>"
+            "</tr></thead>"
+            f"<tbody>{qc_rows}</tbody></table>"
+        )
+    else:
+        qc_table = "<p class=\"muted\">未发现可疑记录。</p>"
+
+    repeat_summary = repeatability["summary"]
+    by_vertebra = repeatability["by_vertebra"]
+    repeat_summary_rows = "".join(
+        f"<tr><th>{esc(label)}</th><td>{esc(value)}</td></tr>"
+        for label, value in [
+            ("涉及帧数", repeat_summary["frames"]),
+            ("盲标副本数", repeat_summary["repeats"]),
+            ("可比对配对数", repeat_summary["pairs"]),
+            ("重复中缺失", repeat_summary["missing_in_repeat"]),
+            ("主标注中缺失", repeat_summary["missing_in_primary"]),
+            ("方向符号不符", repeat_summary["sign_mismatch"]),
+            ("距离均值 (px)", _qc_report_number(repeat_summary["distance"]["mean"])),
+            ("距离最大 (px)", _qc_report_number(repeat_summary["distance"]["max"])),
+            ("角度差均值 (°)", _qc_report_number(repeat_summary["angle"]["mean"])),
+            ("角度差最大 (°)", _qc_report_number(repeat_summary["angle"]["max"])),
+            ("面积比均值", _qc_report_number(repeat_summary["area_ratio"]["mean"], 3)),
+        ]
+    )
+    vertebra_rows = "".join(
+        "<tr>"
+        f"<td>{esc(vertebra)}</td>"
+        f"<td class=\"num\">{esc(by_vertebra.get(vertebra, {}).get('pairs', 0))}</td>"
+        f"<td class=\"num\">{esc(by_vertebra.get(vertebra, {}).get('sign_mismatch', 0))}</td>"
+        f"<td class=\"num\">{_qc_report_number(by_vertebra.get(vertebra, {}).get('distance', {}).get('mean'))}</td>"
+        f"<td class=\"num\">{_qc_report_number(by_vertebra.get(vertebra, {}).get('distance', {}).get('std'))}</td>"
+        f"<td class=\"num\">{_qc_report_number(by_vertebra.get(vertebra, {}).get('angle', {}).get('mean'))}</td>"
+        f"<td class=\"num\">{_qc_report_number(by_vertebra.get(vertebra, {}).get('angle', {}).get('max'))}</td>"
+        f"<td class=\"num\">{_qc_report_number(by_vertebra.get(vertebra, {}).get('area_ratio', {}).get('mean'), 3)}</td>"
+        "</tr>"
+        for vertebra in VERTEBRAE
+    )
+
+    note_rows = "".join(
+        "<tr>"
+        f"<td>{esc(row['series'])}</td>"
+        f"<td>{esc(row['frame'])}</td>"
+        f"<td>{esc(row['vertebra'])}</td>"
+        f"<td>{esc(row['kind'])}</td>"
+        f"<td>{esc(row['review_state'])}</td>"
+        f"<td>{esc(row['note'])}</td>"
+        "</tr>"
+        for row in notes
+    )
+    notes_section = ""
+    if notes:
+        notes_section = (
+            "<section class=\"card\"><h2>备注记录</h2>"
+            "<table><thead><tr>"
+            "<th>序列</th><th>帧</th><th>椎体</th><th>类型</th>"
+            "<th>状态</th><th>备注</th>"
+            "</tr></thead>"
+            f"<tbody>{note_rows}</tbody></table></section>"
+        )
+
+    title = f"LumbarLabel 质控报告 · {root.name}"
+    html_text = f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{esc(title)}</title>
+<style>
+:root {{ color-scheme: light; }}
+* {{ box-sizing: border-box; }}
+body {{
+  margin: 0; padding: 28px; background: #f8fafc; color: #1f2937;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  line-height: 1.55;
+}}
+main {{ max-width: 1120px; margin: 0 auto; }}
+header {{ margin-bottom: 20px; }}
+h1 {{ font-size: 24px; margin: 0 0 10px; color: #0f172a; }}
+h2 {{ font-size: 17px; margin: 0 0 12px; color: #0f172a; }}
+.meta {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 20px; color: #475569; font-size: 13px; }}
+.card {{ background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px 20px; margin: 16px 0; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }}
+.stats {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 14px; }}
+.stat {{ border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }}
+.stat .label {{ font-size: 12px; color: #64748b; }}
+.stat .value {{ font-size: 20px; font-weight: 650; color: #0f172a; }}
+table {{ width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }}
+th, td {{ border: 1px solid #e2e8f0; padding: 7px 9px; text-align: left; vertical-align: top; }}
+th {{ background: #f1f5f9; font-weight: 600; }}
+tbody tr:nth-child(even) {{ background: #f8fafc; }}
+.num {{ text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }}
+.badges {{ display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 10px; }}
+.badge {{ display: inline-block; padding: 3px 9px; border-radius: 999px; background: #eef2ff; color: #3730a3; font-size: 12px; }}
+.muted {{ color: #64748b; }}
+.footnote {{ color: #64748b; font-size: 12px; margin-top: 18px; }}
+@media print {{
+  body {{ background: #fff; padding: 0; }}
+  main {{ max-width: none; }}
+  .card {{ box-shadow: none; break-inside: avoid; }}
+}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>{esc(title)}</h1>
+<div class="meta">
+<span>生成时间：{esc(generated_at)}</span>
+<span>数据根：{esc(state.data_root)}</span>
+<span>对象：{esc(root.name)}</span>
+</div>
+</header>
+<section class="card">
+<h2>帧统计</h2>
+<div class="stats">
+<div class="stat"><div class="label">总帧数</div><div class="value">{frames['total']}</div></div>
+<div class="stat"><div class="label">已确认</div><div class="value">{frames['confirmed']}</div></div>
+<div class="stat"><div class="label">部分标注</div><div class="value">{frames['partial']}</div></div>
+<div class="stat"><div class="label">草稿</div><div class="value">{frames['draft']}</div></div>
+<div class="stat"><div class="label">未标注</div><div class="value">{frames['none']}</div></div>
+<div class="stat"><div class="label">含 AI 草稿帧</div><div class="value">{frames['with_ai_drafts']}</div></div>
+</div>
+<table><thead><tr><th>记录类型</th><th>总数</th><th>已确认</th><th>草稿</th><th>AI 草稿</th></tr></thead>
+<tbody>
+<tr><td>测量</td><td class="num">{measurements['total']}</td><td class="num">{measurements['confirmed']}</td><td class="num">{measurements['draft']}</td><td class="num">{measurements['ai_drafts']}</td></tr>
+<tr><td>缺失记录</td><td class="num">{missing['total']}</td><td class="num">{missing['confirmed']}</td><td class="num">{missing['draft']}</td><td class="num">{missing['ai_drafts']}</td></tr>
+</tbody></table>
+</section>
+<section class="card">
+<h2>QC 可疑记录</h2>
+<p>共 {len(issues)} 条可疑记录。</p>
+<div class="badges">按类型：{kind_items}</div>
+{qc_table}
+</section>
+<section class="card">
+<h2>盲标重复性</h2>
+<table><tbody>{repeat_summary_rows}</tbody></table>
+<h2 style="margin-top:18px">按椎体汇总</h2>
+<table><thead><tr><th>椎体</th><th>配对数</th><th>符号不符</th><th>距离均值 (px)</th><th>距离标准差</th><th>角度差均值 (°)</th><th>角度差最大 (°)</th><th>面积比均值</th></tr></thead>
+<tbody>{vertebra_rows}</tbody></table>
+</section>
+{notes_section}
+<p class="footnote">说明：本报告仅统计主标注（frames）的帧与记录状态、QC 可疑记录及盲标重复性对比；不包含盲标副本写入导出，也不会修改任何标注或影像文件。</p>
+</main>
+</body>
+</html>
+"""
+    return html_text.encode("utf-8"), f"{root.name}_qc_report.html"
 
 
 def _export_response(
@@ -403,13 +649,19 @@ def _repeat_compare_payload(
         _query_value(query, "repeat", required=True),
         "query parameter 'repeat'",
     )
-    assert repeat is not None
+    if not repeat:
+        raise ApiError(
+            400,
+            "query parameter 'repeat' must not be empty",
+            "repeat id is empty after normalization",
+        )
+    allow_empty = bool(_query_bool(query, "allow_empty", default=False))
     root = mcp_ops.resolve_subject(subject, state.data_root)
     entry = mcp_ops._resolve_series(root, series)
     image_path = mcp_ops._resolve_frame(entry, frame)
     session = Session(root)
     subject_repeat_ids = session.store.list_subject_repeats()
-    if repeat not in subject_repeat_ids:
+    if repeat not in subject_repeat_ids and not allow_empty:
         raise ApiError(
             404,
             f"repeat not found: {repeat}",

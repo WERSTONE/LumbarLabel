@@ -12,6 +12,71 @@ export interface HealthResponse {
   data_root_error?: string | null;
 }
 
+export interface DataRootScanSeries {
+  name: string;
+  kind: string;
+  count: number;
+}
+
+export interface DataRootScanSubject {
+  name: string;
+  series_count: number;
+  image_count: number;
+  series: DataRootScanSeries[];
+}
+
+export interface DataRootScanResponse {
+  path: string;
+  exists: boolean;
+  is_dir: boolean;
+  readable: boolean;
+  writable: boolean;
+  subject_count: number;
+  series_count: number;
+  total_images: number;
+  subjects: DataRootScanSubject[];
+  error: string | null;
+}
+
+export interface BackupHealthIssue {
+  kind: string;
+  path: string;
+  detail: string;
+}
+
+export interface BackupInfo {
+  name: string;
+  created_at: string;
+  size_bytes: number;
+}
+
+export interface BackupStatusResponse {
+  subject: string;
+  health: {
+    ok: boolean;
+    issue_count: number;
+    issues: BackupHealthIssue[];
+    truncated: boolean;
+  };
+  backups: BackupInfo[];
+  last_backup: string | null;
+}
+
+export interface BackupCreateResponse {
+  ok: boolean;
+  subject: string;
+  backup: BackupInfo & { files_count: number };
+}
+
+export interface BackupRestoreResponse {
+  ok: boolean;
+  subject: string;
+  restored_from: string;
+  restored_files: number;
+  safety_backup: string | null;
+  history?: HistoryState;
+}
+
 export interface SeriesInfo {
   name: string;
   kind?: string;

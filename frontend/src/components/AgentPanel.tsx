@@ -49,6 +49,8 @@ interface AgentPanelProps {
   recentJobs: AgentJobSnapshot[];
   onSelectJob: (job: AgentJobSnapshot) => void;
   onClearJob: () => void;
+  onRetryJob?: (job: AgentJobSnapshot) => void;
+  onOpenReviewQueue?: () => void;
 }
 
 const TRACK_COUNT_OPTIONS = [
@@ -132,14 +134,22 @@ function JobView({
   job,
   currentSubject,
   canUndoJob,
+  starting,
+  busy,
   onJump,
   onUndoJob,
+  onRetryJob,
+  onOpenReviewQueue,
 }: {
   job: AgentJobSnapshot;
   currentSubject: string | null;
   canUndoJob: boolean;
+  starting: boolean;
+  busy: boolean;
   onJump: (job: AgentJobSnapshot, vertebra: Vertebra, frame?: string) => void;
   onUndoJob: () => void;
+  onRetryJob?: (job: AgentJobSnapshot) => void;
+  onOpenReviewQueue?: () => void;
 }) {
   const running = isRunning(job);
   const status = effectiveAgentStatus(job);
@@ -153,6 +163,14 @@ function JobView({
   const showMessage =
     job.task === 'review' || (!counts && Boolean(result.message));
   const terminal = !running;
+  const retryable =
+    terminal &&
+    (status === 'failed' || status === 'cancelled' || status === 'partial');
+  const showRetry = retryable && Boolean(onRetryJob);
+  const showReviewQueue =
+    terminal && counts > 0 && Boolean(onOpenReviewQueue);
+  const showUndo = terminal && result.history_recorded && canUndoJob;
+  const showActions = showRetry || showReviewQueue || showUndo;
 
   const renderDraftRow = (draft: AgentDraft, showFrame: boolean) => {
     const level = draft.vertebra as Vertebra;
@@ -362,15 +380,45 @@ function JobView({
         </div>
       ) : null}
 
-      {terminal && result.history_recorded && canUndoJob ? (
-        <button
-          type="button"
-          className="btn btn-sm agent-undo-btn"
-          onClick={onUndoJob}
-        >
-          <Icon name="undo" size={13} />
-          撤销本次运行
-        </button>
+      {showActions ? (
+        <div className="agent-result-actions">
+          {showRetry ? (
+            <button
+              type="button"
+              className="btn btn-sm agent-retry-btn"
+              disabled={busy || starting || !onRetryJob}
+              title={
+                isTrack
+                  ? '继续剩余帧（已完成帧会跳过）'
+                  : '重新运行此任务'
+              }
+              onClick={() => onRetryJob?.(job)}
+            >
+              <Icon name="refresh" size={13} />
+              {isTrack ? '继续剩余帧' : '重试任务'}
+            </button>
+          ) : null}
+          {showReviewQueue ? (
+            <button
+              type="button"
+              className="btn btn-sm agent-review-btn"
+              onClick={onOpenReviewQueue}
+            >
+              <Icon name="inbox" size={13} />
+              前往待复核队列（{counts}）
+            </button>
+          ) : null}
+          {showUndo ? (
+            <button
+              type="button"
+              className="btn btn-sm agent-undo-btn"
+              onClick={onUndoJob}
+            >
+              <Icon name="undo" size={13} />
+              撤销本次运行
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </section>
   );
@@ -402,6 +450,8 @@ export function AgentPanel({
   recentJobs,
   onSelectJob,
   onClearJob,
+  onRetryJob,
+  onOpenReviewQueue,
 }: AgentPanelProps) {
   const [task, setTask] = useState<AgentTask>('annotate_vertebra');
   const [trackCount, setTrackCount] = useState('3');
@@ -646,8 +696,12 @@ export function AgentPanel({
               job={job}
               currentSubject={subject}
               canUndoJob={canUndoJob}
+              starting={starting}
+              busy={running || Boolean(foreignActive)}
               onJump={onJump}
               onUndoJob={onUndoJob}
+              onRetryJob={onRetryJob}
+              onOpenReviewQueue={onOpenReviewQueue}
             />
           ) : null}
         </div>
@@ -789,8 +843,12 @@ export function AgentPanel({
             job={job}
             currentSubject={subject}
             canUndoJob={canUndoJob}
+            starting={starting}
+            busy={running || Boolean(foreignActive)}
             onJump={onJump}
             onUndoJob={onUndoJob}
+            onRetryJob={onRetryJob}
+            onOpenReviewQueue={onOpenReviewQueue}
           />
         ) : (
           <div className="agent-idle">

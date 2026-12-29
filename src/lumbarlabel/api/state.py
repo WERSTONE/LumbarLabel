@@ -12,6 +12,7 @@ from ..core.app_settings import write_data_root_setting
 from .history import _FileSnapshot, _HistoryState, _record_history
 
 IMAGE_CACHE_SIZE = 48
+THUMBNAIL_CACHE_SIZE = 128
 
 
 class ApiState:
@@ -47,6 +48,7 @@ class ApiState:
         self._history_lock = threading.Lock()
         self._histories: dict[str, _HistoryState] = {}
         self._image_cache: OrderedDict[tuple[Any, ...], bytes] = OrderedDict()
+        self._thumbnail_cache: OrderedDict[tuple[Any, ...], bytes] = OrderedDict()
 
 
     def set_data_root(self, value: str | Path) -> Path:
@@ -68,6 +70,7 @@ class ApiState:
             self.agent_manager.data_root = root
             with self._cache_lock:
                 self._image_cache.clear()
+                self._thumbnail_cache.clear()
         return root
 
     def history_for(self, root: Path) -> _HistoryState:
@@ -89,16 +92,31 @@ class ApiState:
         if snapshots:
             _record_history(self, root, label, snapshots)
 
-    def cache_get(self, key: tuple[Any, ...]) -> bytes | None:
+    def _cache_for(
+        self, kind: str = "image"
+    ) -> tuple[OrderedDict[tuple[Any, ...], bytes], int]:
+        if kind == "thumbnail":
+            return self._thumbnail_cache, THUMBNAIL_CACHE_SIZE
+        if kind == "image":
+            return self._image_cache, IMAGE_CACHE_SIZE
+        raise ValueError(f"unknown cache kind: {kind!r}")
+
+    def cache_get(
+        self, key: tuple[Any, ...], *, kind: str = "image"
+    ) -> bytes | None:
         with self._cache_lock:
-            value = self._image_cache.get(key)
+            cache, _limit = self._cache_for(kind)
+            value = cache.get(key)
             if value is not None:
-                self._image_cache.move_to_end(key)
+                cache.move_to_end(key)
             return value
 
-    def cache_put(self, key: tuple[Any, ...], value: bytes) -> None:
+    def cache_put(
+        self, key: tuple[Any, ...], value: bytes, *, kind: str = "image"
+    ) -> None:
         with self._cache_lock:
-            self._image_cache[key] = value
-            self._image_cache.move_to_end(key)
-            while len(self._image_cache) > IMAGE_CACHE_SIZE:
-                self._image_cache.popitem(last=False)
+            cache, limit = self._cache_for(kind)
+            cache[key] = value
+            cache.move_to_end(key)
+            while len(cache) > limit:
+                cache.popitem(last=False)

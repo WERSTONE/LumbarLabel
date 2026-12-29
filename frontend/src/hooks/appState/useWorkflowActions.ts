@@ -15,11 +15,13 @@ import {
   fetchRepeatCompare,
   fetchRepeats,
   fetchSeries,
+  previewBatchApply,
   safeErrorMessage,
   saveBranch as saveBranchApi,
 } from '../../api/client';
 import {
   VERTEBRAE,
+  type BatchPreviewResponse,
   type BranchRecord,
   type ExportFormat,
   type ExportSummary,
@@ -395,6 +397,39 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
     [beginBusy, endBusy, loadContextFor, showToast],
   );
 
+  const batchPreview = useCallback(
+    async (
+      level: Vertebra,
+      count: number,
+      allTemplates = false,
+    ): Promise<BatchPreviewResponse> => {
+      const subjectName = subjectRef.current;
+      const seriesName = seriesRef.current;
+      const frameName = frameRef.current;
+      if (!subjectName || !seriesName || !frameName) {
+        throw new Error('没有可用的当前帧。');
+      }
+      const rounded = Math.trunc(count);
+      if (!Number.isFinite(rounded) || rounded < 1 || rounded > 50) {
+        throw new Error('后续帧数需在 1–50 之间。');
+      }
+      try {
+        return await previewBatchApply({
+          subject: subjectName,
+          series: seriesName,
+          frame: frameName,
+          vertebra: level,
+          count: rounded,
+          repeat: activeRepeatRef.current ?? undefined,
+          all_templates: allTemplates,
+        });
+      } catch (error) {
+        throw new Error(safeErrorMessage(error));
+      }
+    },
+    [],
+  );
+
   const carryPrevious = useCallback(async (): Promise<string | null> => {
     if (candidateRef.current || templateDraftRef.current) {
       return '请先完成或取消当前操作，再沿用上一帧。';
@@ -765,6 +800,7 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
     getRepeatCompare,
     getRepeatAggregate,
     batchApply,
+    batchPreview,
     carryPrevious,
     deleteRepeat: deleteRepeatCopy,
     refreshBranches,

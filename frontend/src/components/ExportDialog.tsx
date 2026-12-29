@@ -42,6 +42,13 @@ const FORMATS: Array<{
     description: '包含测量 CSV、LabelMe、动作分支与汇总报告（summary.json）。',
     action: '下载全部 ZIP',
   },
+  {
+    format: 'qc_report',
+    title: '质控报告 (HTML)',
+    description:
+      '导出帧/记录统计、可疑帧 QC 列表与盲标重复性汇总（HTML，可打印；不应用“仅导出已确认记录”过滤）。',
+    action: '下载质控报告',
+  },
 ];
 
 export function ExportDialog({
@@ -187,6 +194,11 @@ export function ExportDialog({
           <span className="settings-switch-thumb" />
         </button>
       </div>
+      {confirmedOnly ? (
+        <div className="export-toggle-note">
+          “仅导出已确认记录”不作用于质控报告：质控报告始终基于全部记录（含草稿）生成。
+        </div>
+      ) : null}
 
       <div className="export-list">
         {FORMATS.map((item) => (

@@ -442,8 +442,22 @@
   font-size: 11px;
 }
 
-.agent-undo-btn {
-  align-self: flex-start;
+.agent-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agent-result-actions .btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.agent-result-actions .agent-undo-btn {
+  align-self: auto;
 }
 
 .agent-recent {

@@ -35,7 +35,8 @@ export type IconName =
   | 'lock'
   | 'sparkles'
   | 'settings'
-  | 'stop';
+  | 'stop'
+  | 'archive';
 
 const PATHS: Record<IconName, ReactNode> = {
   search: (
@@ -220,6 +221,12 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   stop: <rect x="4" y="4" width="8" height="8" rx="1.6" fill="currentColor" stroke="none" />,
+  archive: (
+    <>
+      <path d="M2.2 5.2h11.6v7.6a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1V5.2Z" />
+      <path d="M1.8 2.2h12.4v3H1.8zM6.4 8h3.2" />
+    </>
+  ),
 };
 
 export function Icon({

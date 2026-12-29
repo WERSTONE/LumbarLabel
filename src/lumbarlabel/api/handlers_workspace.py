@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import os
 from pathlib import Path
 import tempfile
 from typing import Any
@@ -11,6 +12,7 @@ from PIL import Image
 from .. import __version__
 from ..core import imaging, mcp_ops
 from ..core.models import VERTEBRAE, frame_status
+from ..core.store import scan_subject
 from .common import (
     ApiError,
     _body_required_str,
@@ -28,6 +30,112 @@ from .frame_store import (
     _templates_payload,
 )
 from .history import _history_summary
+
+def _data_root_scan_payload(
+    state: ApiState, query: dict[str, list[str]]
+) -> dict[str, Any]:
+    raw_path = _query_value(query, "path", required=False, default=None)
+    if raw_path is not None and str(raw_path).strip():
+        raw_target = Path(str(raw_path).strip()).expanduser()
+        try:
+            path = raw_target.resolve()
+        except (OSError, RuntimeError, ValueError):
+            path = raw_target
+    else:
+        path = state.data_root
+
+    payload: dict[str, Any] = {
+        "path": str(path),
+        "exists": False,
+        "is_dir": False,
+        "readable": False,
+        "writable": False,
+        "subject_count": 0,
+        "series_count": 0,
+        "total_images": 0,
+        "subjects": [],
+        "error": None,
+    }
+    try:
+        exists = path.exists()
+    except OSError:
+        exists = False
+    payload["exists"] = bool(exists)
+    if not exists:
+        payload["error"] = f"路径不存在：{path}"
+        return payload
+    try:
+        is_dir = path.is_dir()
+    except OSError:
+        is_dir = False
+    payload["is_dir"] = bool(is_dir)
+    if not is_dir:
+        payload["error"] = f"路径不是目录：{path}"
+        return payload
+    try:
+        payload["writable"] = bool(os.access(path, os.W_OK))
+    except OSError:
+        payload["writable"] = False
+    # Pure read-only listing; no mkdir/write happens anywhere in this scan.
+    try:
+        with os.scandir(path) as iterator:
+            entries = sorted(iterator, key=lambda entry: entry.name)
+    except OSError as exc:
+        payload["readable"] = False
+        payload["error"] = f"无法读取目录：{exc}"
+        return payload
+    payload["readable"] = True
+    try:
+        resolved_root = path.resolve()
+    except OSError:
+        resolved_root = path
+    subjects: list[dict[str, Any]] = []
+    subject_count = 0
+    series_count = 0
+    total_images = 0
+    for entry in entries:
+        name = entry.name
+        if name.startswith("."):
+            continue
+        try:
+            if not entry.is_dir():
+                continue
+            child = path / name
+            resolved_child = child.resolve()
+        except OSError:
+            continue
+        # Never count symlinks/junctions that point outside this root.
+        if resolved_child.parent != resolved_root:
+            continue
+        try:
+            series = scan_subject(child)
+        except OSError:
+            continue
+        if not series:
+            continue
+        subject_series = [
+            {"name": item.name, "kind": item.kind, "count": item.count}
+            for item in series
+        ]
+        image_count = sum(int(item["count"]) for item in subject_series)
+        subject_count += 1
+        series_count += len(subject_series)
+        total_images += image_count
+        if len(subjects) < 50:
+            subjects.append(
+                {
+                    "name": name,
+                    "series_count": len(subject_series),
+                    "image_count": image_count,
+                    "series": subject_series,
+                }
+            )
+    payload["subject_count"] = subject_count
+    payload["series_count"] = series_count
+    payload["total_images"] = total_images
+    payload["subjects"] = subjects
+    return payload
+
 
 def _health_payload(state: ApiState) -> dict[str, Any]:
     return {
@@ -183,6 +291,15 @@ def _image_response(state: ApiState, query: dict[str, list[str]]) -> tuple[bytes
             f"invalid mode: {mode!r}",
             "available: display, raw",
         )
+    max_size = _query_int(query, "max_size", default=None)
+    if max_size is not None:
+        max_size = int(max_size)
+        if max_size < 32 or max_size > 512:
+            raise ApiError(
+                400,
+                "query parameter 'max_size' must be between 32 and 512",
+                f"got max_size={max_size}",
+            )
     # Repeat selection does not change the source image; accept/validate the
     # parameter so clients can use one shared query builder.
     _parse_repeat(_query_value(query, "repeat", required=False, default=None))
@@ -207,6 +324,7 @@ def _image_response(state: ApiState, query: dict[str, list[str]]) -> tuple[bytes
         bool(enhance),
         bool(denoise),
         temporal_window,
+        max_size,
     ]
     if temporal_window > 0:
         start = max(0, index - temporal_window)
@@ -218,7 +336,8 @@ def _image_response(state: ApiState, query: dict[str, list[str]]) -> tuple[bytes
             )
         )
     cache_key = tuple(key_parts)
-    cached = state.cache_get(cache_key)
+    cache_kind = "thumbnail" if max_size is not None else "image"
+    cached = state.cache_get(cache_key, kind=cache_kind)
     if cached is not None:
         return cached, "image/png"
 
@@ -234,10 +353,13 @@ def _image_response(state: ApiState, query: dict[str, list[str]]) -> tuple[bytes
         enhance=bool(enhance),
         denoise=bool(denoise),
     )
+    canvas = Image.fromarray(display)
+    if max_size is not None:
+        canvas.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
     buffer = io.BytesIO()
-    Image.fromarray(display).save(buffer, format="PNG")
+    canvas.save(buffer, format="PNG")
     data = buffer.getvalue()
-    state.cache_put(cache_key, data)
+    state.cache_put(cache_key, data, kind=cache_kind)
     return data, "image/png"
 
 

@@ -13,6 +13,7 @@ function shortcutGroups(mod: string): Array<{ title: string; items: Array<[strin
       ['G', '十字参考线'],
       ['O', '上一帧轮廓（叠加显示）'],
       [`${mod} + F`, '聚焦帧搜索'],
+      [`${mod} + K`, '打开命令面板'],
       [`${mod} + 0`, '适合窗口'],
       [`${mod} + 1`, '原始像素 1:1'],
       ['F5', '重新载入当前帧与帧列表'],

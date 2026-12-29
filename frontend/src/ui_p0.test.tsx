@@ -222,7 +222,7 @@ describe('ExportDialog isolation and disabled states', () => {
     expect(onLoadSummary).not.toHaveBeenCalled();
     expect(document.body.textContent).not.toContain('整帧确认 2');
     const options = Array.from(document.querySelectorAll<HTMLButtonElement>('.export-option'));
-    expect(options.length).toBe(4);
+    expect(options.length).toBe(5);
     expect(options.every((option) => option.disabled)).toBe(true);
     click(options[0]);
     expect(onExport).not.toHaveBeenCalled();

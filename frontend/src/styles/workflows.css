@@ -225,3 +225,118 @@
   gap: 10px;
 }
 
+/* Batch apply preview */
+.batch-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-soft);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.batch-preview.is-loading {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  min-height: 42px;
+}
+
+.batch-preview.is-error {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  border-color: rgba(255, 69, 58, 0.26);
+  background: rgba(255, 69, 58, 0.07);
+}
+
+.batch-preview-error {
+  min-width: 0;
+  color: #ffb3ae;
+  overflow-wrap: anywhere;
+}
+
+.batch-preview-summary {
+  color: var(--text);
+}
+
+.batch-preview-summary strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-preview-note {
+  color: #ffd08a;
+}
+
+.batch-preview-empty {
+  color: #ffd08a;
+}
+
+.batch-preview-list-head,
+.batch-preview-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.9fr) minmax(0, 0.9fr);
+  gap: 6px;
+  align-items: baseline;
+}
+
+.batch-preview-list-head {
+  padding: 2px 1px 0;
+  font-size: 10px;
+  color: var(--faint);
+  border-bottom: 1px solid var(--border-soft);
+  padding-bottom: 3px;
+}
+
+.batch-preview-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 138px;
+  overflow-y: auto;
+}
+
+.batch-preview-frame,
+.batch-preview-planned,
+.batch-preview-skipped {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-preview-frame {
+  color: var(--text);
+}
+
+.batch-preview-planned {
+  color: #cfe8ff;
+}
+
+.batch-preview-skipped {
+  color: var(--faint);
+  text-align: right;
+}
+
+.batch-preview-more {
+  font-size: 10.5px;
+  color: var(--faint);
+  text-align: right;
+}
+
+.field-error {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #ffb3ae;
+}
+

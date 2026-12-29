@@ -120,7 +120,12 @@ class AgentManager:
                         job.finished_at = time.time()
                         job.error = "已取消"
 
-    def start_job(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def start_job(
+        self,
+        payload: dict[str, Any],
+        *,
+        retry_of: str | None = None,
+    ) -> dict[str, Any]:
         config = self.config()
         if not config.enabled:
             raise ValueError("AI 助手未启用，请先在设置中启用")
@@ -147,6 +152,7 @@ class AgentManager:
         target_frames: list[str] = []
         frame_count = 1
         max_steps = config.max_steps
+        stored_frame_count: Any = payload.get("frame_count")
         if task == "review":
             max_steps = min(config.max_steps, 4)
         if task == "track_frames":
@@ -155,6 +161,7 @@ class AgentManager:
             requested = _clamp_int(
                 payload.get("frame_count"), 1, MAX_TRACK_FRAMES, DEFAULT_TRACK_FRAMES
             )
+            stored_frame_count = requested
             index = entry.images.index(image_path)
             target_images = entry.images[index + 1 : index + 1 + requested]
             if not target_images:
@@ -175,6 +182,16 @@ class AgentManager:
             frame_count=frame_count,
             target_frames=target_frames,
             subject_root=root.resolve(),
+            request_payload={
+                "subject": root.name,
+                "series": entry.name,
+                "frame": image_path.name,
+                "task": task,
+                "vertebra": vertebra,
+                "repeat": repeat_id,
+                "frame_count": stored_frame_count,
+            },
+            retry_of=retry_of,
         )
         with self._jobs_lock:
             for existing in self._jobs.values():
@@ -198,6 +215,28 @@ class AgentManager:
             self._threads[job.id] = thread
         thread.start()
         return job.snapshot()
+
+    def retry_job(self, job_id: str) -> dict[str, Any] | None:
+        with self._jobs_lock:
+            job = self._jobs.get(job_id)
+        if job is None:
+            return None
+        with job.lock:
+            if job.status in {"queued", "running"}:
+                raise RuntimeError("该任务仍在运行，无法重试")
+            if job.request_payload:
+                payload = dict(job.request_payload)
+            else:
+                payload = {
+                    "subject": job.subject,
+                    "series": job.series,
+                    "frame": job.frame,
+                    "task": job.task,
+                    "vertebra": job.vertebra,
+                    "repeat": job.repeat,
+                    "frame_count": job.frame_count,
+                }
+        return self.start_job(payload, retry_of=job_id)
 
     def list_jobs(
         self,

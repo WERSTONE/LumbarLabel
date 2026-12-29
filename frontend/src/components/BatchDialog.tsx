@@ -1,5 +1,8 @@
-import { useState, type FormEvent } from 'react';
-import type { Vertebra } from '../api/types';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { safeErrorMessage } from '../api/client';
+import type { BatchPreviewResponse, Vertebra } from '../api/types';
+import { parseBatchCount } from '../lib/batchPreview';
+import { BatchPreviewPanel } from './BatchPreviewPanel';
 import { Dropdown } from './Dropdown';
 import { Icon } from './Icons';
 import { Modal } from './Modal';
@@ -8,6 +11,7 @@ interface BatchDialogProps {
   vertebra: Vertebra;
   repeatId?: string | null;
   defaultCount?: number;
+  onPreview?: (count: number, allTemplates: boolean) => Promise<BatchPreviewResponse>;
   onClose: () => void;
   onSubmit: (count: number, allTemplates: boolean) => Promise<string | null>;
 }
@@ -16,6 +20,7 @@ export function BatchDialog({
   vertebra,
   repeatId,
   defaultCount = 5,
+  onPreview,
   onClose,
   onSubmit,
 }: BatchDialogProps) {
@@ -23,18 +28,65 @@ export function BatchDialog({
   const [scope, setScope] = useState<'vertebra' | 'all'>('vertebra');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<BatchPreviewResponse | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewNonce, setPreviewNonce] = useState(0);
+  const onPreviewRef = useRef(onPreview);
+  onPreviewRef.current = onPreview;
+  const hasPreview = Boolean(onPreview);
+
+  const parsedCount = parseBatchCount(count);
+  const validationError = parsedCount.error ?? null;
+  const countValue = parsedCount.value;
+
+  useEffect(() => {
+    if (!hasPreview || countValue === undefined) {
+      setPreview(null);
+      setPreviewLoading(false);
+      setPreviewError(null);
+      return;
+    }
+    let cancelled = false;
+    setPreviewLoading(true);
+    setPreviewError(null);
+    void Promise.resolve()
+      .then(() => onPreviewRef.current?.(countValue, scope === 'all'))
+      .then((response) => {
+        if (cancelled || !response) return;
+        setPreview(response);
+        setPreviewLoading(false);
+      })
+      .catch((previewFailure: unknown) => {
+        if (cancelled) return;
+        setPreview(null);
+        setPreviewError(safeErrorMessage(previewFailure));
+        setPreviewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasPreview, countValue, scope, previewNonce]);
+
+  const previewBlocking =
+    hasPreview &&
+    (validationError !== null ||
+      previewLoading ||
+      Boolean(previewError) ||
+      !preview ||
+      preview.total_planned === 0);
+  const submitDisabled = submitting || previewBlocking;
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (submitting) return;
-    const value = Number(count);
-    if (!Number.isFinite(value) || Math.trunc(value) < 1 || Math.trunc(value) > 50) {
-      setError('后续帧数需在 1–50 之间。');
+    if (submitting || previewBlocking) return;
+    if (countValue === undefined) {
+      setError(validationError ?? '后续帧数需在 1–50 之间。');
       return;
     }
     setSubmitting(true);
     setError(null);
-    const result = await onSubmit(Math.trunc(value), scope === 'all');
+    const result = await onSubmit(countValue, scope === 'all');
     setSubmitting(false);
     if (result) {
       setError(result);
@@ -48,7 +100,7 @@ export function BatchDialog({
       title={`${vertebra} · 批量应用模板${repeatId ? `（盲标 ${repeatId}）` : ''}`}
       onClose={onClose}
       closeDisabled={submitting}
-      width={390}
+      width={430}
     >
       <form className="dialog-form" onSubmit={handleSubmit}>
         {repeatId ? (
@@ -72,7 +124,10 @@ export function BatchDialog({
               { value: 'vertebra', label: `当前椎体 ${vertebra}` },
               { value: 'all', label: '全部已有模板' },
             ]}
-            onChange={(value) => setScope(value as 'vertebra' | 'all')}
+            onChange={(value) => {
+              setScope(value as 'vertebra' | 'all');
+              setError(null);
+            }}
             ariaLabel="批量应用范围"
             className="field-dropdown"
             disabled={submitting}
@@ -92,9 +147,25 @@ export function BatchDialog({
             value={count}
             data-autofocus
             disabled={submitting}
-            onChange={(event) => setCount(event.target.value)}
+            onChange={(event) => {
+              setCount(event.target.value);
+              setError(null);
+            }}
           />
+          {validationError ? (
+            <span className="field-error" role="alert">
+              {validationError}
+            </span>
+          ) : null}
         </div>
+        {hasPreview ? (
+          <BatchPreviewPanel
+            preview={preview}
+            loading={previewLoading}
+            error={previewError}
+            onRetry={() => setPreviewNonce((value) => value + 1)}
+          />
+        ) : null}
         {error ? (
           <div className="dialog-error" role="alert">
             {error}
@@ -105,7 +176,7 @@ export function BatchDialog({
           <button type="button" className="btn" disabled={submitting} onClick={onClose}>
             取消
           </button>
-          <button type="submit" className="btn btn-primary" disabled={submitting}>
+          <button type="submit" className="btn btn-primary" disabled={submitDisabled}>
             {submitting ? '生成中…' : '生成草稿'}
           </button>
         </div>

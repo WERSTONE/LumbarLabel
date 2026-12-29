@@ -8,8 +8,13 @@ import type {
   AgentJobsResponse,
   AgentTestResult,
   AgentTrackPreflight,
+  BackupCreateResponse,
+  BackupRestoreResponse,
+  BackupStatusResponse,
   BatchApplyRequest,
   BatchApplyResponse,
+  BatchPreviewRequest,
+  BatchPreviewResponse,
   BranchDeleteRequest,
   BranchesResponse,
   BranchSaveRequest,
@@ -18,6 +23,7 @@ import type {
   ConfirmRequest,
   ContextResponse,
   DataRootResponse,
+  DataRootScanResponse,
   DeleteRequest,
   ExportFormat,
   ExportSummary,
@@ -46,6 +52,9 @@ import type {
   TemplateCreateRequest,
   TemplateCreateResponse,
   TemplateDeleteRequest,
+  TemplateImportRequest,
+  TemplateImportResponse,
+  TemplateListResponse,
   TemplateSelectRequest,
   TemplatesResponse,
   Transform,
@@ -218,6 +227,25 @@ export function buildImageUrl(request: ImageRequest): string {
   });
 }
 
+export function buildThumbnailUrl(
+  request: ImageRequest,
+  maxSize = 160,
+): string {
+  return apiUrl('/image', {
+    subject: request.subject,
+    series: request.series,
+    frame: request.frame,
+    mode: 'display',
+    invert: request.invert ? 1 : 0,
+    enhance: request.enhance === false ? 0 : 1,
+    denoise: request.denoise ? 1 : 0,
+    temporal_window: request.temporal_window ?? 0,
+    repeat: request.repeat,
+    max_size: maxSize,
+    _: request.nonce,
+  });
+}
+
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message;
   if (error instanceof Error) return error.message;
@@ -334,6 +362,15 @@ export function updateDataRoot(dataRoot: string): Promise<DataRootResponse> {
   );
 }
 
+export function scanDataRoot(path?: string): Promise<DataRootScanResponse> {
+  const search = new URLSearchParams();
+  if (path && path.trim()) search.set('path', path.trim());
+  const query = search.toString();
+  return request<DataRootScanResponse>(
+    `/settings/scan${query ? `?${query}` : ''}`,
+  );
+}
+
 export function fetchSeries(subject: string): Promise<SeriesResponse> {
   return request<SeriesResponse>(`/series?${new URLSearchParams({ subject }).toString()}`);
 }
@@ -396,12 +433,32 @@ export function createTemplate(body: TemplateCreateRequest): Promise<TemplateCre
   return request<TemplateCreateResponse>('/templates', jsonInit('POST', body));
 }
 
+export function fetchSubjectTemplates(subject: string): Promise<TemplateListResponse> {
+  return request<TemplateListResponse>(
+    `/templates?${new URLSearchParams({ subject }).toString()}`,
+  );
+}
+
+export function importTemplates(body: TemplateImportRequest): Promise<TemplateImportResponse> {
+  return request<TemplateImportResponse>(
+    '/templates/import',
+    jsonInit('POST', body),
+  );
+}
+
 export function deleteTemplate(body: TemplateDeleteRequest): Promise<TemplatesResponse> {
   return request<TemplatesResponse>('/templates/delete', jsonInit('POST', body));
 }
 
 export function batchApplyMeasurements(body: BatchApplyRequest): Promise<BatchApplyResponse> {
   return request<BatchApplyResponse>('/measurements/batch_apply', jsonInit('POST', body));
+}
+
+export function previewBatchApply(body: BatchPreviewRequest): Promise<BatchPreviewResponse> {
+  return request<BatchPreviewResponse>(
+    '/measurements/batch_preview',
+    jsonInit('POST', body),
+  );
 }
 
 export function carryPreviousFrame(body: CarryRequest): Promise<CarryResponse> {
@@ -466,6 +523,7 @@ export function fetchRepeatCompare(body: RepeatCompareRequest): Promise<RepeatCo
     series: body.series,
     frame: body.frame,
     repeat: body.repeat,
+    allow_empty: '1',
   });
   return request<RepeatCompareResponse>(`/repeats/compare?${search.toString()}`);
 }
@@ -514,6 +572,9 @@ export function exportUrl(
   format: ExportFormat,
   confirmedOnly = false,
 ): string {
+  if (format === 'qc_report') {
+    return apiUrl('/export/qc-report', { subject });
+  }
   return apiUrl('/export', {
     subject,
     format,
@@ -531,10 +592,44 @@ export function fallbackExportFilename(
       .replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_')
       .replace(/^[.\s]+|[.\s]+$/g, '') || 'export';
   const suffix = confirmedOnly ? '_confirmed' : '';
+  if (format === 'qc_report') return `${safeSubject}_qc_report.html`;
   if (format === 'csv') return `${safeSubject}${suffix}_measurements.csv.zip`;
   if (format === 'labelme') return `${safeSubject}${suffix}_labelme.zip`;
   if (format === 'branches') return `${safeSubject}${suffix}_branches.csv.zip`;
   return `${safeSubject}${suffix}_all.zip`;
+}
+
+export async function downloadQcReport(
+  subject: string,
+): Promise<{ blob: Blob; filename: string }> {
+  const headerUrl = buildApiUrl('/export/qc-report', { subject }, false);
+  const fetchReport = async (url: string): Promise<Response> => {
+    try {
+      return await fetch(url, withAuthHeader(undefined));
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new ApiError(0, '无法连接本地 API 服务，无法导出质控报告。', detail);
+    }
+  };
+  let response = await fetchReport(headerUrl);
+  if ((response.status === 401 || response.status === 403) && apiToken) {
+    response = await fetchReport(exportUrl(subject, 'qc_report'));
+  }
+  if (!response.ok) throw await parseError(response);
+  const disposition = response.headers.get('Content-Disposition') ?? '';
+  const starMatch = /filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i.exec(disposition);
+  const plainMatch = /filename\s*=\s*(?:"([^"]+)"|([^;]+))/i.exec(disposition);
+  const rawName = starMatch?.[1]?.trim() || plainMatch?.[1] || plainMatch?.[2]?.trim() || '';
+  let headerName = '';
+  if (rawName) {
+    try {
+      headerName = decodeURIComponent(rawName.replace(/^"|"$/g, ''));
+    } catch {
+      headerName = rawName.replace(/^"|"$/g, '');
+    }
+  }
+  const filename = headerName || fallbackExportFilename(subject, 'qc_report');
+  return { blob: await response.blob(), filename };
 }
 
 export async function downloadExport(
@@ -542,6 +637,7 @@ export async function downloadExport(
   format: ExportFormat,
   confirmedOnly = false,
 ): Promise<{ blob: Blob; filename: string }> {
+  if (format === 'qc_report') return downloadQcReport(subject);
   const exportParams = {
     subject,
     format,
@@ -675,6 +771,40 @@ export function cancelAgentJob(jobId: string): Promise<AgentJobSnapshot> {
   return request<AgentJobSnapshot>(
     `/agent/jobs/${encodeURIComponent(jobId)}/cancel`,
     jsonInit('POST', {}),
+  );
+}
+
+export function retryAgentJob(jobId: string): Promise<AgentJobSnapshot> {
+  return request<AgentJobSnapshot>(
+    `/agent/jobs/${encodeURIComponent(jobId)}/retry`,
+    jsonInit('POST', {}),
+  );
+}
+
+export function fetchBackupStatus(subject: string): Promise<BackupStatusResponse> {
+  return request<BackupStatusResponse>(
+    `/backup?${new URLSearchParams({ subject }).toString()}`,
+  );
+}
+
+export function createBackup(subject: string): Promise<BackupCreateResponse> {
+  return request<BackupCreateResponse>(
+    '/backup/create',
+    jsonInit('POST', { subject }),
+  );
+}
+
+export function restoreBackup(
+  subject: string,
+  name: string,
+): Promise<BackupRestoreResponse> {
+  return request<BackupRestoreResponse>(
+    '/backup/restore',
+    jsonInit('POST', {
+      subject,
+      name,
+      overwrite_confirmed: true,
+    }),
   );
 }
 

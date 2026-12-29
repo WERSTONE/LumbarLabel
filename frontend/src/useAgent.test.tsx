@@ -284,4 +284,106 @@ describe('useAgent polling failure recovery', () => {
     expect(configGets).toBeGreaterThanOrEqual(2);
     unmount();
   });
+describe('useAgent retryJob', () => {
+  it('retries a job, adopts the new snapshot, and reports the retry URL', async () => {
+    const calls: Array<{ url: string; method: string }> = [];
+    const retried = makeJob({ id: 'job_2', status: 'running', created_at: 4 });
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push({ url, method });
+      if (url === '/api/agent/config') return mockResponse(config);
+      if (url.startsWith('/api/agent/jobs?')) return mockResponse({ jobs: [] });
+      if (url === '/api/agent/jobs/job_1/retry' && method === 'POST') {
+        return mockResponse(retried);
+      }
+      return mockResponse({ ok: true });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    let agent!: ReturnType<typeof useAgent>;
+    function Harness() {
+      agent = useAgent({ subject: '0001', repeat: 'R1' });
+      return null;
+    }
+    const { unmount } = render(<Harness />);
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+    });
+    let result: string | null = 'unset';
+    await act(async () => {
+      result = await agent.retryJob('job_1');
+    });
+    expect(result).toBeNull();
+    expect(calls).toContainEqual({ url: '/api/agent/jobs/job_1/retry', method: 'POST' });
+    expect(agent.activeJob?.id).toBe('job_2');
+    expect(agent.job?.id).toBe('job_2');
+    expect(agent.startError).toBeNull();
+    unmount();
+  });
+
+  it('sets startError when retry fails without replacing the active job', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      if (url === '/api/agent/config') return mockResponse(config);
+      if (url.startsWith('/api/agent/jobs?')) return mockResponse({ jobs: [] });
+      if (url === '/api/agent/jobs/job_1/retry' && method === 'POST') {
+        return mockResponse({ error: '任务不存在' }, 404);
+      }
+      return mockResponse({ ok: true });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    let agent!: ReturnType<typeof useAgent>;
+    function Harness() {
+      agent = useAgent({ subject: '0001', repeat: 'R1' });
+      return null;
+    }
+    const { unmount } = render(<Harness />);
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+    });
+    let result: string | null = null;
+    await act(async () => {
+      result = await agent.retryJob('job_1');
+    });
+    expect(result).toContain('任务不存在');
+    expect(agent.startError).toContain('任务不存在');
+    expect(agent.activeJob).toBeNull();
+    expect(agent.job).toBeNull();
+    unmount();
+  });
+
+  it('refuses to retry while another job is active', async () => {
+    vi.useFakeTimers();
+    const calls: string[] = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url}`);
+      if (url === '/api/agent/config') return mockResponse(config);
+      if (url.startsWith('/api/agent/jobs?')) return mockResponse({ jobs: [makeJob()] });
+      return mockResponse({ ok: true });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    let agent!: ReturnType<typeof useAgent>;
+    function Harness() {
+      agent = useAgent({ subject: '0001', repeat: 'R1' });
+      return null;
+    }
+    const { unmount } = render(<Harness />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(agent.activeJob?.id).toBe('job_1');
+    let result: string | null = null;
+    await act(async () => {
+      result = await agent.retryJob('job_1');
+    });
+    expect(result).toBe('已有 AI 助手任务正在运行');
+    expect(agent.startError).toBe('已有 AI 助手任务正在运行');
+    expect(calls.some((call) => call.includes('/retry'))).toBe(false);
+    unmount();
+  });
+});
+
 });

@@ -117,12 +117,14 @@
 }
 
 .film-cells {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
+  position: relative;
+  height: 86px;
 }
 
 .film-cell-wrap {
+  position: absolute;
+  top: 0;
+  left: 0;
   flex: none;
 }
 

@@ -20,6 +20,8 @@ class AgentJob:
     max_steps: int
     frame_count: int = 1
     subject_root: Path | None = field(default=None, repr=False)
+    request_payload: dict[str, Any] = field(default_factory=dict, repr=False)
+    retry_of: str | None = None
     target_frames: list[str] = field(default_factory=list)
     status: str = "queued"
     started_at: float | None = None
@@ -113,6 +115,7 @@ class AgentJob:
                 "task": self.task,
                 "vertebra": self.vertebra,
                 "frame_count": self.frame_count,
+                "retry_of": self.retry_of,
                 "target_frames": list(self.target_frames),
                 "status": self.status,
                 "created_at": self.created_at,

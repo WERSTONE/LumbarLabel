@@ -82,6 +82,7 @@ export interface ImageRequest {
   temporal_window?: number;
   nonce?: number;
   repeat?: string;
+  max_size?: number;
 }
 
 export interface TemplateSelectRequest {
@@ -141,6 +142,59 @@ export interface BatchApplyResponse {
   all_templates?: boolean;
   by_vertebra?: Record<string, Record<string, unknown>>;
   frame?: FrameDetail;
+}
+
+export interface TemplateListResponse {
+  subject: string;
+  templates: Record<string, TemplateVariant[]>;
+}
+
+export interface TemplateImportRequest {
+  subject: string;
+  source_subject: string;
+  vertebrae?: string[];
+  overwrite_existing?: boolean;
+}
+
+export interface TemplateImportResponse {
+  ok: boolean;
+  subject: string;
+  source_subject: string;
+  imported: Record<string, Array<{ version: number; source_image: string }>>;
+  skipped: Array<{ vertebra: string; source_image: string; reason: string }>;
+  templates: Record<string, TemplateVariant[]>;
+}
+
+export interface BatchPreviewRequest {
+  subject: string;
+  series: string;
+  frame: string;
+  vertebra: Vertebra | string;
+  count: number;
+  repeat?: string;
+  all_templates?: boolean;
+}
+
+export interface BatchPreviewFrame {
+  frame: string;
+  index: number;
+  planned: string[];
+  skipped: Array<{ vertebra: string; reason: string }>;
+}
+
+export interface BatchPreviewResponse {
+  ok: boolean;
+  subject: string;
+  series: string;
+  frame: string;
+  repeat?: string | null;
+  count_requested: number;
+  count_actual: number;
+  all_templates: boolean;
+  vertebrae: string[];
+  frames: BatchPreviewFrame[];
+  total_planned: number;
+  total_skipped: number;
 }
 
 export interface GuidanceSuggestion {

@@ -234,4 +234,4 @@ export interface RepeatAggregateResponse {
   rows?: Array<Record<string, unknown>>;
 }
 
-export type ExportFormat = 'csv' | 'labelme' | 'branches' | 'all';
+export type ExportFormat = 'csv' | 'labelme' | 'branches' | 'all' | 'qc_report';
