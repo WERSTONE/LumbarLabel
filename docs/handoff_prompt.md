@@ -40,9 +40,9 @@ LumbarLabel 是面向腰椎侧位 X 线片的模板化标注、人工复核与�
 
 - Python：**175 passed**（`uv run pytest -q -o addopts=""`）
 - 前端：**100 passed / 13 个测试文件**（`npm --prefix frontend run test`），`npm --prefix frontend run build` 通过
-- 浏览器实测（合成临时数据，1280×800 与 1024×640）：助手标注/复核/取消/最近运行/结果定位/撤销布局、批量跟踪目标预览与按帧分组结果、确认整帧摘要对话框、仅导出已确认开关、待复核队列（计数/筛选/跳转/接受/拒绝）、设置与测试连接、Dropdown 展开闭合与键盘操作。
-- sidecar：`scripts/build_sidecar.ps1` 构建并验证通过（约 27 MB）
-- 安装包：`src-tauri/target/release/bundle/nsis/LumbarLabel_0.1.0_x64-setup.exe` 已重新构建（约 28.4 MiB），release 可执行文件启动内置 sidecar 验证通过：`127.0.0.1:8765`，`/api/health` 200，未认证 `/api/subjects` 401
+- 浏览器实测（合成临时数据，1280×800）：盲标队列/QC 作用域与按副本写入、盲标导出/模板写保护、对象级跨帧副本列表、缺失草稿/确认与覆盖弹窗、Modal 中 Dropdown Esc 分层、设置预设清 Key 提示、全局复核队列与角标、QC 列名/参考、导出按钮与摘要；1024×640 无横向溢出。
+- sidecar：此前版本由 `scripts/build_sidecar.ps1` 构建验证通过（约 27 MB）；本轮源码修改后**尚未重建**
+- 安装包：`src-tauri/target/release/bundle/nsis/LumbarLabel_0.1.0_x64-setup.exe` 为上一版产物（约 28.4 MiB）；本轮修改后尚未重建 Tauri release/NSIS，发布前需重跑 sidecar + Tauri 构建并复验安装包
 - 未重复执行 NSIS 静默安装/卸载；安装包仍未做 Authenticode 代码签名；macOS/Linux 未实机验证
 - 内置助手当前仅 OpenAI 兼容协议；API Key 默认存本地配置文件（建议用环境变量），尚未接入系统凭据存储；任务/预览/最近运行仅存 sidecar 内存；真实模型验证已用 `glm-4.6v-flash`（BigModel 端点）在临时合成数据上实跑通过（review 只读、L2 草稿、2 帧批量跟踪 4 条草稿、安全断言全部通过）；验证脚本 `scripts/validate_agent_real.py` 支持重试/间隔/帧数。
 
