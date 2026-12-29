@@ -132,9 +132,6 @@ export function Titlebar({
             </span>
           </button>
         </div>
-        <span className="titlebar-app" data-tauri-drag-region>
-          LumbarLabel
-        </span>
       </div>
 
       <div className="titlebar-context" title={contextText} data-tauri-drag-region>

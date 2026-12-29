@@ -84,14 +84,6 @@
   opacity: 1;
 }
 
-.titlebar-app {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: -0.012em;
-  color: #f7f7f9;
-  white-space: nowrap;
-}
-
 .titlebar-context {
   position: absolute;
   left: 50%;
