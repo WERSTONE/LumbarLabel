@@ -17,6 +17,7 @@ interface TitlebarProps {
   onOpenShortcuts?: () => void;
   onOpenSettings?: () => void;
   onOpenRepeats?: () => void;
+  onOpenReviewQueue?: () => void;
   onOpenQc?: () => void;
   onOpenExport?: () => void;
 }
@@ -39,6 +40,7 @@ export function Titlebar({
   onOpenShortcuts,
   onOpenSettings,
   onOpenRepeats,
+  onOpenReviewQueue,
   onOpenQc,
   onOpenExport,
 }: TitlebarProps) {
@@ -190,6 +192,18 @@ export function Titlebar({
             onClick={onOpenExport}
           >
             <Icon name="download" size={15} />
+          </button>
+        ) : null}
+        {onOpenReviewQueue ? (
+          <button
+            type="button"
+            className="icon-btn titlebar-help"
+            data-no-drag
+            aria-label="待复核队列"
+            title="待复核队列"
+            onClick={onOpenReviewQueue}
+          >
+            <Icon name="inbox" size={15} />
           </button>
         ) : null}
         {onOpenQc ? (

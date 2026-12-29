@@ -31,6 +31,7 @@ export type IconName =
   | 'polygon'
   | 'branch'
   | 'qc'
+  | 'inbox'
   | 'layers'
   | 'lock'
   | 'sparkles'
@@ -190,6 +191,12 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M8 1.9 13 3.4v4.3c0 3.1-2.1 5.2-5 6.4-2.9-1.2-5-3.3-5-6.4V3.4L8 1.9Z" />
       <path d="M5.9 8.1 7.3 9.5l2.9-3" />
+    </>
+  ),
+  inbox: (
+    <>
+      <path d="M2.2 9.5 3.7 3.7a1 1 0 0 1 1-.7h6.6a1 1 0 0 1 1 .7l1.5 5.8v2.2a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1V9.5Z" />
+      <path d="M2.2 9.5h3.4l.7 1.4h3.4l.7-1.4h3.4" />
     </>
   ),
   layers: (

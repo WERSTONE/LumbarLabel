@@ -437,6 +437,42 @@ export interface QCResponse {
   issues: QCIssue[];
 }
 
+export type ReviewQueueRecordType = 'measurement' | 'missing';
+
+export interface ReviewQueueCounts {
+  all: number;
+  ai_drafts: number;
+  manual_drafts: number;
+  missing_drafts: number;
+  frames: number;
+}
+
+export interface ReviewQueueItem {
+  series: string;
+  frame: string;
+  vertebra: string;
+  record_type: ReviewQueueRecordType;
+  review_state: ReviewState;
+  source?: string | null;
+  ai: boolean;
+  angle_deg?: number | null;
+  lam?: number | null;
+  centroid?: number[] | null;
+  edge_score?: number | null;
+  template_version?: number | null;
+  template_source?: string | null;
+  missing_reason?: string;
+  note?: string;
+}
+
+export interface ReviewQueueResponse {
+  subject: string;
+  count: number;
+  truncated: boolean;
+  counts: ReviewQueueCounts;
+  items: ReviewQueueItem[];
+}
+
 export interface RepeatsResponse {
   subject: string;
   series: string;

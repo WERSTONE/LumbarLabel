@@ -30,9 +30,9 @@ LumbarLabel 是面向腰椎侧位 X 线片的模板化标注、人工复核与�
 
 ### 最近验证状态
 
-- Python：**145 passed**（`uv run pytest -q -o addopts=""`）
-- 前端：**56 passed**（`npm --prefix frontend run test`），`npm --prefix frontend run build` 通过
-- 浏览器实测（合成临时数据，1280×800 与 1024×640）：助手标注/复核/取消/最近运行/结果定位/撤销布局、批量跟踪目标预览与按帧分组结果、确认整帧摘要对话框、仅导出已确认开关、设置与测试连接、Dropdown 展开闭合与键盘操作。
+- Python：**150 passed**（`uv run pytest -q -o addopts=""`）
+- 前端：**58 passed**（`npm --prefix frontend run test`），`npm --prefix frontend run build` 通过
+- 浏览器实测（合成临时数据，1280×800 与 1024×640）：助手标注/复核/取消/最近运行/结果定位/撤销布局、批量跟踪目标预览与按帧分组结果、确认整帧摘要对话框、仅导出已确认开关、待复核队列（计数/筛选/跳转/接受/拒绝）、设置与测试连接、Dropdown 展开闭合与键盘操作。
 - sidecar：`scripts/build_sidecar.ps1` 构建并验证通过（约 27 MB）
 - 安装包：`src-tauri/target/release/bundle/nsis/LumbarLabel_0.1.0_x64-setup.exe` 已重新构建（约 28.4 MiB），release 可执行文件启动内置 sidecar 验证通过：`127.0.0.1:8765`，`/api/health` 200，未认证 `/api/subjects` 401
 - 未重复执行 NSIS 静默安装/卸载；安装包仍未做 Authenticode 代码签名；macOS/Linux 未实机验证

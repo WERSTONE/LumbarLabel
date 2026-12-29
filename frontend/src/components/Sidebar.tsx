@@ -264,8 +264,8 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
             type="button"
             className={`filter-toggle filter-ai ${onlyAiDrafts ? 'is-active' : ''}`}
             aria-pressed={onlyAiDrafts}
-            title={`只显示含 AI 草稿的帧（${aiFrames}）`}
-            aria-label={`只显示含 AI 草稿的帧（${aiFrames} 帧）`}
+            title={`只显示含未确认 AI 草稿的帧（${aiFrames}）`}
+            aria-label={`只显示含未确认 AI 草稿的帧（${aiFrames} 帧）`}
             onClick={() => setOnlyAiDrafts((value) => !value)}
           >
             AI
@@ -297,7 +297,7 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
               {frames.length === 0
                 ? '该序列没有图像帧'
                 : onlyAiDrafts
-                  ? '没有含 AI 草稿的帧'
+                  ? '没有含未确认 AI 草稿的帧'
                   : onlyIncomplete
                     ? '没有未完成帧'
                     : '没有匹配的帧'}

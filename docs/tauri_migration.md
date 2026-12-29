@@ -57,6 +57,7 @@ applicable.
 | `/api/branches?subject=&series=` | Series action branches |
 | `/api/qc?subject=&limit=` | QC issues from `scan_subject_qc` |
 | `/api/export/summary?subject=` | Read-only preflight counts for frames/measurements/missing, confirmed vs draft and AI draft counts (primary annotations only) |
+| `/api/review/queue?subject=&limit=` | Read-only primary-scope pending draft queue (`counts`, sorted `items`, pagination `limit` 1–2000, `truncated`) |
 | `/api/export?subject=&format=csv\|labelme\|branches\|all&confirmed_only=0\|1` | ZIP download (`Export`/`LabelMe`/branch files); `confirmed_only=1` excludes draft/AI records and skips frames with no confirmed records |
 | `/api/repeats?subject=&series=&frame=` | Repeat IDs for frame |
 | `/api/repeats/compare?subject=&series=&frame=&repeat=` | Frame comparison primary vs repeat |

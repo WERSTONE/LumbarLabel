@@ -5,6 +5,7 @@ import {
   type AgentJobSnapshot,
   type FrameDetail,
   type FrameStatus,
+  type ReviewQueueItem,
   type Vertebra,
 } from './api/types';
 import { clamp, normalizeDeg } from './geometry';
@@ -25,6 +26,7 @@ import {
   RepeatCompareDialog,
   RepeatsDialog,
 } from './components/RepeatDialogs';
+import { ReviewQueueDialog } from './components/ReviewQueueDialog';
 import { SettingsDialog } from './components/SettingsDialog';
 import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { Sidebar, type SidebarHandle } from './components/Sidebar';
@@ -43,6 +45,8 @@ type DialogState =
   | { type: 'confirmFrame' }
   | { type: 'branches' }
   | { type: 'qc' }
+  | { type: 'reviewQueue' }
+  | { type: 'leaveRepeat'; nextSeries: string }
   | { type: 'export' }
   | { type: 'repeats' }
   | { type: 'repeatCompare'; repeat: string }
@@ -187,6 +191,41 @@ export default function App() {
     const current = stateRef.current;
     if (current.busy) return;
     void current.undo();
+  }, []);
+
+  const handleReviewJump = useCallback((item: ReviewQueueItem) => {
+    const current = stateRef.current;
+    setDialog(null);
+    setInspectorTab('annotate');
+    if (!VERTEBRAE.includes(item.vertebra as Vertebra)) return;
+    void current.jumpToAgentResult({
+      series: item.series,
+      frame: item.frame,
+      vertebra: item.vertebra as Vertebra,
+      repeat: null,
+    });
+  }, []);
+
+  const handleReviewChanged = useCallback((_item: ReviewQueueItem) => {
+    const current = stateRef.current;
+    if (!current.subject) return;
+    void current.reloadFrame(true);
+  }, []);
+
+  const handleReviewNotify = useCallback(
+    (message: string, tone: 'info' | 'success' | 'error') => {
+      stateRef.current.showToast(message, tone);
+    },
+    [],
+  );
+
+  const handleSelectSeries = useCallback((nextSeries: string) => {
+    const current = stateRef.current;
+    if (current.activeRepeat && nextSeries !== current.series) {
+      setDialog({ type: 'leaveRepeat', nextSeries });
+      return;
+    }
+    current.selectSeries(nextSeries);
   }, []);
 
   const requestMissing = useCallback(() => {
@@ -772,6 +811,9 @@ export default function App() {
         onOpenShortcuts={() => setDialog({ type: 'shortcuts' })}
         onOpenSettings={() => setDialog({ type: 'settings' })}
         onOpenRepeats={() => setDialog({ type: 'repeats' })}
+        onOpenReviewQueue={() => {
+          if (stateRef.current.subject) setDialog({ type: 'reviewQueue' });
+        }}
         onOpenQc={() => setDialog({ type: 'qc' })}
         onOpenExport={() => setDialog({ type: 'export' })}
       />
@@ -831,7 +873,7 @@ export default function App() {
           onSelectSubject={state.selectSubject}
           seriesList={state.seriesList}
           series={state.series}
-          onSelectSeries={state.selectSeries}
+          onSelectSeries={handleSelectSeries}
           frames={state.frames}
           currentFrame={state.frame}
           onSelectFrame={state.selectFrame}
@@ -1116,6 +1158,30 @@ export default function App() {
           onClose={() => setDialog(null)}
           loadIssues={state.runQc}
           onJump={(issue) => void state.jumpToQcIssue(issue)}
+        />
+      ) : null}
+
+      {dialog?.type === 'reviewQueue' && state.subject ? (
+        <ReviewQueueDialog
+          subject={state.subject}
+          onClose={() => setDialog(null)}
+          onJump={handleReviewJump}
+          onChanged={handleReviewChanged}
+          onNotify={handleReviewNotify}
+        />
+      ) : null}
+
+      {dialog?.type === 'leaveRepeat' ? (
+        <ConfirmDialog
+          title="切换序列？"
+          message={`将离开盲标副本 ${state.activeRepeat ?? ''} 并切换到 ${dialog.nextSeries}；盲标记录会保留，可稍后重新进入。`}
+          confirmLabel="切换序列"
+          onCancel={() => setDialog(null)}
+          onConfirm={() => {
+            const next = dialog.nextSeries;
+            setDialog(null);
+            stateRef.current.selectSeries(next);
+          }}
         />
       ) : null}
 

@@ -33,6 +33,7 @@ import type {
   RepeatDeleteRequest,
   RepeatDeleteResponse,
   RepeatsResponse,
+  ReviewQueueResponse,
   SaveMeasurementRequest,
   SaveMeasurementResponse,
   SeriesResponse,
@@ -397,6 +398,11 @@ export function fetchQc(params: { subject: string; limit?: number }): Promise<QC
     limit: String(params.limit ?? 100),
   });
   return request<QCResponse>(`/qc?${search.toString()}`);
+}
+
+export function fetchReviewQueue(subject: string, limit = 500): Promise<ReviewQueueResponse> {
+  const search = new URLSearchParams({ subject, limit: String(limit) });
+  return request<ReviewQueueResponse>(`/review/queue?${search.toString()}`);
 }
 
 export function fetchRepeats(params: {

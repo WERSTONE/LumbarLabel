@@ -53,7 +53,7 @@ from ..core.qc import scan_subject_qc
 from ..core.repeatability import aggregate_repeatability, compare_frames
 from ..core.series import ACTIONS, PHASES, Branch
 from ..core.session import Session
-from ..core.store import scan_subject
+from ..core.store import SubjectStore, scan_subject
 
 logger = logging.getLogger("lumbarlabel.api")
 
@@ -2411,6 +2411,115 @@ def _qc_payload(
     }
 
 
+def _review_queue_payload(
+    state: ApiState, query: dict[str, list[str]]
+) -> dict[str, Any]:
+    subject = _query_value(query, "subject", required=True)
+    limit = _query_int(query, "limit", default=500)
+    if limit is None:
+        limit = 500
+    if int(limit) < 1:
+        raise ApiError(
+            400,
+            "query parameter 'limit' must be >= 1",
+            f"got limit={limit}",
+        )
+    limit = min(2000, int(limit))
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    store = SubjectStore(root)
+    items: list[dict[str, Any]] = []
+    counts = {
+        "all": 0,
+        "ai_drafts": 0,
+        "manual_drafts": 0,
+        "missing_drafts": 0,
+        "frames": 0,
+    }
+    for series in scan_subject(root):
+        for image in series.images:
+            frame = store.load_frame(image, 0, 0)
+            frame_items: list[dict[str, Any]] = []
+            vertebra_keys = sorted(
+                set(frame.vertebrae) | set(frame.missing),
+                key=lambda v: (
+                    VERTEBRAE.index(v) if v in VERTEBRAE else len(VERTEBRAE),
+                    v,
+                ),
+            )
+            for vertebra in vertebra_keys:
+                measurement = frame.vertebrae.get(vertebra)
+                if (
+                    measurement is not None
+                    and measurement.review_state == "draft"
+                ):
+                    source = str(measurement.source or "")
+                    is_ai = source.lower().startswith("llm")
+                    lam = (
+                        float(measurement.transform.lam)
+                        if measurement.transform is not None
+                        else 1.0
+                    )
+                    frame_items.append(
+                        {
+                            "record_type": "measurement",
+                            "series": series.name,
+                            "frame": image.name,
+                            "vertebra": vertebra,
+                            "source": measurement.source,
+                            "ai": is_ai,
+                            "review_state": measurement.review_state,
+                            "angle_deg": float(measurement.angle_deg),
+                            "lam": lam,
+                            "centroid": [
+                                float(measurement.centroid[0]),
+                                float(measurement.centroid[1]),
+                            ],
+                            "edge_score": measurement.edge_score,
+                            "template_version": int(
+                                measurement.template_version
+                            ),
+                            "template_source": measurement.template_source,
+                        }
+                    )
+                record = frame.missing.get(vertebra)
+                if record is not None and record.review_state == "draft":
+                    source = str(record.source or "")
+                    is_ai = source.lower().startswith("llm")
+                    frame_items.append(
+                        {
+                            "record_type": "missing",
+                            "series": series.name,
+                            "frame": image.name,
+                            "vertebra": vertebra,
+                            "source": record.source,
+                            "ai": is_ai,
+                            "review_state": record.review_state,
+                            "missing_reason": record.reason,
+                            "note": record.note,
+                        }
+                    )
+            if frame_items:
+                counts["frames"] += 1
+            for item in frame_items:
+                counts["all"] += 1
+                if item["ai"]:
+                    counts["ai_drafts"] += 1
+                else:
+                    counts["manual_drafts"] += 1
+                if item["record_type"] == "missing":
+                    counts["missing_drafts"] += 1
+            items.extend(frame_items)
+    total = len(items)
+    page = items[:limit]
+    return {
+        "subject": root.name,
+        "count": len(page),
+        "truncated": total > len(page),
+        "counts": counts,
+        "items": page,
+    }
+
+
 def _export_summary_payload(
     state: ApiState, query: dict[str, list[str]]
 ) -> dict[str, Any]:
@@ -2979,6 +3088,9 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/qc":
             self._send_json(200, _qc_payload(state, query))
+            return
+        if path == "/api/review/queue":
+            self._send_json(200, _review_queue_payload(state, query))
             return
         if path == "/api/export/summary":
             self._send_json(200, _export_summary_payload(state, query))

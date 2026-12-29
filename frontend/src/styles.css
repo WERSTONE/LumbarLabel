@@ -1445,6 +1445,12 @@ code.code-block {
   color: var(--muted);
 }
 
+.chip-ai {
+  background: rgba(191, 90, 242, 0.14);
+  border-color: rgba(191, 90, 242, 0.3);
+  color: #da8fff;
+}
+
 .readout-card {
   gap: 3px;
 }
@@ -3099,6 +3105,64 @@ kbd {
 .dialog-empty {
   flex-direction: column;
   color: var(--faint);
+}
+
+/* Review queue dialog */
+.review-queue-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 26px;
+  margin-bottom: 8px;
+}
+
+.review-queue-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.review-queue-chips .chip {
+  height: 20px;
+  padding: 0 6px;
+}
+
+.dropdown.review-filter {
+  width: 112px;
+  flex: none;
+}
+
+.review-queue-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.review-queue-wrap {
+  max-height: 420px;
+}
+
+.review-table th {
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.review-table td {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.review-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  white-space: nowrap;
 }
 
 /* Branches dialog */
