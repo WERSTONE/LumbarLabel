@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .config import redact_secrets
 from .jobs import AgentJob
 from .tools import _compact_meta
 
@@ -74,16 +75,21 @@ def _task_prompt(
             "Use mark_missing for genuinely out-of-view/occluded/unclear levels. Do not touch confirmed records. "
             "Final response: one short Chinese sentence."
         )
+    qc_hint = (
+        "Call get_frame_context once (get_qc_issues is unavailable in blind repeat scope), then stop calling tools and give the final answer. Do not write. "
+        if job.repeat
+        else "Call get_frame_context and get_qc_issues once each, then stop calling tools and give the final answer. Do not write. "
+    )
     return (
         f"Task: review the current frame annotations, missing records and QC risks ({scope}), read-only.{blind}\n"
-        "Call get_frame_context and get_qc_issues once each, then stop calling tools and give the final answer. Do not write. "
-        "Return at most 5 concise Chinese bullets identifying concrete issues and the human action needed; if nothing stands out, say 未发现明显异常。"
+        + qc_hint
+        + "Return at most 5 concise Chinese bullets identifying concrete issues and the human action needed; if nothing stands out, say 未发现明显异常。"
     )
 
 
-def _safe_error(exc: BaseException) -> str:
+def _safe_error(exc: BaseException, *secrets: str) -> str:
     text = str(exc).strip() or type(exc).__name__
-    return text[:600]
+    return redact_secrets(text, *secrets)[:600]
 
 
 def _serialize_tool_result(result: Any) -> str:

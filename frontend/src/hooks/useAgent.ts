@@ -21,13 +21,23 @@ import type {
 
 interface UseAgentOptions {
   subject: string | null;
+  repeat?: string | null;
   onJobFinished?: (job: AgentJobSnapshot) => void;
 }
 
 const POLL_INTERVAL_MS = 600;
 const POLL_ERROR_LIMIT = 4;
 
-export function useAgent({ subject, onJobFinished }: UseAgentOptions) {
+function sameScope(
+  job: AgentJobSnapshot,
+  subject: string | null,
+  repeat: string | null,
+): boolean {
+  return job.subject === subject && (job.repeat ?? null) === repeat;
+}
+
+export function useAgent({ subject, repeat = null, onJobFinished }: UseAgentOptions) {
+  const scopeRepeat = repeat ?? null;
   const [config, setConfig] = useState<AgentConfig | null>(null);
   const [configLoading, setConfigLoading] = useState(false);
   const [configError, setConfigError] = useState<string | null>(null);
@@ -36,10 +46,14 @@ export function useAgent({ subject, onJobFinished }: UseAgentOptions) {
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
+  const [pollRetryKey, setPollRetryKey] = useState(0);
   const activeJobIdRef = useRef<string | null>(null);
   const onJobFinishedRef = useRef(onJobFinished);
   onJobFinishedRef.current = onJobFinished;
   activeJobIdRef.current = activeJobId;
+  const scopeRef = useRef({ subject, repeat: scopeRepeat });
+  scopeRef.current = { subject, repeat: scopeRepeat };
 
   const loadConfig = useCallback(async () => {
     setConfigLoading(true);
@@ -54,12 +68,18 @@ export function useAgent({ subject, onJobFinished }: UseAgentOptions) {
     }
   }, []);
 
-  const loadJobs = useCallback(async (subjectName: string) => {
+  const loadJobs = useCallback(async (subjectName: string, repeatScope: string | null) => {
     try {
       const response = await fetchAgentJobs(subjectName, 8);
-      setRecentJobs(response.jobs);
+      if (scopeRef.current.subject !== subjectName || scopeRef.current.repeat !== repeatScope) {
+        return;
+      }
+      const scoped = response.jobs.filter(
+        (item) => (item.repeat ?? null) === repeatScope,
+      );
+      setRecentJobs(scoped);
       if (!activeJobIdRef.current) {
-        const running = response.jobs.find(
+        const running = scoped.find(
           (item) => item.status === 'queued' || item.status === 'running',
         );
         if (running) {
@@ -67,7 +87,9 @@ export function useAgent({ subject, onJobFinished }: UseAgentOptions) {
           setActiveJobId(running.id);
         }
         setJob((previous) =>
-          previous && previous.subject === subjectName ? previous : running ?? response.jobs[0] ?? null,
+          previous && sameScope(previous, subjectName, repeatScope)
+            ? previous
+            : running ?? scoped[0] ?? null,
         );
       }
     } catch {
@@ -81,16 +103,22 @@ export function useAgent({ subject, onJobFinished }: UseAgentOptions) {
 
   useEffect(() => {
     setStartError(null);
+    setPollError(null);
+    setRecentJobs([]);
     if (!subject) {
-      setRecentJobs([]);
-      if (!activeJobIdRef.current) setJob(null);
+      setJob((previous) =>
+        previous && previous.subject === subject ? previous : null,
+      );
       return;
     }
-    void loadJobs(subject);
+    setJob((previous) =>
+      previous && sameScope(previous, subject, scopeRepeat) ? previous : null,
+    );
+    void loadJobs(subject, scopeRepeat);
     if (configError) void loadConfig();
     // configError is checked only to retry after the API becomes available.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [subject]);
+  }, [subject, scopeRepeat]);
 
   // Poll the active job until it reaches a terminal state.
   useEffect(() => {
@@ -103,29 +131,38 @@ export function useAgent({ subject, onJobFinished }: UseAgentOptions) {
         const next = await fetchAgentJob(activeJobId);
         if (disposed) return;
         failures = 0;
-        setJob(next);
-        setRecentJobs((list) => {
-          if (!list.some((item) => item.id === next.id)) return list;
-          return list.map((item) => (item.id === next.id ? next : item));
-        });
+        setPollError(null);
+        const currentScope = scopeRef.current;
+        if (sameScope(next, currentScope.subject, currentScope.repeat)) {
+          setJob(next);
+        }
+        if ((next.repeat ?? null) === currentScope.repeat && next.subject === currentScope.subject) {
+          setRecentJobs((list) => {
+            if (!list.some((item) => item.id === next.id)) return list;
+            return list.map((item) => (item.id === next.id ? next : item));
+          });
+        }
         if (next.status === 'queued' || next.status === 'running') {
           timer = window.setTimeout(() => void poll(), POLL_INTERVAL_MS);
           return;
         }
         setActiveJobId(null);
-        setRecentJobs((list) => {
-          const exists = list.some((item) => item.id === next.id);
-          return exists
-            ? list.map((item) => (item.id === next.id ? next : item))
-            : [next, ...list].slice(0, 8);
-        });
+        activeJobIdRef.current = null;
+        if (sameScope(next, currentScope.subject, currentScope.repeat)) {
+          setRecentJobs((list) => {
+            const exists = list.some((item) => item.id === next.id);
+            return exists
+              ? list.map((item) => (item.id === next.id ? next : item))
+              : [next, ...list].slice(0, 8);
+          });
+        }
         onJobFinishedRef.current?.(next);
       } catch (error) {
         if (disposed) return;
         failures += 1;
         if (failures >= POLL_ERROR_LIMIT) {
-          setActiveJobId(null);
-          setStartError(`无法刷新任务状态：${errorMessage(error)}`);
+          // Keep the job id so the user can retry polling or stop the job.
+          setPollError(`无法刷新任务状态：${errorMessage(error)}`);
           return;
         }
         timer = window.setTimeout(() => void poll(), POLL_INTERVAL_MS * 2);
@@ -136,13 +173,25 @@ export function useAgent({ subject, onJobFinished }: UseAgentOptions) {
       disposed = true;
       window.clearTimeout(timer);
     };
-  }, [activeJobId]);
+  }, [activeJobId, pollRetryKey]);
+
+  const retryPoll = useCallback(() => {
+    if (!activeJobIdRef.current) return;
+    setPollError(null);
+    setPollRetryKey((value) => value + 1);
+  }, []);
 
   const saveConfig = useCallback(async (update: AgentConfigUpdate): Promise<AgentConfig> => {
     const next = await updateAgentConfig(update);
     setConfig(next);
     setConfigError(null);
-    return next;
+    try {
+      const fresh = await fetchAgentConfig();
+      setConfig(fresh);
+      return fresh;
+    } catch {
+      return next;
+    }
   }, []);
 
   const testConnection = useCallback(
@@ -171,6 +220,7 @@ export function useAgent({ subject, onJobFinished }: UseAgentOptions) {
     }
     setStarting(true);
     setStartError(null);
+    setPollError(null);
     try {
       const created = await startAgentJob(request);
       setJob(created);
@@ -192,7 +242,17 @@ export function useAgent({ subject, onJobFinished }: UseAgentOptions) {
     if (!current) return null;
     try {
       const next = await cancelAgentJob(current);
-      setJob(next);
+      const currentScope = scopeRef.current;
+      if (sameScope(next, currentScope.subject, currentScope.repeat)) {
+        setJob(next);
+      }
+      setPollError(null);
+      if (next.status === 'queued' || next.status === 'running') {
+        setPollRetryKey((value) => value + 1);
+      } else {
+        setActiveJobId(null);
+        activeJobIdRef.current = null;
+      }
       return null;
     } catch (error) {
       const message = errorMessage(error);
@@ -203,7 +263,13 @@ export function useAgent({ subject, onJobFinished }: UseAgentOptions) {
 
   const selectJob = useCallback((next: AgentJobSnapshot) => {
     if (activeJobIdRef.current) return;
+    if (!sameScope(next, scopeRef.current.subject, scopeRef.current.repeat)) return;
     setJob(next);
+  }, []);
+
+  const clearJob = useCallback(() => {
+    if (activeJobIdRef.current) return;
+    setJob(null);
   }, []);
 
   const clearStartError = useCallback(() => setStartError(null), []);
@@ -216,6 +282,7 @@ export function useAgent({ subject, onJobFinished }: UseAgentOptions) {
     recentJobs,
     starting,
     startError,
+    pollError,
     loadConfig,
     loadJobs,
     saveConfig,
@@ -223,7 +290,9 @@ export function useAgent({ subject, onJobFinished }: UseAgentOptions) {
     testCapabilities,
     startJob,
     cancelJob,
+    retryPoll,
     selectJob,
+    clearJob,
     clearStartError,
   };
 }

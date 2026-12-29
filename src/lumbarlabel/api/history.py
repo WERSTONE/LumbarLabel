@@ -1,6 +1,7 @@
 """Per-subject in-memory undo/redo history and snapshot helpers."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ import uuid
 
 from ..core import mcp_ops
 from ..core.session import Session
-from ..core.store import scan_subject
+from ..core.store import file_lock, scan_subject
 from .common import (
     ApiError,
     _body_required_str,
@@ -71,23 +72,31 @@ def _capture_history_files(paths: list[Path]) -> list[_FileSnapshot]:
     return snapshots
 
 
-def _restore_history_files(snapshots: list[_FileSnapshot]) -> None:
+def _restore_history_files(
+    snapshots: list[_FileSnapshot], *, locked: bool = False
+) -> None:
     for snapshot in snapshots:
         path = snapshot.path
+        stack = ExitStack()
+        if not locked:
+            stack.enter_context(file_lock(path))
         try:
-            if snapshot.existed:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                temp = path.with_name(f".{path.name}.restore-{uuid.uuid4().hex}")
-                try:
-                    temp.write_bytes(snapshot.data)
-                    os.replace(temp, path)
-                finally:
+            with stack:
+                if snapshot.existed:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    temp = path.with_name(
+                        f".{path.name}.restore-{uuid.uuid4().hex}"
+                    )
                     try:
-                        temp.unlink()
-                    except FileNotFoundError:
-                        pass
-            else:
-                path.unlink()
+                        temp.write_bytes(snapshot.data)
+                        os.replace(temp, path)
+                    finally:
+                        try:
+                            temp.unlink()
+                        except FileNotFoundError:
+                            pass
+                else:
+                    path.unlink()
         except FileNotFoundError:
             continue
         except OSError as exc:
@@ -174,8 +183,21 @@ def _history_step_payload(
                 )
             entry = source[-1]
         # Restore outside the narrow stack read, still under mutation_lock.
-        snapshots = entry.before if direction == "undo" else entry.after
-        _restore_history_files(snapshots)
+        expected = entry.after if direction == "undo" else entry.before
+        target_snapshots = entry.before if direction == "undo" else entry.after
+        paths = [snapshot.path for snapshot in expected]
+        with ExitStack() as locks:
+            for path in paths:
+                locks.enter_context(file_lock(path))
+            current = _capture_history_files(paths)
+            if not _snapshots_match(expected, current):
+                raise ApiError(
+                    409,
+                    "标注文件已被外部修改，无法撤销/重做；请先重新载入当前帧",
+                    "annotation files changed since this history step; "
+                    "history preserved, reload and retry",
+                )
+            _restore_history_files(target_snapshots, locked=True)
         with state._history_lock:
             source.pop()
             target.append(entry)

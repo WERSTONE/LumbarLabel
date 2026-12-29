@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getApiBase, getApiConfigError, hasApiToken } from './api/client';
+import {
+  fetchReviewQueue,
+  getApiBase,
+  getApiConfigError,
+  hasApiToken,
+} from './api/client';
 import {
   VERTEBRAE,
   type AgentJobSnapshot,
@@ -19,6 +24,7 @@ import { Titlebar } from './components/Titlebar';
 import { Toast } from './components/Toast';
 import { Toolbar } from './components/Toolbar';
 import { frameDraftEntries, type DialogState } from './dialogs';
+import { dedupeAgentWarnings, effectiveAgentStatus } from './lib/agentRun';
 import { useAgent } from './hooks/useAgent';
 import { useAppShortcuts } from './hooks/useAppShortcuts';
 import { useAppState } from './hooks/useAppState';
@@ -29,6 +35,7 @@ export default function App() {
   const sidebarRef = useRef<SidebarHandle>(null);
   const [zoom, setZoom] = useState(1);
   const [dialog, setDialog] = useState<DialogState>(null);
+  const [reviewTotal, setReviewTotal] = useState(0);
   const [filmstripCollapsed, setFilmstripCollapsed] = useState(() => {
     try {
       return window.localStorage.getItem('lumbarlabel.filmstripCollapsed') === '1';
@@ -57,10 +64,12 @@ export default function App() {
   const handleAgentFinished = useCallback((finished: AgentJobSnapshot) => {
     const current = stateRef.current;
     const total = finished.result.drafts.length + finished.result.missing.length;
-    if (finished.status === 'completed') {
-      if (finished.result.warnings.length > 0) {
+    const warnings = dedupeAgentWarnings(finished.result.warnings);
+    const status = effectiveAgentStatus(finished);
+    if (status === 'completed') {
+      if (warnings.length > 0) {
         current.showToast(
-          `助手完成：${total} 条草稿，${finished.result.warnings.length} 条提示`,
+          `助手完成：${total} 条草稿，${warnings.length} 条提示`,
           total > 0 ? 'success' : 'info',
         );
       } else if (total > 0) {
@@ -68,6 +77,11 @@ export default function App() {
       } else {
         current.showToast('助手已完成', 'success');
       }
+    } else if (status === 'partial') {
+      current.showToast(
+        `助手达到步骤上限：${total} 条草稿${warnings.length ? `，${warnings.length} 条提示` : ''}`,
+        'info',
+      );
     } else if (finished.status === 'cancelled') {
       current.showToast('助手任务已取消', 'info');
     } else {
@@ -85,6 +99,7 @@ export default function App() {
 
   const agent = useAgent({
     subject: state.subject,
+    repeat: state.activeRepeat,
     onJobFinished: handleAgentFinished,
   });
 
@@ -114,16 +129,47 @@ export default function App() {
     void current.undo();
   }, []);
 
+  const refreshReviewTotal = useCallback(() => {
+    const current = stateRef.current;
+    const repeat = current.activeRepeat;
+    void fetchReviewQueue({
+      limit: 1,
+      subject: repeat && current.subject ? current.subject : undefined,
+      repeat: repeat ?? undefined,
+    })
+      .then((response) => {
+        setReviewTotal(
+          typeof response.total === 'number'
+            ? response.total
+            : response.count ?? response.items.length,
+        );
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (state.phase !== 'ready') return;
+    refreshReviewTotal();
+  }, [
+    state.phase,
+    state.subject,
+    state.activeRepeat,
+    state.history.undo_count,
+    state.history.redo_count,
+    refreshReviewTotal,
+  ]);
+
   const handleReviewJump = useCallback((item: ReviewQueueItem) => {
     const current = stateRef.current;
     setDialog(null);
     setInspectorTab('annotate');
     if (!VERTEBRAE.includes(item.vertebra as Vertebra)) return;
     void current.jumpToAgentResult({
+      subject: item.subject ?? current.subject ?? undefined,
       series: item.series,
       frame: item.frame,
       vertebra: item.vertebra as Vertebra,
-      repeat: null,
+      repeat: current.activeRepeat ?? null,
     });
   }, []);
 
@@ -131,7 +177,8 @@ export default function App() {
     const current = stateRef.current;
     if (!current.subject) return;
     void current.reloadFrame(true);
-  }, []);
+    refreshReviewTotal();
+  }, [refreshReviewTotal]);
 
   const handleReviewNotify = useCallback(
     (message: string, tone: 'info' | 'success' | 'error') => {
@@ -189,6 +236,10 @@ export default function App() {
 
   const requestDeleteTemplate = useCallback(() => {
     const current = stateRef.current;
+    if (current.activeRepeat) {
+      current.showToast('盲标模式下不可修改共享模板，请先退出盲标', 'error');
+      return;
+    }
     if (current.candidate || current.templateDraft) {
       current.showToast('请先完成或取消当前操作，再删除模板', 'error');
       return;
@@ -203,6 +254,55 @@ export default function App() {
       vertebra: current.vertebra,
       sourceImage: template.source_image,
     });
+  }, []);
+
+  const requestConfirmCurrent = useCallback((advance = false) => {
+    const current = stateRef.current;
+    if (current.busy) return;
+    const cand = current.candidate;
+    if (cand) {
+      const detail = current.context?.frame_detail;
+      const existingConfirmed =
+        detail?.vertebrae?.[cand.vertebra]?.review_state === 'confirmed' ||
+        detail?.missing?.[cand.vertebra]?.review_state === 'confirmed';
+      if (existingConfirmed) {
+        setDialog({
+          type: 'overwriteConfirm',
+          action: 'confirmCurrent',
+          vertebra: cand.vertebra,
+          advance,
+        });
+        return;
+      }
+    }
+    void current.confirmCurrent(advance);
+  }, []);
+
+  const requestFlip = useCallback(() => {
+    const current = stateRef.current;
+    if (current.candidate || current.templateDraft) {
+      void current.flipAction();
+      return;
+    }
+    const measurement = current.selectedMeasurement;
+    if (measurement?.review_state === 'confirmed') {
+      setDialog({
+        type: 'overwriteConfirm',
+        action: 'flip',
+        vertebra: current.selected ?? current.vertebra,
+      });
+      return;
+    }
+    void current.flipAction();
+  }, []);
+
+  const requestExport = useCallback(() => {
+    const current = stateRef.current;
+    if (current.activeRepeat) {
+      current.showToast('盲标模式下不可导出主标注，请先退出盲标', 'info');
+      return;
+    }
+    setDialog({ type: 'export' });
   }, []);
 
   const requestConfirmFrame = useCallback(() => {
@@ -251,6 +351,8 @@ export default function App() {
     setDialog,
     requestDelete,
     requestMissing,
+    requestConfirmCurrent,
+    requestFlip,
   });
 
   const contextText = (() => {
@@ -313,7 +415,7 @@ export default function App() {
                 </div>
                 {unauthorized ? (
                   <div>
-                    本地 API 已启用每此启动的访问 token。请从 LumbarLabel 桌面应用启动；
+                    本地 API 已启用每次启动的访问 token。请从 LumbarLabel 桌面应用启动；
                     浏览器开发模式请连接未启用 token 的本地 API，或确认 Tauri 配置的端口与 token。
                   </div>
                 ) : (
@@ -458,11 +560,14 @@ export default function App() {
         onOpenShortcuts={() => setDialog({ type: 'shortcuts' })}
         onOpenSettings={() => setDialog({ type: 'settings' })}
         onOpenRepeats={() => setDialog({ type: 'repeats' })}
+        reviewCount={reviewTotal}
         onOpenReviewQueue={() => {
           if (stateRef.current.subject) setDialog({ type: 'reviewQueue' });
         }}
         onOpenQc={() => setDialog({ type: 'qc' })}
-        onOpenExport={() => setDialog({ type: 'export' })}
+        onOpenExport={requestExport}
+        exportDisabled={Boolean(state.activeRepeat)}
+        exportDisabledReason="盲标模式下不可导出主标注，请先退出盲标"
       />
       <Toolbar
         hasFrame={hasFrame}
@@ -488,7 +593,7 @@ export default function App() {
         onCancelDraft={() => state.cancelTemplateDraft(true)}
         onToggleArcLong={state.toggleDraftArcLong}
         onCancelCandidate={() => state.cancelCandidate(true)}
-        onFlip={state.flipAction}
+        onFlip={requestFlip}
         invert={state.invert}
         overlay={state.overlay}
         crosshair={state.crosshair}
@@ -507,9 +612,10 @@ export default function App() {
         onFit={() => canvasRef.current?.fit()}
         onActualSize={() => canvasRef.current?.actualSize()}
         onSaveDraft={() => void state.saveDraft()}
-        onConfirm={() => void state.confirmCurrent()}
+        onConfirm={() => requestConfirmCurrent(false)}
         onDelete={requestDelete}
         onMissing={requestMissing}
+        repeatId={state.activeRepeat}
       />
 
       <div className="workspace">
@@ -618,9 +724,9 @@ export default function App() {
             onSelectVariant={state.selectTemplateVariant}
             onPlaceTemplate={state.enterPlacement}
             onEditSelected={() => state.editSelected()}
-            onFlip={state.flipAction}
+            onFlip={requestFlip}
             onSaveDraft={() => void state.saveDraft()}
-            onConfirm={() => void state.confirmCurrent()}
+            onConfirm={() => requestConfirmCurrent(false)}
             onConfirmFrame={requestConfirmFrame}
             onDelete={requestDelete}
             onMissing={requestMissing}
@@ -654,6 +760,8 @@ export default function App() {
               job={agent.job}
               starting={agent.starting}
               error={agent.startError}
+              pollError={agent.pollError}
+              onRetryPoll={agent.retryPoll}
               onRetryConfig={() => void agent.loadConfig()}
               onOpenSettings={() => setDialog({ type: 'settings' })}
               onStart={agent.startJob}
@@ -663,6 +771,7 @@ export default function App() {
               canUndoJob={canUndoAgent}
               recentJobs={agent.recentJobs}
               onSelectJob={agent.selectJob}
+              onClearJob={agent.clearJob}
             />
           )}
         </div>

@@ -25,7 +25,7 @@
   background: rgba(255, 69, 58, 0.08);
   border: 1px solid rgba(255, 69, 58, 0.24);
   color: #ffb3ae;
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .export-preflight-error span {
@@ -58,7 +58,7 @@
 }
 
 .export-preflight-sub {
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.35;
   color: var(--muted);
 }
@@ -79,7 +79,7 @@
 }
 
 .export-preflight-note {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--faint);
 }
 
@@ -147,7 +147,7 @@
 
 .export-option-action {
   flex: none;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--accent-hover);
   white-space: nowrap;
 }

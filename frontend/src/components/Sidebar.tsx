@@ -113,6 +113,13 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [query, onlyIncomplete, onlyAiDrafts, subject, series]);
 
+  // Search/filter state is frame-list scoped; reset when object or series changes.
+  useEffect(() => {
+    setQuery('');
+    setOnlyIncomplete(false);
+    setOnlyAiDrafts(false);
+  }, [subject, series]);
+
   useEffect(() => {
     const element = scrollRef.current;
     if (!element || !currentFrame) return;

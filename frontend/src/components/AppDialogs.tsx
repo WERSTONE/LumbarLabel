@@ -66,7 +66,9 @@ export function AppDialogs({
         measurement={dialogMeasurement}
         onClose={() => setDialog(null)}
         onSubmit={state.submitMissing}
-        onClear={() => state.clearMissing(dialogVertebra)}
+        onClear={(overwriteConfirmed) =>
+          state.clearMissing(dialogVertebra, { overwriteConfirmed })
+        }
       />
     ) : null}
 
@@ -82,6 +84,35 @@ export function AppDialogs({
           setDialog(null);
           if (drafts.length === 0) return;
           void state.confirmFrame();
+        }}
+      />
+    ) : null}
+
+    {dialog?.type === 'overwriteConfirm' ? (
+      <ConfirmDialog
+        title={
+          dialog.action === 'flip'
+            ? `覆盖并反转 ${dialog.vertebra}？`
+            : `覆盖 ${dialog.vertebra} 已确认标注？`
+        }
+        message={
+          dialog.action === 'flip'
+            ? `将以反转方向覆盖 ${dialog.vertebra} 已确认的标注并保持已确认状态；可用撤销恢复。`
+            : `将覆盖 ${dialog.vertebra} 已确认的标注并保存为已确认；可用撤销恢复。`
+        }
+        confirmLabel={dialog.action === 'flip' ? '覆盖并反转' : '覆盖并确认'}
+        danger
+        onCancel={() => setDialog(null)}
+        onConfirm={() => {
+          const target = dialog;
+          setDialog(null);
+          if (target.action === 'confirmCurrent') {
+            void stateRef.current.confirmCurrent(target.advance ?? false, {
+              overwriteConfirmed: true,
+            });
+          } else {
+            void stateRef.current.flipAction({ overwriteConfirmed: true });
+          }
         }}
       />
     ) : null}
@@ -140,13 +171,13 @@ export function AppDialogs({
       <ConfirmDialog
         title={
           state.activeRepeat
-            ? `沿用上一帧标注（盲标 ${state.activeRepeat}）？`
-            : '沿用上一帧标注？'
+            ? `沿用上一帧测量标注（盲标 ${state.activeRepeat}）？`
+            : '沿用上一帧测量标注？'
         }
         message={
           state.activeRepeat
-            ? `将在盲标副本 ${state.activeRepeat} 内，把上一帧该副本的全部椎体标注复制到当前帧作为草稿，仅填充当前帧未记录的椎体；不会影响原始标注。`
-            : '将上一帧的全部椎体标注复制到当前帧作为草稿，仅填充当前帧未记录的椎体。'
+            ? `将在盲标副本 ${state.activeRepeat} 内，把上一帧该副本的全部已测量标注（不含缺失记录）复制到当前帧作为草稿，仅填充当前帧未记录的椎体；不会影响原始标注。`
+            : '将上一帧的全部已测量标注（不含缺失记录）复制到当前帧作为草稿，仅填充当前帧未记录的椎体。'
         }
         confirmLabel="沿用"
         onCancel={() => setDialog(null)}
@@ -175,6 +206,8 @@ export function AppDialogs({
     {dialog?.type === 'qc' && state.subject ? (
       <QcDialog
         subject={state.subject}
+        series={state.series}
+        seriesList={state.seriesList}
         repeatActive={state.activeRepeat}
         onClose={() => setDialog(null)}
         loadIssues={state.runQc}
@@ -185,6 +218,8 @@ export function AppDialogs({
     {dialog?.type === 'reviewQueue' && state.subject ? (
       <ReviewQueueDialog
         subject={state.subject}
+        subjects={state.subjects.map((item) => item.name)}
+        seriesList={state.seriesList}
         repeatActive={state.activeRepeat}
         onClose={() => setDialog(null)}
         onJump={onReviewJump}

@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from './Icons';
 
 export interface ToastData {
@@ -23,7 +24,7 @@ export function Toast({
 
   if (!toast) return null;
 
-  return (
+  return createPortal(
     <div
       key={toast.id}
       className={`toast toast-${toast.tone}`}
@@ -48,6 +49,7 @@ export function Toast({
       >
         <Icon name="x" size={12} />
       </button>
-    </div>
+    </div>,
+    document.body,
   );
 }

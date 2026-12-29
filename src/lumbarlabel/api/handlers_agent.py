@@ -50,6 +50,16 @@ def _agent_track_preflight_payload(
     subject = _query_value(query, "subject", required=True)
     series = _query_value(query, "series", required=True)
     frame = _query_value(query, "frame", required=True)
+    repeat = _parse_repeat(
+        _query_value(query, "repeat", required=False, default=None),
+        "query parameter 'repeat'",
+    )
+    if repeat is not None:
+        raise ApiError(
+            400,
+            "blind repeat scope does not support batch tracking preflight",
+            "batch tracking is only available on primary annotations",
+        )
     frame_count = _query_int(query, "frame_count", default=None)
     if frame_count is not None and int(frame_count) < 1:
         raise ApiError(
@@ -71,17 +81,24 @@ def _agent_test_capabilities_payload(
 ) -> dict[str, Any]:
     base = state.agent_manager.config()
     base_url = base.base_url
+    base_url_changed = False
     raw_base_url = body.get("base_url")
     if isinstance(raw_base_url, str) and raw_base_url.strip():
         base_url = core_agent._normalize_base_url(raw_base_url)
+        base_url_changed = (
+            base_url.rstrip("/") != base.base_url.strip().rstrip("/")
+        )
     model = base.model
     raw_model = body.get("model")
     if isinstance(raw_model, str) and raw_model.strip():
         model = raw_model.strip()
-    api_key = base.api_key
     raw_api_key = body.get("api_key")
     if isinstance(raw_api_key, str) and raw_api_key.strip():
         api_key = raw_api_key.strip()
+    elif base_url_changed:
+        api_key = ""
+    else:
+        api_key = base.api_key
     config = core_agent.AgentConfig(
         enabled=base.enabled,
         provider=base.provider,

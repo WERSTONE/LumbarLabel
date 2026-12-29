@@ -69,6 +69,7 @@ MULTI-ROUND WORKFLOW
 
 BLIND / SAFETY
 - Blind runs: get_frame_context(include_annotations=False); render_frame/render_vertebra(show_existing=False). Do not read annotation files or reference data.
+- Explicit repeat scope: pass repeat=<id> to list_frames/get_frame_context/render_frame/render_vertebra/save_draft/save_drafts/mark_missing/get_qc_issues. Reads/writes then stay inside that repeat file and never fall back to primary annotations. track_from_previous is rejected in repeat scope; get_qc_issues scans only that repeat. Omitting repeat keeps the legacy primary-scope behavior.
 - Never write confirmed; never pass overwrite_confirmed=True unless explicitly requested by the user.
 - Ask get_annotation_guide() for per-vertebra teaching examples (S1..L1), candidate formulas, and the full round-by-round checklist.
 """
@@ -94,10 +95,16 @@ def list_frames(
     status: str | None = None,
     limit: int = 40,
     offset: int = 0,
+    repeat: str | None = None,
 ) -> dict:
-    """List frames with annotation status (none/partial/draft/confirmed); supports filter and paging."""
+    """List frames with annotation status (none/partial/draft/confirmed); optional repeat scopes reads to that blind repeat only."""
     return mcp_ops.list_frames(
-        subject, series, status=status, limit=limit, offset=offset
+        subject,
+        series,
+        status=status,
+        limit=limit,
+        offset=offset,
+        repeat=repeat,
     )
 
 
@@ -170,11 +177,13 @@ def get_frame_context(
     frame: str,
     previous_lookback: int = 20,
     include_annotations: bool = True,
+    repeat: str | None = None,
 ) -> dict:
     """Get image size, existing annotations/missing records, templates, and nearby annotated frames.
 
     Set include_annotations=False for blind visual annotation/evaluation: current
     annotations, missing records, status and nearby annotated frames are hidden.
+    Pass repeat=<id> to read only that blind repeat (primary annotations never leak).
     """
     return mcp_ops.get_frame_context(
         subject,
@@ -182,6 +191,7 @@ def get_frame_context(
         frame,
         previous_lookback=previous_lookback,
         include_annotations=include_annotations,
+        repeat=repeat,
     )
 
 
@@ -258,6 +268,7 @@ def render_frame(
     grid_step: float | None = None,
     title: str = "",
     auto_crop: bool = False,
+    repeat: str | None = None,
 ) -> Any:
     """Render enhanced frame with optional grid, existing annotations, and candidate template placements.
 
@@ -288,6 +299,7 @@ def render_frame(
         grid_step=grid_step,
         title=title,
         auto_crop=auto_crop,
+        repeat=repeat,
     )
     return [_image(meta["path"]), meta]
 
@@ -396,8 +408,9 @@ def render_vertebra(
     denoise: bool = True,
     temporal_window: int | None = None,
     focus_endplate: bool = False,
+    repeat: str | None = None,
 ) -> Any:
-    """Render a single-vertebra visual workbench (template preview + zoomed local crop with candidate/centroid/direction/grid/params and existing status). candidate accepts standard params, bbox, quad, or endplate_points; returns image + metadata (path, view_bbox, resolved candidate, template info)."""
+    """Render a single-vertebra visual workbench (template preview + zoomed local crop with candidate/centroid/direction/grid/params and existing status). candidate accepts standard params, bbox, quad, or endplate_points; returns image + metadata (path, view_bbox, resolved candidate, template info). Pass repeat=<id> for blind repeat-only existing overlays."""
     meta = mcp_ops.render_vertebra(
         subject,
         series,
@@ -412,6 +425,7 @@ def render_vertebra(
         denoise=denoise,
         temporal_window=temporal_window,
         focus_endplate=focus_endplate,
+        repeat=repeat,
     )
     return [_image(meta["path"]), meta]
 
@@ -434,8 +448,9 @@ def save_draft(
     endplate_points: list[list[float]] | None = None,
     endplate_angle_deg: float | None = None,
     overwrite_confirmed: bool = False,
+    repeat: str | None = None,
 ) -> dict:
-    """Save one candidate as an LLM draft (source=llm, review_state=draft); confirmed records are protected. Accepts one of: cx/cy/lam/phi_deg (or endplate_angle_deg), bbox, quad, or superior-endplate endplate_points; never mix styles."""
+    """Save one candidate as an LLM draft (source=llm, review_state=draft); confirmed records are protected. Accepts one of: cx/cy/lam/phi_deg (or endplate_angle_deg), bbox, quad, or superior-endplate endplate_points; never mix styles. Pass repeat=<id> to write only that blind repeat."""
     return mcp_ops.save_draft(
         subject,
         series,
@@ -454,6 +469,7 @@ def save_draft(
         endplate_angle_deg=endplate_angle_deg,
         source="llm",
         overwrite_confirmed=overwrite_confirmed,
+        repeat=repeat,
     )
 
 
@@ -464,8 +480,9 @@ def save_drafts(
     frame: str,
     candidates: list[dict],
     overwrite_confirmed: bool = False,
+    repeat: str | None = None,
 ) -> dict:
-    """Save several candidates to a frame as LLM drafts atomically; each candidate accepts standard params, bbox, quad, or endplate_points (one style per candidate, never mix); duplicate vertebrae/confirmed conflicts are rejected."""
+    """Save several candidates to a frame as LLM drafts atomically; each candidate accepts standard params, bbox, quad, or endplate_points (one style per candidate, never mix); duplicate vertebrae/confirmed conflicts are rejected. Pass repeat=<id> to write only that blind repeat."""
     return mcp_ops.save_drafts(
         subject,
         series,
@@ -473,6 +490,7 @@ def save_drafts(
         candidates,
         source="llm",
         overwrite_confirmed=overwrite_confirmed,
+        repeat=repeat,
     )
 
 
@@ -485,8 +503,9 @@ def mark_missing(
     reason: str = "occluded",
     note: str = "",
     overwrite_confirmed: bool = False,
+    repeat: str | None = None,
 ) -> dict:
-    """Mark a vertebra as missing/not visible (draft, source=llm). Reasons: out_of_view, occluded, blurred, endplate_not_visible, template_fail, other."""
+    """Mark a vertebra as missing/not visible (draft, source=llm). Reasons: out_of_view, occluded, blurred, endplate_not_visible, template_fail, other. Pass repeat=<id> to write only that blind repeat."""
     return mcp_ops.mark_missing(
         subject,
         series,
@@ -496,6 +515,7 @@ def mark_missing(
         note=note,
         overwrite_confirmed=overwrite_confirmed,
         source="llm",
+        repeat=repeat,
     )
 
 
@@ -506,21 +526,27 @@ def track_from_previous(
     frame: str,
     vertebrae: list[str] | None = None,
     max_lookback: int = 30,
+    repeat: str | None = None,
 ) -> dict:
-    """Track per-vertebra candidates from nearest annotated anchor frames (prefers confirmed); returns proposals + confidence, no write."""
+    """Track per-vertebra candidates from nearest annotated anchor frames (prefers confirmed); returns proposals + confidence, no write. Rejected when repeat is provided (blind scope cannot read primary anchors)."""
     return mcp_ops.track_from_previous(
         subject,
         series,
         frame,
         vertebrae=vertebrae,
         max_lookback=max_lookback,
+        repeat=repeat,
     )
 
 
 @server.tool()
-def get_qc_issues(subject: str, limit: int = 100) -> dict:
-    """Scan a subject for suspicious annotations (angle/centroid/lambda/sign/edge)."""
-    return mcp_ops.get_qc_issues(subject, limit=limit)
+def get_qc_issues(
+    subject: str, limit: int = 100, repeat: str | None = None
+) -> dict:
+    """Scan a subject for suspicious annotations (angle/centroid/lambda/sign/edge). Pass repeat=<id> to scan only that blind repeat file."""
+    return mcp_ops.get_qc_issues(
+        subject, limit=limit, repeat=repeat
+    )
 
 
 def main() -> None:

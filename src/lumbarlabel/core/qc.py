@@ -8,7 +8,7 @@ import numpy as np
 
 from . import geometry
 from .models import VERTEBRAE
-from .store import SubjectStore, scan_subject
+from .store import SubjectStore, normalize_repeat_id, scan_subject
 
 
 @dataclass
@@ -45,14 +45,23 @@ def scan_subject_qc(
     shift_ratio: float = 0.35,
     lam_ratio: float = 0.15,
     edge_threshold: float = 0.25,
+    *,
+    series: str | None = None,
+    repeat: str | None = None,
 ) -> list[QCIssue]:
     root = Path(root)
     store = SubjectStore(root)
+    repeat_id = normalize_repeat_id(repeat, label="repeat")
     issues: list[QCIssue] = []
-    for series in scan_subject(root):
+    for series_entry in scan_subject(root):
+        if series is not None and series_entry.name != series:
+            continue
         previous = {}
-        for image in series.images:
-            frame = store.load_frame(image, 0, 0)
+        for image in series_entry.images:
+            if repeat_id is not None:
+                frame = store.load_repeat(image, repeat_id, 0, 0)
+            else:
+                frame = store.load_frame(image, 0, 0)
             if not frame.vertebrae and not frame.missing:
                 previous = {}
                 continue
@@ -75,7 +84,7 @@ def scan_subject_qc(
                         if angle_delta > angle_threshold:
                             issues.append(
                                 QCIssue(
-                                    series.name,
+                                    series_entry.name,
                                     image.name,
                                     vertebra,
                                     "angle_jump",
@@ -87,7 +96,7 @@ def scan_subject_qc(
                         if int(measurement.sign) != int(prior.sign):
                             issues.append(
                                 QCIssue(
-                                    series.name,
+                                    series_entry.name,
                                     image.name,
                                     vertebra,
                                     "sign_flip",
@@ -110,7 +119,7 @@ def scan_subject_qc(
                     if shift / size > shift_ratio:
                         issues.append(
                             QCIssue(
-                                series.name,
+                                series_entry.name,
                                 image.name,
                                 vertebra,
                                 "centroid_shift",
@@ -124,7 +133,7 @@ def scan_subject_qc(
                     if prior_lam > 1e-6 and abs(lam / prior_lam - 1.0) > lam_ratio:
                         issues.append(
                             QCIssue(
-                                series.name,
+                                series_entry.name,
                                 image.name,
                                 vertebra,
                                 "lambda_jump",
@@ -139,7 +148,7 @@ def scan_subject_qc(
                 ):
                     issues.append(
                         QCIssue(
-                            series.name,
+                            series_entry.name,
                             image.name,
                             vertebra,
                             "low_edge_score",

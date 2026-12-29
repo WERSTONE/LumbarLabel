@@ -81,14 +81,14 @@ function formatArea(value: number): string {
 
 function measurementStateLabel(measurement: Measurement): string {
   const ai = Boolean(measurement.source?.toLowerCase().startsWith('llm'));
-  if (measurement.review_state === 'draft') return ai ? 'AI草稿' : '草稿';
-  return ai ? 'AI已确认' : '已确认';
+  if (measurement.review_state === 'draft') return ai ? 'AI 草稿' : '草稿';
+  return ai ? 'AI 已确认' : '已确认';
 }
 
 function missingStateLabel(record: MissingRecord): string {
   const ai = Boolean(record.source?.toLowerCase().startsWith('llm'));
-  if (record.review_state === 'draft') return ai ? 'AI草稿' : '草稿';
-  return ai ? 'AI缺失' : '缺失';
+  if (record.review_state === 'draft') return ai ? 'AI 草稿' : '草稿';
+  return ai ? 'AI 已确认' : '已确认';
 }
 
 function variantKey(variant: TemplateVariant): string {
@@ -265,6 +265,7 @@ export function Inspector({
   const selectedMissing = selected ? missing[selected] ?? null : null;
   const selectedMismatch = isTemplateMismatch(selectedMeasurement, activeTemplate);
   const locked = Boolean(busy);
+  const templatesLocked = Boolean(repeatId);
 
   const readout = (() => {
     if (candidate) {
@@ -322,7 +323,9 @@ export function Inspector({
                   {selected} · {measurementStateLabel(selectedMeasurement)}
                 </span>
               ) : selectedMissing ? (
-                <span className="chip chip-muted">{selected} · 缺失</span>
+                <span className="chip chip-muted">
+                  {selected} · 缺失 · {missingStateLabel(selectedMissing)}
+                </span>
               ) : null}
             </div>
           </div>
@@ -661,8 +664,12 @@ export function Inspector({
                   <button
                     type="button"
                     className="btn-icon-plain"
-                    disabled={locked || Boolean(candidate)}
-                    title="新建模板（当前椎体）"
+                    disabled={locked || Boolean(candidate) || templatesLocked}
+                    title={
+                      templatesLocked
+                        ? '盲标模式下不可修改共享模板，请先退出盲标'
+                        : '新建模板（当前椎体）'
+                    }
                     aria-label="新建模板"
                     onClick={onNewTemplate}
                   >
@@ -671,8 +678,12 @@ export function Inspector({
                   <button
                     type="button"
                     className="btn-icon-plain"
-                    disabled={!activeTemplate || locked || Boolean(candidate)}
-                    title="编辑活动模板轮廓与上终板"
+                    disabled={!activeTemplate || locked || Boolean(candidate) || templatesLocked}
+                    title={
+                      templatesLocked
+                        ? '盲标模式下不可修改共享模板，请先退出盲标'
+                        : '编辑活动模板轮廓与上终板（来源帧不同会自动跳转并提示）'
+                    }
                     aria-label="编辑活动模板"
                     onClick={onEditTemplate}
                   >
@@ -681,8 +692,12 @@ export function Inspector({
                   <button
                     type="button"
                     className="btn-icon-plain btn-icon-danger"
-                    disabled={!activeTemplate || locked || Boolean(candidate)}
-                    title="删除当前活动模板变体"
+                    disabled={!activeTemplate || locked || Boolean(candidate) || templatesLocked}
+                    title={
+                      templatesLocked
+                        ? '盲标模式下不可修改共享模板，请先退出盲标'
+                        : '删除当前活动模板变体'
+                    }
                     aria-label="删除活动模板变体"
                     onClick={onDeleteTemplate}
                   >
@@ -789,11 +804,11 @@ export function Inspector({
                     templateDraft.arcStart === null ||
                     templateDraft.arcEnd === null
                   }
-                  title="切换上终板短弧/长弧（Tab / X）"
+                  title={`切换上终板短弧/长弧（当前：${templateDraft.arcLong ? '长弧' : '短弧'}，Tab / X）`}
                   onClick={onToggleDraftArc}
                 >
                   <Icon name="branch" size={14} />
-                  弧段
+                  {templateDraft.arcLong ? '长弧' : '短弧'}
                 </button>
                 <button
                   type="button"
@@ -886,7 +901,7 @@ export function Inspector({
             type="button"
             className="btn btn-primary action-btn"
             disabled={!canConfirm || locked}
-            title="确认（Enter）"
+            title="确认并保存为已确认（Enter）"
             onClick={onConfirm}
           >
             <Icon name="check" size={15} />

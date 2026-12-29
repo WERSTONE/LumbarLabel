@@ -29,6 +29,7 @@ def track_from_previous(
     data_root: str | None = None,
     max_lookback: int = 30,
     similarity: Any = None,
+    repeat: str | None = None,
 ) -> dict:
     """Track template placements from the nearest annotated anchor frame.
 
@@ -37,6 +38,10 @@ def track_from_previous(
     fall back to a draft anchor and mark ``anchor_is_draft``. Returns candidate
     transforms plus per-anchor confidence statistics (does not write).
     """
+    if repeat is not None and str(repeat).strip():
+        raise ValueError(
+            "track_from_previous is not available in blind/repeat scope"
+        )
     if int(max_lookback) < 1:
         raise ValueError("max_lookback must be >= 1")
     root = resolve_subject(subject, data_root)

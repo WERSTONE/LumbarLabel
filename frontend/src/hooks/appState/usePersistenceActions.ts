@@ -4,7 +4,7 @@ import {
   clearMissing as clearMissingApi,
   confirmMeasurements,
   deleteMeasurement,
-  errorMessage,
+  safeErrorMessage,
   markMissing,
   saveMeasurement,
 } from '../../api/client';
@@ -60,7 +60,11 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
           showToast('草稿已保存，但重新载入上下文失败', 'error');
         }
       } catch (error) {
-        showToast(`保存草稿失败：${errorMessage(error)}`, 'error');
+        const message =
+          error instanceof ApiError && error.status === 409
+            ? '该椎体已有已确认记录，草稿不能直接覆盖；请使用“确认”覆盖并确认，或先取消编辑。'
+            : safeErrorMessage(error);
+        showToast(`保存草稿失败：${message}`, 'error');
       } finally {
         endBusy();
       }
@@ -79,7 +83,10 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
   );
 
   const confirmCurrent = useCallback(
-    async (advance = false): Promise<void> => {
+    async (
+      advance = false,
+      options?: { overwriteConfirmed?: boolean },
+    ): Promise<void> => {
       if (busyRef.current) return;
       const subjectName = subjectRef.current;
       const seriesName = seriesRef.current;
@@ -88,9 +95,16 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
       const cand = candidateRef.current;
 
       if (cand) {
-        if (!beginBusy('confirm')) return;
         const existing = contextRef.current?.frame_detail?.vertebrae?.[cand.vertebra];
-        const existingConfirmed = existing?.review_state === 'confirmed';
+        const existingMissing = contextRef.current?.frame_detail?.missing?.[cand.vertebra];
+        const existingConfirmed =
+          existing?.review_state === 'confirmed' ||
+          existingMissing?.review_state === 'confirmed';
+        if (existingConfirmed && !options?.overwriteConfirmed) {
+          showToast('覆盖已确认记录前需要显式确认', 'info');
+          return;
+        }
+        if (!beginBusy('confirm')) return;
         let saved = false;
         try {
           if (existingConfirmed) {
@@ -105,6 +119,7 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
               template_source: cand.template.source_image,
               review_state: 'confirmed',
               source: 'web',
+              overwrite_confirmed: true,
               repeat: activeRepeatRef.current ?? undefined,
             });
             saved = true;
@@ -153,12 +168,12 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
             await loadContextFor(subjectName, seriesName, frameName, {
               preserveSelection: true,
             });
-            showToast(`草稿已保存，但确认失败：${errorMessage(error)}`, 'error');
+            showToast(`草稿已保存，但确认失败：${safeErrorMessage(error)}`, 'error');
           } else {
             const detail =
               error instanceof ApiError && error.status === 409
-                ? `${errorMessage(error)}（已确认标注不会被草稿覆盖；可继续调整后点“确认”）`
-                : errorMessage(error);
+                ? '目标包含已确认记录，已确认标注不会被静默覆盖；请确认覆盖后重试。'
+                : safeErrorMessage(error);
             showToast(`确认失败：${detail}`, 'error');
           }
         } finally {
@@ -190,7 +205,7 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
         if (reloaded) showToast(`${level} 已确认`, 'success');
         else showToast('已确认，但重新载入上下文失败', 'error');
       } catch (error) {
-        showToast(`确认失败：${errorMessage(error)}`, 'error');
+        showToast(`确认失败：${safeErrorMessage(error)}`, 'error');
       } finally {
         endBusy();
       }
@@ -228,7 +243,7 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
       if (reloaded) showToast('整帧草稿已确认', 'success');
       else showToast('已确认，但重新载入上下文失败', 'error');
     } catch (error) {
-      showToast(`确认整帧失败：${errorMessage(error)}`, 'error');
+      showToast(`确认整帧失败：${safeErrorMessage(error)}`, 'error');
     } finally {
       endBusy();
     }
@@ -270,29 +285,38 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
       if (reloaded) showToast(`${level} 标注已删除`, 'success');
       else showToast('已删除，但重新载入上下文失败', 'error');
     } catch (error) {
-      showToast(`删除失败：${errorMessage(error)}`, 'error');
+      showToast(`删除失败：${safeErrorMessage(error)}`, 'error');
     } finally {
       endBusy();
     }
   }, [beginBusy, endBusy, loadContextFor, setSelection, showToast]);
 
   const submitMissing = useCallback(
-    async (payload: {
-      reason: string;
-      note: string;
-      position: string;
-      direction: string;
-    }): Promise<string | null> => {
+    async (
+      payload: {
+        reason: string;
+        note: string;
+        position: string;
+        direction: string;
+      },
+      options?: { reviewState?: 'draft' | 'confirmed'; overwriteConfirmed?: boolean },
+    ): Promise<string | null> => {
       if (templateDraftRef.current) return '请先保存或取消模板编辑，再修改可见性。';
-      if (!beginBusy('missing')) return '正在处理其他操作，请稍候。';
       const subjectName = subjectRef.current;
       const seriesName = seriesRef.current;
       const frameName = frameRef.current;
       const level = vertebraRef.current;
       if (!subjectName || !seriesName || !frameName) {
-        endBusy();
         return '没有可用的当前帧。';
       }
+      const detail = contextRef.current?.frame_detail;
+      const existingConfirmed =
+        detail?.vertebrae?.[level]?.review_state === 'confirmed' ||
+        detail?.missing?.[level]?.review_state === 'confirmed';
+      if (existingConfirmed && !options?.overwriteConfirmed) {
+        return '修改已确认记录前需要显式确认覆盖。';
+      }
+      if (!beginBusy('missing')) return '正在处理其他操作，请稍候。';
       try {
         await markMissing({
           subject: subjectName,
@@ -305,7 +329,8 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
           direction: payload.direction,
           position_status: payload.position,
           direction_status: payload.direction,
-          review_state: 'confirmed',
+          review_state: options?.reviewState ?? 'confirmed',
+          overwrite_confirmed: options?.overwriteConfirmed ? true : undefined,
           repeat: activeRepeatRef.current ?? undefined,
         });
         setSelection(level);
@@ -319,17 +344,18 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
         }
         const fullMissing = payload.position !== 'measured';
         const directionMissing = payload.direction !== 'measured';
+        const stateLabel = options?.reviewState === 'draft' ? '（草稿）' : '（已确认）';
         showToast(
           fullMissing
-            ? `${level} 已标记缺失`
+            ? `${level} 已标记缺失${stateLabel}`
             : directionMissing
-              ? `${level} 方向已设为缺失`
-              : `${level} 可见性已更新`,
+              ? `${level} 方向已设为缺失${stateLabel}`
+              : `${level} 可见性已更新${stateLabel}`,
           'success',
         );
         return null;
       } catch (error) {
-        const message = errorMessage(error);
+        const message = safeErrorMessage(error);
         showToast(`更新可见性失败：${message}`, 'error');
         return message;
       } finally {
@@ -340,21 +366,31 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
   );
 
   const clearMissing = useCallback(
-    async (level: Vertebra): Promise<string | null> => {
-      if (!beginBusy('missing')) return '正在处理其他操作，请稍候。';
+    async (
+      level: Vertebra,
+      options?: { overwriteConfirmed?: boolean },
+    ): Promise<string | null> => {
+      const detail = contextRef.current?.frame_detail;
+      const existingConfirmed =
+        detail?.vertebrae?.[level]?.review_state === 'confirmed' ||
+        detail?.missing?.[level]?.review_state === 'confirmed';
+      if (existingConfirmed && !options?.overwriteConfirmed) {
+        return '清除已确认记录前需要显式确认覆盖。';
+      }
       const subjectName = subjectRef.current;
       const seriesName = seriesRef.current;
       const frameName = frameRef.current;
       if (!subjectName || !seriesName || !frameName) {
-        endBusy();
         return '没有可用的当前帧。';
       }
+      if (!beginBusy('missing')) return '正在处理其他操作，请稍候。';
       try {
         await clearMissingApi({
           subject: subjectName,
           series: seriesName,
           frame: frameName,
           vertebra: level,
+          overwrite_confirmed: options?.overwriteConfirmed ? true : undefined,
           repeat: activeRepeatRef.current ?? undefined,
         });
         setSelection(level);
@@ -369,7 +405,7 @@ export function usePersistenceActions(core: AppCore, nav: FrameNavigation) {
         showToast(`${level} 缺失标记已清除`, 'success');
         return null;
       } catch (error) {
-        const message = errorMessage(error);
+        const message = safeErrorMessage(error);
         showToast(`清除缺失失败：${message}`, 'error');
         return message;
       } finally {

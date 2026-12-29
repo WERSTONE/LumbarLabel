@@ -411,7 +411,7 @@ describe('phase 2 API surface', () => {
       ),
     );
     const result = await downloadExport('0001', 'csv');
-    expect(result.filename).toBe('0001_export.zip');
+    expect(result.filename).toBe('0001_measurements.csv.zip');
     expect(result.blob).toBe(blob);
   });
 });
@@ -519,7 +519,7 @@ describe('phase 3 API config bootstrap and auth', () => {
     expect(new Headers(headerInit.headers).get('X-LumbarLabel-Token')).toBe('tok-export');
     const [fallbackUrl] = fetchMock.mock.calls[1] as unknown as [string];
     expect(fallbackUrl).toContain('token=tok-export');
-    expect(result.filename).toBe('0001_export.zip');
+    expect(result.filename).toBe('0001_all.zip');
     expect(result.blob).toBe(blob);
   });
 

@@ -26,6 +26,81 @@ from .series import SeriesMeta
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 
+REPEAT_ID_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+def normalize_repeat_id(value: Any, *, label: str = "repeat") -> str | None:
+    """Validate and normalize a blind-repeat identifier.
+
+    IDs are used as literal file-name suffixes, so only a compact ASCII-safe
+    alphabet is accepted.  Rejecting path/glob metacharacters avoids filename
+    cleaning collisions and glob-injection surprises in repeat listing.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{label} must be a string")
+    text = value.strip()
+    if not text:
+        return None
+    if not REPEAT_ID_PATTERN.fullmatch(text):
+        raise ValueError(
+            f"invalid {label}: {text!r}; allowed characters are [A-Za-z0-9._-] "
+            "with length 1..64"
+        )
+    return text
+
+
+@contextmanager
+def file_lock(path: Path, timeout: float = 5.0):
+    """Cross-process advisory lock on ``<path>.lock``."""
+    lock_path = Path(path).with_name(Path(path).name + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(lock_path, "a+b")
+    acquired = False
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                handle.write(b"0")
+                handle.flush()
+            start = time.monotonic()
+            while True:
+                try:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    acquired = True
+                    break
+                except OSError:
+                    if time.monotonic() - start > timeout:
+                        raise OSError(
+                            f"timeout waiting for annotation lock: {lock_path}"
+                        )
+                    time.sleep(0.01)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            acquired = True
+        yield
+    finally:
+        if acquired:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        handle.close()
+
 
 def natural_key(name: str):
     return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", name)]
@@ -350,11 +425,15 @@ class SubjectStore:
     def load_frame(self, image: Path, width: int = 0, height: int = 0) -> FrameAnnotation:
         return self._load_frame_file(self.frame_path(image), image, width, height)
 
-    def save_frame(self, image: Path, frame: FrameAnnotation) -> None:
+    def save_frame(
+        self, image: Path, frame: FrameAnnotation, *, locked: bool = False
+    ) -> None:
         frame.touch()
         if not frame.image:
             frame.image = self.rel(image)
-        self._write_json(self.frame_path(image), frame.to_dict())
+        self._write_json(
+            self.frame_path(image), frame.to_dict(), locked=locked
+        )
 
     def delete_frame(self, image: Path) -> None:
         path = self.frame_path(image)
@@ -370,16 +449,34 @@ class SubjectStore:
         return f"{safe}__{image.stem}__"
 
     def repeat_path(self, image: Path, repeat_id: str) -> Path:
-        safe_id = re.sub(r'[<>:"/\\|?*]', "_", str(repeat_id)).strip() or "R2"
-        return self.repeats_dir / f"{self._repeat_prefix(image)}{safe_id}.json"
+        normalized = normalize_repeat_id(repeat_id)
+        if normalized is None:
+            raise ValueError("repeat id must not be empty")
+        return self.repeats_dir / f"{self._repeat_prefix(image)}{normalized}.json"
 
     def list_repeats(self, image: Path) -> list[str]:
         prefix = self._repeat_prefix(image)
         if not self.repeats_dir.exists():
             return []
         ids = []
-        for path in self.repeats_dir.glob(f"{prefix}*.json"):
-            ids.append(path.stem[len(prefix):])
+        for path in self.repeats_dir.iterdir():
+            if not path.is_file() or path.suffix != ".json":
+                continue
+            name = path.name
+            if len(name) > len(prefix) + len(".json") and name.startswith(prefix):
+                repeat_id = name[len(prefix):-len(".json")]
+                if REPEAT_ID_PATTERN.fullmatch(repeat_id):
+                    ids.append(repeat_id)
+        return sorted(ids, key=natural_key)
+
+    def list_subject_repeats(self) -> list[str]:
+        """All blind-repeat ids present on any frame of this subject."""
+        if not self.repeats_dir.exists():
+            return []
+        ids: set[str] = set()
+        for series in scan_subject(self.root):
+            for image in series.images:
+                ids.update(self.list_repeats(image))
         return sorted(ids, key=natural_key)
 
     def load_repeat(
@@ -389,11 +486,20 @@ class SubjectStore:
             self.repeat_path(image, repeat_id), image, width, height
         )
 
-    def save_repeat(self, image: Path, repeat_id: str, frame: FrameAnnotation) -> None:
+    def save_repeat(
+        self,
+        image: Path,
+        repeat_id: str,
+        frame: FrameAnnotation,
+        *,
+        locked: bool = False,
+    ) -> None:
         frame.touch()
         if not frame.image:
             frame.image = self.rel(image)
-        self._write_json(self.repeat_path(image, repeat_id), frame.to_dict())
+        self._write_json(
+            self.repeat_path(image, repeat_id), frame.to_dict(), locked=locked
+        )
 
     def delete_repeat(self, image: Path, repeat_id: str) -> None:
         try:
@@ -412,72 +518,36 @@ class SubjectStore:
 
     @contextmanager
     def _file_lock(self, path: Path, timeout: float = 5.0):
-        lock_path = path.with_name(path.name + ".lock")
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        handle = open(lock_path, "a+b")
-        acquired = False
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                handle.seek(0, os.SEEK_END)
-                if handle.tell() == 0:
-                    handle.write(b"0")
-                    handle.flush()
-                start = time.monotonic()
-                while True:
-                    try:
-                        handle.seek(0)
-                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                        acquired = True
-                        break
-                    except OSError:
-                        if time.monotonic() - start > timeout:
-                            raise OSError(
-                                f"timeout waiting for annotation lock: {lock_path}"
-                            )
-                        time.sleep(0.01)
-            else:
-                import fcntl
-
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-                acquired = True
+        with file_lock(path, timeout=timeout):
             yield
-        finally:
-            if acquired:
-                try:
-                    if os.name == "nt":
-                        import msvcrt
 
-                        handle.seek(0)
-                        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-                    else:
-                        import fcntl
-
-                        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-                except OSError:
-                    pass
-            handle.close()
-
-    def _write_json(self, path: Path, data: dict[str, Any]) -> None:
+    def _write_json(
+        self, path: Path, data: dict[str, Any], *, locked: bool = False
+    ) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
+        if locked:
+            self._write_json_locked(path, data)
+            return
         with self._file_lock(path):
-            tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+            self._write_json_locked(path, data)
+
+    def _write_json_locked(self, path: Path, data: dict[str, Any]) -> None:
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+        try:
+            with open(tmp, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, ensure_ascii=False, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except BaseException:
             try:
-                with open(tmp, "w", encoding="utf-8") as handle:
-                    json.dump(data, handle, ensure_ascii=False, indent=2)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-            except BaseException:
-                try:
-                    tmp.unlink()
-                except OSError:
-                    pass
-                raise
-            if path.exists() and path not in self._corrupt_paths:
-                try:
-                    shutil.copyfile(path, path.with_name(path.name + ".bak"))
-                except OSError:
-                    pass
-            os.replace(tmp, path)
-            self._corrupt_paths.discard(path)
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
+        if path.exists() and path not in self._corrupt_paths:
+            try:
+                shutil.copyfile(path, path.with_name(path.name + ".bak"))
+            except OSError:
+                pass
+        os.replace(tmp, path)
+        self._corrupt_paths.discard(path)

@@ -59,8 +59,10 @@ class AgentToolbox:
         else:
             self.allowed = set(_READ_ONLY_TOOLS) | set(_WRITE_TOOLS)
         if self.repeat:
-            # track_from_previous reads primary neighbor annotations.
+            # These tools read primary annotations (or scan primary QC) and
+            # must never run in blind/repeat scope.
             self.allowed.discard("track_from_previous")
+            self.allowed.discard("get_qc_issues")
         self.drafts: list[dict[str, Any]] = []
         self.missing: list[dict[str, Any]] = []
         self.history_before: dict[Path, bytes | None] = {}
@@ -274,6 +276,8 @@ class AgentToolbox:
         return result, []
 
     def _tool_get_qc_issues(self, args: dict[str, Any]):
+        if self.repeat:
+            raise ValueError("get_qc_issues is not available in blind/repeat scope")
         limit = _clamp_int(args.get("limit"), 1, 100, 100)
         return mcp_ops.get_qc_issues(
             self.subject_name,
@@ -511,7 +515,45 @@ class AgentToolbox:
         candidate.pop("overwrite_confirmed", None)
         return candidate
 
+    def _manual_draft_conflict(self, annotation, vertebra: str) -> str | None:
+        for kind, item in (
+            ("measurement", annotation.vertebrae.get(vertebra)),
+            ("missing", annotation.missing.get(vertebra)),
+        ):
+            if item is None or item.review_state != "draft":
+                continue
+            source = str(item.source or "")
+            if not source.lower().startswith("llm"):
+                return (
+                    f"{vertebra}: existing non-LLM {kind} draft "
+                    f"(source={source or 'unknown'})"
+                )
+        return None
+
+    def _primary_annotation(self):
+        session = Session(self.root)
+        return session.open_image(
+            self.image_path, self.width, self.height
+        )
+
     def _save_candidates_primary(self, candidates: list[dict[str, Any]]) -> dict[str, Any]:
+        annotation = self._primary_annotation()
+        manual = [
+            message
+            for message in (
+                self._manual_draft_conflict(
+                    annotation, str(candidate.get("vertebra") or "")
+                )
+                for candidate in candidates
+            )
+            if message
+        ]
+        if manual:
+            raise ValueError(
+                "refusing to overwrite manual draft(s): "
+                + ", ".join(manual)
+                + "; the agent may only replace its own llm drafts"
+            )
         return mcp_ops.save_drafts(
             self.subject_name,
             self.series_name,
@@ -547,6 +589,19 @@ class AgentToolbox:
                 "refusing to overwrite confirmed annotation(s): "
                 + ", ".join(conflicts)
                 + "; confirmed records are never overwritten by the agent"
+            )
+        manual = [
+            message
+            for message in (
+                self._manual_draft_conflict(annotation, level) for level in seen
+            )
+            if message
+        ]
+        if manual:
+            raise ValueError(
+                "refusing to overwrite manual draft(s): "
+                + ", ".join(manual)
+                + "; the agent may only replace its own llm drafts"
             )
         prepared = []
         for index, candidate in enumerate(candidates):
@@ -629,9 +684,39 @@ class AgentToolbox:
                     "do not write the same vertebra twice"
                 )
         if self.repeat:
-            result = self._save_candidates_repeat(candidates)
+            session = Session(self.root)
+            annotation = session.open_repeat(
+                self.image_path, self.repeat, self.width, self.height
+            )
         else:
-            result = self._save_candidates_primary(candidates)
+            annotation = self._primary_annotation()
+        kept: list[dict[str, Any]] = []
+        skipped: list[dict[str, Any]] = []
+        manual_messages: list[str] = []
+        for candidate in candidates:
+            level = str(candidate["vertebra"])
+            message = self._manual_draft_conflict(annotation, level)
+            if message:
+                manual_messages.append(message)
+                skipped.append({"vertebra": level, "reason": message})
+            else:
+                kept.append(candidate)
+        if not kept:
+            raise ValueError(
+                "refusing to overwrite manual draft(s): "
+                + ", ".join(manual_messages)
+                + "; the agent may only replace its own llm drafts"
+            )
+        if manual_messages:
+            self.job.add_warning(
+                "人工草稿未覆盖：" + "; ".join(manual_messages)
+            )
+        if self.repeat:
+            result = self._save_candidates_repeat(kept)
+        else:
+            result = self._save_candidates_primary(kept)
+        if skipped:
+            result["skipped"] = skipped
         saved_levels: list[str] = []
         for row in result.get("results", []):
             level = str(row.get("vertebra"))
@@ -672,12 +757,15 @@ class AgentToolbox:
         if not isinstance(raw, list):
             raise ValueError("candidates must be a list")
         result = self._save_candidates([item for item in raw if isinstance(item, dict)])
-        return {
+        payload = {
             "ok": True,
             "saved": result.get("saved", 0),
             "results": result.get("results", []),
             "frame_status": result.get("frame_status"),
-        }, []
+        }
+        if result.get("skipped"):
+            payload["skipped"] = result["skipped"]
+        return payload, []
 
     def _tool_mark_missing(self, args: dict[str, Any]):
         vertebra = str(args.get("vertebra") or "")
@@ -710,6 +798,12 @@ class AgentToolbox:
                     f"refusing to overwrite confirmed annotation: {conflict}; "
                     "confirmed records are never overwritten by the agent"
                 )
+            manual = self._manual_draft_conflict(annotation, vertebra)
+            if manual:
+                raise ValueError(
+                    f"refusing to overwrite manual draft: {manual}; "
+                    "the agent may only replace its own llm drafts"
+                )
             record = MissingRecord(
                 vertebra=vertebra,
                 reason=reason,
@@ -733,6 +827,13 @@ class AgentToolbox:
                 "frame_status": frame_status(session.frame),
             }
         else:
+            annotation = self._primary_annotation()
+            manual = self._manual_draft_conflict(annotation, vertebra)
+            if manual:
+                raise ValueError(
+                    f"refusing to overwrite manual draft: {manual}; "
+                    "the agent may only replace its own llm drafts"
+                )
             result = mcp_ops.mark_missing(
                 self.subject_name,
                 self.series_name,

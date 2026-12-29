@@ -488,3 +488,216 @@ def test_show_existing_false_has_no_image_metadata_or_header_leak(tmp_path: Path
     assert hidden_ctx["next_annotated_frames"] == []
     assert "90.0" not in ctx_text
     assert "confirmed" not in ctx_text
+
+
+def test_mcp_repeat_scope_isolated_for_reads_writes_qc_and_tracking(tmp_path: Path):
+    root = _make_subject(tmp_path)
+    session, template = _save_template(root)
+    _save_template(root, "L1")
+    _save_template(root, "L2")
+    _save_template(root, "S1")
+    images = _low_images(root)
+    image = images[0]
+    primary = _confirmed_measurement(template, cx=80, cy=60)
+    session.open_image(image, 160, 120)
+    session.add_measurement(primary)
+    repeat_measurement = _confirmed_measurement(template, cx=110, cy=90)
+    repeat_measurement.review_state = "confirmed"
+    session.open_repeat(image, "R2", 160, 120)
+    session.add_measurement(repeat_measurement)
+    # Repeat on next frame with same angle as repeat f0001 (no angle jump).
+    repeat_next = _confirmed_measurement(template, cx=110, cy=90)
+    repeat_next.review_state = "confirmed"
+    session.open_repeat(images[1], "R2", 160, 120)
+    session.add_measurement(repeat_next)
+    # Primary next frame creates a large angle jump on primary only.
+    primary_next = _confirmed_measurement(template, cx=80, cy=60)
+    primary_next.angle_deg = 70.0
+    primary_next.review_state = "confirmed"
+    session.open_image(images[1], 160, 120)
+    session.add_measurement(primary_next)
+
+    # Context repeat reads only repeat annotations.
+    ctx = mcp_ops.get_frame_context(
+        str(root), "low_dose", image.name, repeat="R2"
+    )
+    assert ctx["repeat"] == "R2"
+    assert ctx["annotations"]["L3"]["centroid"] == [110.0, 90.0]
+    assert ctx["previous_annotated_frames"] == []
+
+    # list_frames repeat reports repeat status only.
+    frames = mcp_ops.list_frames(
+        str(root), "low_dose", data_root=str(tmp_path), repeat="R2"
+    )
+    by_name = {row["name"]: row for row in frames["frames"]}
+    assert by_name[image.name]["status"] == "partial"
+    assert by_name[images[2].name]["status"] == "none"
+
+    # Render with repeat must not change when primary changes.
+    before = tmp_path / "repeat_before.png"
+    after = tmp_path / "repeat_after.png"
+    meta_before = mcp_ops.render_frame(
+        str(root),
+        "low_dose",
+        image.name,
+        repeat="R2",
+        show_existing=True,
+        grid=False,
+        output_path=str(before),
+    )
+    assert meta_before["repeat"] == "R2"
+    session.open_image(image, 160, 120)
+    session.add_measurement(
+        _confirmed_measurement(template, cx=20, cy=20),  # overwrite primary via session directly
+    )
+    # Direct session add replaces L3 in-memory; force primary write via new session
+    writer = Session(root)
+    writer.open_image(image, 160, 120)
+    writer.frame.vertebrae["L3"] = _confirmed_measurement(template, cx=25, cy=25)
+    writer.save_frame()
+    meta_after = mcp_ops.render_frame(
+        str(root),
+        "low_dose",
+        image.name,
+        repeat="R2",
+        show_existing=True,
+        grid=False,
+        output_path=str(after),
+    )
+    assert before.read_bytes() == after.read_bytes()
+    assert meta_after["repeat"] == "R2"
+
+    ws = mcp_ops.render_vertebra(
+        str(root),
+        "low_dose",
+        image.name,
+        "L3",
+        candidate={"vertebra": "L3", "cx": 110, "cy": 90, "lam": 0.5, "phi_deg": 0},
+        repeat="R2",
+        show_existing=True,
+        grid=False,
+    )
+    assert ws["repeat"] == "R2"
+    assert ws["existing"]["centroid"] == [110.0, 90.0]
+
+    # save_draft/save_drafts/mark_missing with repeat write repeat only.
+    saved = mcp_ops.save_draft(
+        str(root),
+        "low_dose",
+        image.name,
+        "L1",
+        70,
+        50,
+        0.5,
+        0,
+        template_version=1,
+        repeat="R2",
+    )
+    assert saved["repeat"] == "R2"
+    batch = mcp_ops.save_drafts(
+        str(root),
+        "low_dose",
+        image.name,
+        [
+            {
+                "vertebra": "L2",
+                "cx": 60,
+                "cy": 50,
+                "lam": 0.5,
+                "phi_deg": 0,
+                "template_version": 1,
+            }
+        ],
+        repeat="R2",
+    )
+    assert batch["repeat"] == "R2"
+    missing = mcp_ops.mark_missing(
+        str(root), "low_dose", image.name, "S1", reason="out_of_view", repeat="R2"
+    )
+    assert missing["repeat"] == "R2"
+
+    primary_frame = Session(root).store.load_frame(image, 160, 120)
+    assert set(primary_frame.vertebrae) == {"L3"}
+    assert "L1" not in primary_frame.vertebrae
+    assert "S1" not in primary_frame.missing
+    repeat_frame = Session(root).store.load_repeat(image, "R2", 160, 120)
+    assert {"L1", "L2", "L3"} <= set(repeat_frame.vertebrae)
+    assert "S1" in repeat_frame.missing
+
+    # get_qc_issues repeat does not leak primary QC issues.
+    primary_qc = mcp_ops.get_qc_issues(str(root), data_root=str(tmp_path))
+    assert any(issue["frame"] == images[1].name for issue in primary_qc["issues"])
+    repeat_qc = mcp_ops.get_qc_issues(
+        str(root), data_root=str(tmp_path), repeat="R2"
+    )
+    assert repeat_qc["repeat"] == "R2"
+    assert not any(
+        issue["kind"] == "angle_jump" and issue["frame"] == images[1].name
+        for issue in repeat_qc["issues"]
+    )
+
+    # track_from_previous rejects repeat scope.
+    with pytest.raises(ValueError, match="repeat"):
+        mcp_ops.track_from_previous(
+            str(root), "low_dose", image.name, repeat="R2"
+        )
+
+    # Invalid repeat ids are rejected by MCP ops too.
+    with pytest.raises(ValueError, match="invalid repeat"):
+        mcp_ops.save_draft(
+            str(root), "low_dose", image.name, "L3", 80, 60, 0.5, 0,
+            template_version=1, repeat="R[2]",
+        )
+
+
+def test_mcp_server_schemas_expose_repeat_and_call_tool_uses_repeat(tmp_path: Path):
+    pytest.importorskip("mcp")
+    import asyncio
+    import json
+
+    from lumbarlabel import mcp_server
+
+    tools = {
+        tool.name: tool
+        for tool in mcp_server.server._tool_manager.list_tools()
+    }
+    for name in (
+        "list_frames",
+        "get_frame_context",
+        "render_frame",
+        "render_vertebra",
+        "get_qc_issues",
+        "track_from_previous",
+        "save_draft",
+        "save_drafts",
+        "mark_missing",
+    ):
+        assert "repeat" in tools[name].parameters["properties"], name
+    assert "repeat" in mcp_server.instructions
+
+    root = _make_subject(tmp_path)
+    _save_template(root)
+    image = _low_images(root)[0]
+    res = asyncio.run(
+        mcp_server.server.call_tool(
+            "save_draft",
+            {
+                "subject": str(root),
+                "series": "low_dose",
+                "frame": image.name,
+                "vertebra": "L3",
+                "cx": 80,
+                "cy": 60,
+                "lam": 0.5,
+                "phi_deg": 0,
+                "template_version": 1,
+                "repeat": "R2",
+            },
+        )
+    )
+    assert not res.is_error
+    payload = json.loads(res.content[0].text)
+    assert payload["repeat"] == "R2"
+    store = Session(root).store
+    assert store.frame_path(image).exists() is False
+    assert "L3" in store.load_repeat(image, "R2", 160, 120).vertebrae

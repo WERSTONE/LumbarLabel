@@ -254,8 +254,19 @@
   color: #ffb3ae;
 }
 
+.agent-status.is-partial,
+.agent-status.is-partial .agent-status-dot,
+.agent-status-dot.is-partial {
+  color: #ffe066;
+}
+
+.agent-status.is-partial .agent-status-dot,
+.agent-status-dot.is-partial {
+  background: var(--yellow);
+}
+
 .agent-step-count {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
@@ -311,7 +322,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--faint);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .agent-step-row.is-error .agent-step-detail {
@@ -392,13 +403,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
 .agent-result-state {
   flex: none;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--faint);
 }
 
@@ -417,7 +428,7 @@
   background: rgba(255, 214, 10, 0.08);
   border: 1px solid rgba(255, 214, 10, 0.22);
   color: #ffe066;
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -468,6 +479,19 @@
   color: var(--text);
 }
 
+.agent-recent-row.is-active {
+  background: rgba(10, 132, 255, 0.13);
+  border-color: rgba(10, 132, 255, 0.3);
+  color: var(--text);
+}
+
+.agent-recent-repeat {
+  flex: none;
+  height: 18px;
+  padding: 0 5px;
+  font-size: 10px;
+}
+
 .agent-recent-title {
   flex: 1;
   min-width: 0;
@@ -480,7 +504,44 @@
 
 .agent-recent-status {
   flex: none;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--faint);
 }
 
+
+.agent-step-count-fold {
+  margin-left: 4px;
+  color: var(--faint);
+  font-weight: 500;
+  font-size: 10.5px;
+}
+
+.agent-poll-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.agent-track-targets {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.agent-track-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-repeat-note {
+  display: block;
+  white-space: normal;
+}
+
+.agent-preflight-retry {
+  flex: none;
+}

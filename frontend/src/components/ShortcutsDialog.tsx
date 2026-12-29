@@ -1,6 +1,8 @@
+import { modifierLabel } from '../env';
 import { Modal } from './Modal';
 
-const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
+function shortcutGroups(mod: string): Array<{ title: string; items: Array<[string, string]> }> {
+  return [
   {
     title: '导航与视图',
     items: [
@@ -10,9 +12,9 @@ const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
       ['I', '反色显示'],
       ['G', '十字参考线'],
       ['O', '洋葱皮：叠加上一帧轮廓'],
-      ['Ctrl/⌘ + F', '聚焦帧搜索'],
-      ['Ctrl/⌘ + 0', '适合窗口'],
-      ['Ctrl/⌘ + 1', '原始像素 1:1'],
+      [`${mod} + F`, '聚焦帧搜索'],
+      [`${mod} + 0`, '适合窗口'],
+      [`${mod} + 1`, '原始像素 1:1'],
       ['F5', '重新载入当前帧与帧列表'],
     ],
   },
@@ -30,7 +32,7 @@ const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
       ['方向键', '微调位置 1 px（Shift 为 10 px）'],
       ['F', '反转方向箭头'],
       ['A', '应用边缘贴合建议（不自动保存）'],
-      ['Enter / Shift + Enter', '确认 / 确认并跳到下一帧'],
+      ['Enter / Shift + Enter', '确认并保存为已确认 / 确认并跳到下一帧'],
       ['Esc', '取消当前放置或调整'],
     ],
   },
@@ -38,7 +40,7 @@ const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
     title: '模板创建与编辑',
     items: [
       ['单击', '添加轮廓顶点；点击起点 / 双击 / Enter 闭合'],
-      ['Backspace / Ctrl+Z', '删除轮廓最后一个顶点'],
+      [`Backspace / ${mod}+Z`, '删除轮廓最后一个顶点'],
       ['拖动顶点', '调整轮廓；Alt + 点击边插入、Alt + 点击顶点删除'],
       ['Tab / X', '切换上终板短弧 / 长弧'],
       ['F', '反转模板方向'],
@@ -52,16 +54,18 @@ const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
       ['E / 双击', '编辑选中的标注'],
       ['Delete / Backspace', '删除选中的标注或缺失'],
       ['M', '标记 / 修改当前椎体缺失'],
-      ['Ctrl/⌘ + S', '保存当前候选为草稿'],
-      ['Ctrl/⌘ + Z', '撤销上次修改（模板轮廓编辑时删除最后顶点）'],
-      ['Ctrl/⌘ + Shift + Z / Ctrl + Y', '重做上次撤销'],
+      [`${mod} + S`, '保存当前候选为草稿'],
+      [`${mod} + Z`, '撤销上次修改（模板轮廓编辑时删除最后顶点）'],
+      [`${mod} + Shift + Z / ${mod} + Y`, '重做上次撤销'],
       ['F1', '打开 / 关闭快捷键帮助'],
-      ['Ctrl/⌘ + ,', '打开设置'],
+      [`${mod} + ,`, '打开设置'],
     ],
   },
-];
+  ];
+}
 
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
+  const GROUPS = shortcutGroups(modifierLabel());
   return (
     <Modal title="快捷键" onClose={onClose} width={460} className="shortcuts-modal">
       <div className="shortcuts-body">

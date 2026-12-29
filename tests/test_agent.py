@@ -872,3 +872,416 @@ def test_openai_compatible_http_provider_end_to_end(agent_api):
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def test_agent_config_base_url_change_clears_saved_key(agent_api):
+    client = agent_api["client"]
+    _configure(client)
+    cfg = client.get("/api/agent/config").json()
+    assert cfg["has_api_key"] is True
+    changed = client.post(
+        "/api/agent/config",
+        {"base_url": "http://127.0.0.1:10/v1"},
+    )
+    assert changed.status == 200
+    body = changed.json()
+    assert body["base_url"] == "http://127.0.0.1:10/v1"
+    assert body["has_api_key"] is False
+    assert body["key_source"] == "none"
+    # Providing a new key together with the new base URL keeps that new key.
+    updated = client.post(
+        "/api/agent/config",
+        {"base_url": "http://127.0.0.1:11/v1", "api_key": "new-key"},
+    )
+    assert updated.status == 200
+    assert updated.json()["has_api_key"] is True
+    # Changing only the model keeps the saved key.
+    kept = client.post("/api/agent/config", {"model": "other-model"})
+    assert kept.status == 200
+    assert kept.json()["has_api_key"] is True
+
+
+def test_agent_provider_errors_redact_secret_key(agent_api):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    secret = "sk-very-secret-audit-key"
+    seen: list[dict] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt, *args):
+            pass
+
+        def _fail(self):
+            payload = {
+                "error": {
+                    "message": (
+                        f"invalid key {secret} Authorization: Bearer {secret}"
+                    )
+                }
+            }
+            data = json.dumps(payload).encode("utf-8")
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):  # noqa: N802
+            seen.append({"path": self.path, "auth": self.headers.get("Authorization")})
+            self._fail()
+
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            seen.append({"path": self.path, "auth": self.headers.get("Authorization")})
+            self._fail()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    base_url = f"http://{host}:{port}/v1"
+    client = agent_api["client"]
+    try:
+        cfg = client.post(
+            "/api/agent/config",
+            {
+                "enabled": True,
+                "base_url": base_url,
+                "model": "vision",
+                "api_key": secret,
+                "max_steps": 2,
+            },
+        )
+        assert cfg.status == 200, cfg.body
+        for response in (
+            client.post("/api/agent/test", {}),
+            client.post(
+                "/api/agent/test_capabilities",
+                {"base_url": base_url, "model": "vision", "api_key": secret},
+            ),
+        ):
+            assert response.status == 200, response.body
+            body = response.json()
+            assert body["ok"] is False
+            text = json.dumps(body, ensure_ascii=False)
+            assert secret not in text
+            assert "Bearer " + secret not in text
+
+        # A failing job error is redacted as well.
+        job = _start(client, "annotate_vertebra", vertebra="L1")
+        done = _wait_job(client, job["id"])
+        assert done["status"] == "failed"
+        text = json.dumps(done, ensure_ascii=False)
+        assert secret not in text
+        assert "Bearer " + secret not in text
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_agent_test_and_capabilities_never_fallback_saved_key_for_new_base_url(agent_api):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    saved_secret = "saved-secret-key"
+    auth_headers: list[str | None] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt, *args):
+            pass
+
+        def _json(self, payload: dict):
+            data = json.dumps(payload).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):  # noqa: N802
+            auth_headers.append(self.headers.get("Authorization"))
+            self._json({"data": [{"id": "vision"}]})
+
+        def do_POST(self):  # noqa: N802
+            auth_headers.append(self.headers.get("Authorization"))
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            self._json(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": None,
+                                "tool_calls": [
+                                    {
+                                        "id": "c1",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "report_shape_color",
+                                            "arguments": json.dumps({"color": "red"}),
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ],
+                    "usage": {
+                        "prompt_tokens": 1,
+                        "completion_tokens": 1,
+                        "total_tokens": 2,
+                    },
+                }
+            )
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    new_base_url = f"http://{host}:{port}/v1"
+    client = agent_api["client"]
+    try:
+        _configure(client)
+        # Configured key is saved for the previous base URL.
+        cfg = client.post(
+            "/api/agent/config",
+            {
+                "enabled": True,
+                "base_url": "http://127.0.0.1:9/v1",
+                "model": "vision",
+                "api_key": saved_secret,
+            },
+        )
+        assert cfg.status == 200
+        test = client.post(
+            "/api/agent/test",
+            {"base_url": new_base_url},
+        )
+        assert test.status == 200, test.body
+        assert test.json()["ok"] is True
+        assert auth_headers[-1] is None
+
+        caps = client.post(
+            "/api/agent/test_capabilities",
+            {"base_url": new_base_url, "model": "vision"},
+        )
+        assert caps.status == 200, caps.body
+        assert caps.json()["ok"] is True
+        assert auth_headers[-1] is None
+
+        # Same base URL may reuse the saved key: configure the local test
+        # endpoint with the secret, then verify the outgoing Authorization header.
+        same_cfg = client.post(
+            "/api/agent/config",
+            {
+                "enabled": True,
+                "base_url": new_base_url,
+                "model": "vision",
+                "api_key": saved_secret,
+            },
+        )
+        assert same_cfg.status == 200
+        auth_headers.clear()
+        same = client.post(
+            "/api/agent/test",
+            {"base_url": new_base_url},
+        )
+        assert same.status == 200
+        assert same.json()["ok"] is True
+        assert auth_headers[-1] == f"Bearer {saved_secret}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_agent_track_preflight_rejects_repeat_scope(agent_api):
+    client = agent_api["client"]
+    res = client.get(
+        "/api/agent/track_preflight",
+        {
+            "subject": "0001",
+            "series": "高剂量X线",
+            "frame": "R01.jpg",
+            "repeat": "R2",
+        },
+    )
+    assert res.status == 400
+    assert "repeat" in json.dumps(res.json(), ensure_ascii=False).lower()
+
+
+def test_agent_repeat_job_excludes_qc_tool_and_blocks_human_draft_overwrite(agent_api):
+    client = agent_api["client"]
+    _configure(client)
+    subject = agent_api["subject"]
+    # Create a human draft on L1 that the agent must not overwrite.
+    session = Session(subject)
+    image = agent_api["series"] / "R01.jpg"
+    session.open_image(image, 160, 120)
+    template = session.template("L1")
+    from lumbarlabel.core.models import Measurement, Transform
+
+    human = Measurement.from_template(
+        template, Transform(cx=60, cy=45, lam=0.8, phi_deg=0)
+    )
+    human.review_state = "draft"
+    human.source = "human"
+    session.add_measurement(human)
+
+    provider = FakeProvider(
+        [
+            _tool_call(
+                "w1",
+                "save_draft",
+                {
+                    "vertebra": "L1",
+                    "cx": 70,
+                    "cy": 50,
+                    "lam": 0.8,
+                    "phi_deg": 0,
+                    "template_version": 1,
+                },
+            ),
+            _final("结束"),
+        ]
+    )
+    agent_api["state"].agent_manager.provider_factory = lambda cfg: provider
+    job = _start(client, "annotate_vertebra", vertebra="L1")
+    done = _wait_job(client, job["id"])
+    assert done["status"] == "completed", done
+    assert any("人工草稿" in warning for warning in done["result"]["warnings"])
+    saved = _context(client)["frame_detail"]["vertebrae"]["L1"]
+    assert saved["review_state"] == "draft"
+    assert saved["source"] == "human"
+    assert saved["centroid"] == [60.0, 45.0]
+
+    # A repeat job must not receive the primary-QC tool at all.
+    repeat_provider = FakeProvider(
+        [
+            _tool_call("q1", "get_qc_issues", {}),
+            _final("结束"),
+        ]
+    )
+    agent_api["state"].agent_manager.provider_factory = lambda cfg: repeat_provider
+    repeat_job = _start(client, "review", repeat="R2")
+    repeat_done = _wait_job(client, repeat_job["id"])
+    assert repeat_done["status"] == "completed"
+    assert "get_qc_issues" not in repeat_provider.tool_names[0]
+    assert any(event["status"] == "error" for event in repeat_done["events"])
+
+
+def test_agent_cancel_interrupts_blocking_http_request(agent_api):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    arrived = threading.Event()
+
+    class SlowHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt, *args):
+            pass
+
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            arrived.set()
+            time.sleep(5)
+            data = json.dumps({"choices": [{"message": {"role": "assistant", "content": "late"}}]}).encode()
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            except OSError:
+                pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), SlowHandler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    client = agent_api["client"]
+    try:
+        cfg = client.post(
+            "/api/agent/config",
+            {
+                "enabled": True,
+                "base_url": f"http://{host}:{port}/v1",
+                "model": "slow",
+                "api_key": "key",
+                "timeout_s": 30,
+            },
+        )
+        assert cfg.status == 200
+        job = _start(client, "review")
+        assert arrived.wait(3.0)
+        cancel = client.post(f"/api/agent/jobs/{job['id']}/cancel", {})
+        assert cancel.status == 200
+        done = _wait_job(client, job["id"], timeout=3.0)
+        assert done["status"] == "cancelled"
+        assert done["error"] == "已取消"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=1)
+
+
+def test_agent_step_limit_flag_only_set_when_steps_actually_exhausted(agent_api):
+    client = agent_api["client"]
+    _configure(client)
+    # Review tasks cap at min(max_steps, 4). With max_steps=2 and a tool call
+    # on step 1 followed by a normal final message on step 2, step == max_steps
+    # but the step limit was NOT exhausted.
+    cfg = client.post(
+        "/api/agent/config",
+        {"enabled": True, "max_steps": 2},
+    )
+    assert cfg.status == 200
+    normal = FakeProvider(
+        [
+            _tool_call(
+                "c1",
+                "get_frame_context",
+                {"subject": "0001", "series": "高剂量X线", "frame": "R01.jpg"},
+            ),
+            _final("复核完成"),
+        ]
+    )
+    agent_api["state"].agent_manager.provider_factory = lambda _cfg: normal
+    job = _start(client, "review")
+    done = _wait_job(client, job["id"])
+    assert done["status"] == "completed"
+    assert done["step"] == 2
+    assert done["max_steps"] == 2
+    assert done["step_limit_reached"] is False
+    assert not any("达到最大步骤上限" in w for w in done["result"]["warnings"])
+
+    exhausted_provider = FakeProvider(
+        [
+            _tool_call(
+                "e1",
+                "get_frame_context",
+                {"subject": "0001", "series": "高剂量X线", "frame": "R01.jpg"},
+            ),
+            _tool_call(
+                "e2",
+                "get_frame_context",
+                {"subject": "0001", "series": "高剂量X线", "frame": "R01.jpg"},
+            ),
+        ]
+    )
+    agent_api["state"].agent_manager.provider_factory = lambda _cfg: exhausted_provider
+    job2 = _start(client, "review")
+    done2 = _wait_job(client, job2["id"])
+    assert done2["status"] == "completed"
+    assert done2["step"] == 2
+    assert done2["step_limit_reached"] is True
+    assert any("达到最大步骤上限" in w for w in done2["result"]["warnings"])

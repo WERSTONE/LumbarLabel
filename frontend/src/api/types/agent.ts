@@ -4,7 +4,7 @@ import type { Vertebra } from './core';
 // Built-in agent assistant
 // ---------------------------------------------------------------------------
 export type AgentTask = 'annotate_vertebra' | 'annotate_frame' | 'review' | 'track_frames';
-export type AgentJobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+export type AgentJobStatus = 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
 
 export interface AgentConfig {
   enabled: boolean;
@@ -112,6 +112,7 @@ export interface AgentJobSnapshot {
   finished_at: number | null;
   step: number;
   max_steps: number;
+  step_limit_reached?: boolean;
   cancel_requested: boolean;
   progress: number;
   events: AgentToolEvent[];

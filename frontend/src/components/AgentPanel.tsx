@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { buildAgentPreviewUrl, fetchTrackPreflight } from '../api/client';
+import { buildAgentPreviewUrl, fetchTrackPreflight, safeErrorMessage } from '../api/client';
 import type {
   AgentConfig,
   AgentDraft,
@@ -13,6 +13,12 @@ import type {
   Vertebra,
 } from '../api/types';
 import { fmtSigned } from '../geometry';
+import {
+  dedupeAgentWarnings,
+  effectiveAgentStatus,
+  foldAgentEvents,
+  isAgentRunning,
+} from '../lib/agentRun';
 import { MISSING_REASON_LABELS } from '../state';
 import { Dropdown } from './Dropdown';
 import { Icon } from './Icons';
@@ -30,6 +36,8 @@ interface AgentPanelProps {
   job: AgentJobSnapshot | null;
   starting: boolean;
   error: string | null;
+  pollError: string | null;
+  onRetryPoll: () => void;
   onRetryConfig: () => void;
   onOpenSettings: () => void;
   onStart: (request: AgentJobRequest) => Promise<string | null>;
@@ -39,6 +47,7 @@ interface AgentPanelProps {
   canUndoJob: boolean;
   recentJobs: AgentJobSnapshot[];
   onSelectJob: (job: AgentJobSnapshot) => void;
+  onClearJob: () => void;
 }
 
 const TRACK_COUNT_OPTIONS = [
@@ -52,12 +61,13 @@ const STATUS_LABELS: Record<string, string> = {
   queued: '排队中',
   running: '运行中',
   completed: '已完成',
+  partial: '达到步骤上限',
   failed: '失败',
   cancelled: '已取消',
 };
 
 function isRunning(job: AgentJobSnapshot | null): boolean {
-  return Boolean(job && (job.status === 'queued' || job.status === 'running'));
+  return isAgentRunning(job);
 }
 
 function taskShortLabel(job: AgentJobSnapshot): string {
@@ -131,15 +141,17 @@ function JobView({
   onUndoJob: () => void;
 }) {
   const running = isRunning(job);
+  const status = effectiveAgentStatus(job);
   const runningEvent = job.events.some((event) => event.status === 'running');
   const result = job.result;
+  const warnings = dedupeAgentWarnings(result.warnings);
   const counts = result.drafts.length + result.missing.length;
   const isTrack = job.task === 'track_frames';
   const trackGroups = isTrack ? groupTrackResults(job) : [];
+  const foldedEvents = foldAgentEvents(job.events);
   const showMessage =
     job.task === 'review' || (!counts && Boolean(result.message));
-  const terminal =
-    job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled';
+  const terminal = !running;
 
   const renderDraftRow = (draft: AgentDraft, showFrame: boolean) => {
     const level = draft.vertebra as Vertebra;
@@ -164,7 +176,7 @@ function JobView({
         />
         <span className="agent-result-level">{draft.vertebra}</span>
         <span className="agent-result-meta">{meta}</span>
-        <span className="agent-result-state">AI草稿</span>
+        <span className="agent-result-state">AI 草稿</span>
       </button>
     );
   };
@@ -200,11 +212,14 @@ function JobView({
   return (
     <section className="agent-job" aria-label="助手运行">
       <div className="agent-job-head">
-        <span className={`agent-status is-${job.status}`}>
+        <span className={`agent-status is-${status}`}>
           <span className="agent-status-dot" aria-hidden="true" />
-          {job.cancel_requested && running ? '停止中…' : STATUS_LABELS[job.status] ?? job.status}
+          {job.cancel_requested && running ? '停止中…' : STATUS_LABELS[status] ?? status}
         </span>
         <span className="agent-job-head-right">
+          {job.repeat ? (
+            <span className="chip chip-repeat">盲标 {job.repeat}</span>
+          ) : null}
           {job.subject !== currentSubject ? (
             <span
               className="chip chip-muted agent-job-subject"
@@ -225,7 +240,7 @@ function JobView({
 
       {job.events.length > 0 || running ? (
         <ol className="agent-steps" aria-live="polite">
-          {job.events.map((event) => (
+          {foldedEvents.map(({ event, count }) => (
             <li
               key={event.seq}
               className={`agent-step-row is-${event.status}`}
@@ -239,7 +254,10 @@ function JobView({
                   <Icon name="check" size={12} />
                 )}
               </span>
-              <span className="agent-step-title">{event.title}</span>
+              <span className="agent-step-title">
+                {event.title}
+                {count > 1 ? <span className="agent-step-count-fold"> ×{count}</span> : null}
+              </span>
               {event.detail ? (
                 <span className="agent-step-detail" title={event.detail}>
                   {event.detail}
@@ -263,7 +281,7 @@ function JobView({
           <img
             key={job.preview_version}
             src={buildAgentPreviewUrl(job.id, job.preview_version)}
-            alt="助手渲染预览"
+            alt={job.repeat ? `盲标 ${job.repeat} 助手渲染预览` : '助手渲染预览'}
             loading="lazy"
             decoding="async"
           />
@@ -288,8 +306,8 @@ function JobView({
           {result.missing.length > 0 ? (
             <span className="chip chip-muted">缺失 {result.missing.length}</span>
           ) : null}
-          {result.warnings.length > 0 ? (
-            <span className="chip chip-yellow">提示 {result.warnings.length}</span>
+          {warnings.length > 0 ? (
+            <span className="chip chip-yellow">提示 {warnings.length}</span>
           ) : null}
         </div>
       ) : null}
@@ -332,9 +350,9 @@ function JobView({
         </div>
       ) : null}
 
-      {terminal && result.warnings.length > 0 ? (
+      {terminal && warnings.length > 0 ? (
         <div className="agent-warnings">
-          {result.warnings.map((warning, index) => (
+          {warnings.map((warning, index) => (
             <div key={index} className="agent-warning" role="status">
               <Icon name="alert" size={12} />
               <span>{warning}</span>
@@ -370,6 +388,8 @@ export function AgentPanel({
   job,
   starting,
   error,
+  pollError,
+  onRetryPoll,
   onRetryConfig,
   onOpenSettings,
   onStart,
@@ -379,10 +399,14 @@ export function AgentPanel({
   canUndoJob,
   recentJobs,
   onSelectJob,
+  onClearJob,
 }: AgentPanelProps) {
   const [task, setTask] = useState<AgentTask>('annotate_vertebra');
   const [trackCount, setTrackCount] = useState('3');
   const [preflight, setPreflight] = useState<AgentTrackPreflight | null>(null);
+  const [preflightLoading, setPreflightLoading] = useState(false);
+  const [preflightError, setPreflightError] = useState<string | null>(null);
+  const [preflightRetryKey, setPreflightRetryKey] = useState(0);
 
   useEffect(() => {
     if (repeat && task === 'track_frames') setTask('annotate_vertebra');
@@ -412,10 +436,14 @@ export function AgentPanel({
       trackTargets.length === 0
     ) {
       setPreflight(null);
+      setPreflightLoading(false);
+      setPreflightError(null);
       return;
     }
     let cancelled = false;
     setPreflight(null);
+    setPreflightError(null);
+    setPreflightLoading(true);
     fetchTrackPreflight({
       subject,
       series,
@@ -423,16 +451,23 @@ export function AgentPanel({
       frame_count: Number(trackCount),
     })
       .then((result) => {
-        if (!cancelled) setPreflight(result);
+        if (cancelled) return;
+        setPreflight(result);
+        setPreflightError(null);
       })
-      .catch(() => {
-        if (!cancelled) setPreflight(null);
+      .catch((err) => {
+        if (cancelled) return;
+        setPreflight(null);
+        setPreflightError(safeErrorMessage(err));
+      })
+      .finally(() => {
+        if (!cancelled) setPreflightLoading(false);
       });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [task, trackCount, subject, series, frame, frames, repeat]);
+  }, [task, trackCount, subject, series, frame, frames, repeat, preflightRetryKey]);
 
   const validPreflight =
     preflight &&
@@ -445,6 +480,14 @@ export function AgentPanel({
       ? preflight
       : null;
   const preflightNoPending = validPreflight ? validPreflight.total_pending === 0 : false;
+  const preflightPending =
+    task === 'track_frames' &&
+    !repeat &&
+    !noTrackTargets &&
+    Boolean(subject && series && frame);
+  const preflightUnavailable =
+    preflightPending &&
+    (preflightLoading || Boolean(preflightError) || !validPreflight);
   const disabledRun =
     starting ||
     running ||
@@ -453,7 +496,8 @@ export function AgentPanel({
     !series ||
     !frame ||
     noTrackTargets ||
-    preflightNoPending;
+    preflightNoPending ||
+    preflightUnavailable;
   const taskOptions = [
     { value: 'annotate_vertebra', label: `标注 ${vertebra}` },
     { value: 'annotate_frame', label: '标注当前帧' },
@@ -473,20 +517,39 @@ export function AgentPanel({
         })
         .join('\n')
     : '';
-  const trackTargetsText = preflightNoPending
-    ? '目标帧没有待标注椎体'
-    : validPreflight
-      ? `目标 ${validPreflight.frame_count} 帧 · 待标注 ${validPreflight.total_pending}${
-          validPreflight.skipped_frames > 0 ? ` · 跳过 ${validPreflight.skipped_frames}` : ''
-        }`
+  const trackTargetsText = preflightLoading
+    ? '正在预检后续帧…'
+    : preflightError
+      ? `预检失败：${preflightError}`
+      : preflightNoPending
+        ? '目标帧没有待标注椎体'
+        : validPreflight
+          ? `请求 ${validPreflight.requested_frame_count} 帧 · 实际 ${validPreflight.frame_count} 帧${
+              validPreflight.frame_count < validPreflight.requested_frame_count
+                ? '（已到序列末尾）'
+                : ''
+            } · 待标注 ${validPreflight.total_pending}${
+              validPreflight.skipped_frames > 0
+                ? ` · 跳过 ${validPreflight.skipped_frames} 帧`
+                : ''
+            }`
+          : noTrackTargets
+            ? '后续没有可跟踪帧'
+            : `目标 ${trackTargets.join('、')}`;
+  const trackTargetsTitle = validPreflight
+    ? [
+        preflightTitle,
+        validPreflight.frame_count < validPreflight.requested_frame_count
+          ? `请求 ${validPreflight.requested_frame_count} 帧，实际只有 ${validPreflight.frame_count} 帧（已到序列末尾）`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : preflightError
+      ? `预检失败：${preflightError}`
       : noTrackTargets
         ? '后续没有可跟踪帧'
         : `目标 ${trackTargets.join('、')}`;
-  const trackTargetsTitle = validPreflight
-    ? preflightTitle
-    : noTrackTargets
-      ? '后续没有可跟踪帧'
-      : `目标 ${trackTargets.join('、')}`;
 
   const handleRun = () => {
     if (!subject || !series || !frame || disabledRun) return;
@@ -554,7 +617,10 @@ export function AgentPanel({
           <Dropdown
             value={task}
             options={taskOptions}
-            onChange={(value) => setTask(value as AgentTask)}
+            onChange={(value) => {
+              setTask(value as AgentTask);
+              if (!running) onClearJob();
+            }}
             ariaLabel="助手任务"
             className="agent-task-dropdown"
             size="sm"
@@ -605,17 +671,41 @@ export function AgentPanel({
               />
             </div>
             <div
-              className={`agent-track-targets ${noTrackTargets || preflightNoPending ? 'is-empty' : ''}`}
+              className={`agent-track-targets ${
+                noTrackTargets || preflightNoPending || preflightError ? 'is-empty' : ''
+              }`}
               title={trackTargetsTitle}
             >
-              {trackTargetsText}
+              <span className="agent-track-text">{trackTargetsText}</span>
+              {preflightError ? (
+                <button
+                  type="button"
+                  className="btn btn-xs agent-preflight-retry"
+                  onClick={() => setPreflightRetryKey((value) => value + 1)}
+                >
+                  重试预检
+                </button>
+              ) : null}
             </div>
           </>
+        ) : repeat ? (
+          <div className="agent-track-targets agent-repeat-note">
+            盲标模式下仅作用于当前副本，批量跟踪不可用。
+          </div>
         ) : null}
 
         {error ? (
           <div className="dialog-error agent-error" role="alert">
             {error}
+          </div>
+        ) : null}
+
+        {pollError ? (
+          <div className="dialog-error agent-error agent-poll-error" role="alert">
+            <span>{pollError}</span>
+            <button type="button" className="btn btn-xs" onClick={onRetryPoll}>
+              重试刷新
+            </button>
           </div>
         ) : null}
 
@@ -633,29 +723,36 @@ export function AgentPanel({
           </div>
         )}
 
-        {!running && recentJobs.length > 1 ? (
+        {!running && recentJobs.length >= 1 ? (
           <div className="agent-recent">
             <span className="section-label">最近运行</span>
-            {recentJobs
-              .filter((item) => item.id !== job?.id)
-              .slice(0, 4)
-              .map((item) => (
+            {recentJobs.slice(0, 4).map((item) => {
+              const itemStatus = effectiveAgentStatus(item);
+              return (
                 <button
                   key={item.id}
                   type="button"
-                  className="agent-recent-row"
-                  title={`${item.subject} · ${item.series} · ${item.frame}`}
+                  className={`agent-recent-row ${item.id === job?.id ? 'is-active' : ''}`}
+                  title={`${item.subject} · ${item.series} · ${item.frame}${
+                    item.repeat ? ` · 盲标 ${item.repeat}` : ''
+                  }`}
                   onClick={() => onSelectJob(item)}
                 >
-                  <span className={`agent-status-dot is-${item.status}`} aria-hidden="true" />
+                  <span className={`agent-status-dot is-${itemStatus}`} aria-hidden="true" />
                   <span className="agent-recent-title">
                     {taskShortLabel(item)} · {item.frame}
                   </span>
+                  {item.repeat ? (
+                    <span className="chip chip-repeat agent-recent-repeat">
+                      盲标 {item.repeat}
+                    </span>
+                  ) : null}
                   <span className="agent-recent-status">
-                    {STATUS_LABELS[item.status] ?? item.status}
+                    {STATUS_LABELS[itemStatus] ?? itemStatus}
                   </span>
                 </button>
-              ))}
+              );
+            })}
           </div>
         ) : null}
       </div>

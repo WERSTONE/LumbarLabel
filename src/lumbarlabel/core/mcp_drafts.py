@@ -19,6 +19,7 @@ from .models import (
     frame_status,
 )
 from .session import Session
+from .store import normalize_repeat_id
 from .mcp_candidates import (
     _normalize_sign,
     _normalize_transform,
@@ -151,6 +152,7 @@ def save_draft(
     source: str = "llm",
     overwrite_confirmed: bool = False,
     data_root: str | None = None,
+    repeat: str | None = None,
 ) -> dict:
     candidate: dict[str, Any] = {
         "vertebra": vertebra,
@@ -200,8 +202,11 @@ def save_draft(
         source=source,
         overwrite_confirmed=overwrite_confirmed,
         data_root=data_root,
+        repeat=repeat,
     )
-    return result["results"][0]
+    row = result["results"][0]
+    row["repeat"] = result.get("repeat")
+    return row
 
 
 def save_drafts(
@@ -213,6 +218,7 @@ def save_drafts(
     source: str = "llm",
     overwrite_confirmed: bool = False,
     data_root: str | None = None,
+    repeat: str | None = None,
 ) -> dict:
     """Save several draft measurements to one frame atomically (one JSON write)."""
     if not candidates:
@@ -222,10 +228,16 @@ def save_drafts(
     root = resolve_subject(subject, data_root)
     entry = _resolve_series(root, series)
     image_path = _resolve_frame(entry, frame)
+    repeat_id = normalize_repeat_id(repeat, label="repeat")
     session = Session(root)
     with Image.open(image_path) as im:
         width, height = im.size
-    annotation = session.open_image(image_path, width, height)
+    if repeat_id is not None:
+        annotation = session.open_repeat(
+            image_path, repeat_id, width, height
+        )
+    else:
+        annotation = session.open_image(image_path, width, height)
 
     seen: set[str] = set()
     normalized: list[dict] = []
@@ -302,6 +314,7 @@ def save_drafts(
         "subject": root.name,
         "series": entry.name,
         "frame": image_path.name,
+        "repeat": repeat_id,
         "saved": len(results),
         "frame_status": status,
         "results": results,
@@ -329,6 +342,7 @@ def mark_missing(
     overwrite_confirmed: bool = False,
     source: str = "llm",
     data_root: str | None = None,
+    repeat: str | None = None,
 ) -> dict:
     """Mark a vertebra as missing/not visible on this frame (draft unless confirmed)."""
     if vertebra not in VERTEBRAE:
@@ -340,10 +354,16 @@ def mark_missing(
     root = resolve_subject(subject, data_root)
     entry = _resolve_series(root, series)
     image_path = _resolve_frame(entry, frame)
+    repeat_id = normalize_repeat_id(repeat, label="repeat")
     session = Session(root)
     with Image.open(image_path) as im:
         width, height = im.size
-    annotation = session.open_image(image_path, width, height)
+    if repeat_id is not None:
+        annotation = session.open_repeat(
+            image_path, repeat_id, width, height
+        )
+    else:
+        annotation = session.open_image(image_path, width, height)
     _raise_on_conflicts(annotation, [vertebra], overwrite_confirmed)
     record = MissingRecord(
         vertebra=vertebra,
@@ -360,6 +380,7 @@ def mark_missing(
         "subject": root.name,
         "series": entry.name,
         "frame": image_path.name,
+        "repeat": repeat_id,
         "vertebra": vertebra,
         "reason": reason,
         "note": str(note),

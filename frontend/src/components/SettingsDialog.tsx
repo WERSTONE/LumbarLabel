@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { fetchHealth, errorMessage } from '../api/client';
 import type {
   AgentCapabilityTestResult,
@@ -96,6 +96,8 @@ export function SettingsDialog({
   const [model, setModel] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [clearKey, setClearKey] = useState(false);
+  const [confirmClearKey, setConfirmClearKey] = useState(false);
+  const [keyNotice, setKeyNotice] = useState<string | null>(null);
   const [maxSteps, setMaxSteps] = useState('12');
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -105,14 +107,23 @@ export function SettingsDialog({
   const [dataRoot, setDataRoot] = useState<string>('');
   const [version, setVersion] = useState<string>('');
   const [dataRootError, setDataRootError] = useState(false);
+  const [copiedRoot, setCopiedRoot] = useState(false);
+  const customValuesRef = useRef<{ baseUrl: string; model: string } | null>(null);
 
   useEffect(() => {
     if (config && !initialized) {
+      const detected = detectPreset(config.base_url);
       setEnabled(config.enabled);
-      setPreset(detectPreset(config.base_url));
+      setPreset(detected);
       setBaseUrl(config.base_url);
       setModel(config.model);
       setMaxSteps(String(config.max_steps));
+      if (detected === 'custom') {
+        customValuesRef.current = {
+          baseUrl: config.base_url,
+          model: config.model,
+        };
+      }
       setInitialized(true);
     }
   }, [config, initialized]);
@@ -142,13 +153,38 @@ export function SettingsDialog({
   const testBusy = testing || testingCapabilities;
   const envKey = config?.key_source === 'env';
   const fileKey = config?.key_source === 'file' && config?.has_api_key;
+  const baseChanged =
+    Boolean(config) && normalizeBase(baseUrl) !== normalizeBase(config?.base_url ?? '');
   const keyPlaceholder = envKey
     ? '由环境变量提供'
     : clearKey
       ? '保存后清除已保存的 Key'
       : fileKey
-        ? '已保存，留空保持不变'
+        ? baseChanged
+          ? '端点已变更，请重新输入 Key（留空将清除旧 Key）'
+          : '已保存，留空保持不变'
         : '可选（本地端点可留空）';
+
+  const changeBaseUrl = (nextBase: string, syncCustom = true) => {
+    const previous = normalizeBase(baseUrl);
+    const next = normalizeBase(nextBase);
+    setBaseUrl(nextBase);
+    if (previous !== next) {
+      setApiKey('');
+      setClearKey(false);
+      setConfirmClearKey(false);
+      if (config && next !== normalizeBase(config.base_url)) {
+        setKeyNotice(
+          'Base URL 已变更，请重新输入 API Key；旧 Key 不会发送到新端点，留空保存将清除已保存的 Key。',
+        );
+      } else {
+        setKeyNotice(null);
+      }
+    }
+    if (syncCustom && preset === 'custom') {
+      customValuesRef.current = { baseUrl: nextBase, model };
+    }
+  };
 
   const handleSave = async (event: FormEvent) => {
     event.preventDefault();
@@ -180,8 +216,12 @@ export function SettingsDialog({
     setPreset(next);
     if (next !== 'custom') {
       const item = PROVIDER_PRESETS[next];
-      setBaseUrl(item.baseUrl);
+      changeBaseUrl(item.baseUrl, false);
       setModel(item.model);
+    } else if (customValuesRef.current) {
+      const custom = customValuesRef.current;
+      changeBaseUrl(custom.baseUrl, true);
+      setModel(custom.model);
     }
   };
 
@@ -234,6 +274,28 @@ export function SettingsDialog({
     }
   };
 
+  const handleCopyRoot = async () => {
+    if (!dataRoot) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(dataRoot);
+      } else {
+        const input = document.createElement('textarea');
+        input.value = dataRoot;
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand('copy');
+        input.remove();
+      }
+      setCopiedRoot(true);
+      window.setTimeout(() => setCopiedRoot(false), 1600);
+    } catch {
+      setCopiedRoot(false);
+    }
+  };
+
   const canSave =
     initialized &&
     !saving &&
@@ -241,22 +303,28 @@ export function SettingsDialog({
     (!enabled || (baseUrl.trim() !== '' && model.trim() !== ''));
 
   return (
-    <Modal title="设置" onClose={onClose} width={500} closeDisabled={saving || testBusy}>
+    <Modal title="设置" onClose={onClose} width={520} closeDisabled={saving}>
       <form className="settings-form" onSubmit={handleSave}>
         <section className="settings-section" aria-label="助手设置">
           <div className="settings-section-head">
             <span className="settings-title">助手</span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={enabled}
-              aria-label="启用助手"
-              className={`settings-switch ${enabled ? 'is-on' : ''}`}
-              disabled={!initialized || saving || testBusy}
-              onClick={() => setEnabled((value) => !value)}
-            >
-              <span className="settings-switch-thumb" />
-            </button>
+            <div className="settings-switch-row">
+              <span className="settings-switch-label" id="settings-enabled-label">
+                启用助手
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={enabled}
+                aria-labelledby="settings-enabled-label"
+                aria-label="启用助手"
+                className={`settings-switch ${enabled ? 'is-on' : ''}`}
+                disabled={!initialized || saving || testBusy}
+                onClick={() => setEnabled((value) => !value)}
+              >
+                <span className="settings-switch-thumb" />
+              </button>
+            </div>
           </div>
 
           {configError ? (
@@ -299,8 +367,14 @@ export function SettingsDialog({
                   spellCheck={false}
                   placeholder="https://api.openai.com/v1"
                   disabled={saving || testBusy}
-                  onChange={(event) => setBaseUrl(event.target.value)}
+                  data-autofocus
+                  onChange={(event) => changeBaseUrl(event.target.value)}
                 />
+                {baseChanged ? (
+                  <span className="settings-key-notice">
+                    Base URL 已相对已保存配置变更；旧 API Key 不会发送到新端点。
+                  </span>
+                ) : null}
               </div>
 
               <div className="settings-grid">
@@ -316,7 +390,15 @@ export function SettingsDialog({
                     spellCheck={false}
                     placeholder="支持图像输入的模型"
                     disabled={saving || testBusy}
-                    onChange={(event) => setModel(event.target.value)}
+                    onChange={(event) => {
+                      setModel(event.target.value);
+                      if (preset === 'custom') {
+                        customValuesRef.current = {
+                          baseUrl,
+                          model: event.target.value,
+                        };
+                      }
+                    }}
                   />
                 </div>
                 <div className="field settings-steps-field">
@@ -342,21 +424,49 @@ export function SettingsDialog({
                   <label className="field-label" htmlFor="settings-api-key">
                     API Key
                   </label>
-                  {fileKey && !clearKey ? (
+                  {fileKey && !clearKey && !confirmClearKey ? (
                     <button
                       type="button"
                       className="link-btn settings-clear-key"
                       disabled={saving || testBusy}
-                      onClick={() => {
-                        setApiKey('');
-                        setClearKey(true);
-                        setTestState(null);
-                      }}
+                      onClick={() => setConfirmClearKey(true)}
                     >
                       清除
                     </button>
                   ) : null}
                 </div>
+                {confirmClearKey ? (
+                  <div className="settings-clear-confirm" role="alertdialog" aria-label="确认清除 API Key">
+                    <span>清除已保存的 API Key？</span>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-danger"
+                      disabled={saving || testBusy}
+                      onClick={() => {
+                        setApiKey('');
+                        setClearKey(true);
+                        setConfirmClearKey(false);
+                        setTestState(null);
+                        setKeyNotice('保存后将清除已保存的 API Key。');
+                      }}
+                    >
+                      确认清除
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      disabled={saving || testBusy}
+                      onClick={() => setConfirmClearKey(false)}
+                    >
+                      取消
+                    </button>
+                  </div>
+                ) : null}
+                {keyNotice ? (
+                  <span className="settings-key-notice" role="status">
+                    {keyNotice}
+                  </span>
+                ) : null}
                 <input
                   id="settings-api-key"
                   className="text-input"
@@ -368,7 +478,10 @@ export function SettingsDialog({
                   disabled={envKey || saving || testBusy}
                   onChange={(event) => {
                     setApiKey(event.target.value);
-                    if (event.target.value) setClearKey(false);
+                    if (event.target.value) {
+                      setClearKey(false);
+                      setKeyNotice(null);
+                    }
                   }}
                 />
               </div>
@@ -405,6 +518,7 @@ export function SettingsDialog({
                     {testState.text}
                   </span>
                 ) : null}
+                {testBusy ? <span className="muted-inline">测试中…可关闭窗口取消查看</span> : null}
               </div>
             </>
           )}
@@ -414,9 +528,21 @@ export function SettingsDialog({
           <span className="settings-title">数据</span>
           <div className="settings-data-row">
             <span className="field-label">数据目录</span>
-            <code title={dataRoot}>
+            <code
+              title={dataRoot}
+              tabIndex={0}
+              aria-label="数据目录路径"
+            >
               {dataRootError ? '读取失败' : dataRoot || '—'}
             </code>
+            <button
+              type="button"
+              className="btn btn-xs settings-copy-btn"
+              disabled={!dataRoot || dataRootError}
+              onClick={() => void handleCopyRoot()}
+            >
+              {copiedRoot ? '已复制' : '复制'}
+            </button>
           </div>
           {version ? (
             <div className="settings-data-row">
@@ -433,7 +559,7 @@ export function SettingsDialog({
         ) : null}
 
         <div className="modal-actions settings-actions">
-          <button type="button" className="btn" disabled={saving || testBusy} onClick={onClose}>
+          <button type="button" className="btn" disabled={saving} onClick={onClose}>
             取消
           </button>
           <button type="submit" className="btn btn-primary" disabled={!canSave}>

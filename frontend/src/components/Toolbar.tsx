@@ -1,4 +1,5 @@
 import { VERTEBRAE, type Vertebra } from '../api/types';
+import { modifierLabel } from '../env';
 import {
   IMAGE_MODE_OPTIONS,
   type ImageMode,
@@ -54,6 +55,7 @@ interface ToolbarProps {
   onConfirm: () => void;
   onDelete: () => void;
   onMissing: () => void;
+  repeatId?: string | null;
 }
 
 const LABEL_OPTIONS = [
@@ -108,8 +110,11 @@ export function Toolbar({
   onConfirm,
   onDelete,
   onMissing,
+  repeatId = null,
 }: ToolbarProps) {
   const locked = Boolean(busy);
+  const mod = modifierLabel();
+  const templatesLocked = Boolean(repeatId);
 
   return (
     <div className="toolbar" role="toolbar" aria-label="标注工具栏">
@@ -155,11 +160,11 @@ export function Toolbar({
                 type="button"
                 className="btn"
                 disabled={locked}
-                title="切换上终板长短弧（Tab / X）"
+                title={`切换上终板长短弧（当前：${templateDraft.arcLong ? '长弧' : '短弧'}，Tab / X）`}
                 onClick={onToggleArcLong}
               >
                 <Icon name="branch" size={15} />
-                <span className="btn-label">弧段</span>
+                <span className="btn-label">{templateDraft.arcLong ? '长弧' : '短弧'}</span>
               </button>
             ) : null}
           </>
@@ -191,9 +196,13 @@ export function Toolbar({
             <button
               type="button"
               className="btn icon-btn"
-              disabled={!hasFrame || locked}
+              disabled={!hasFrame || locked || templatesLocked}
               aria-label="新建模板"
-              title="新建模板（当前椎体）"
+              title={
+                templatesLocked
+                  ? '盲标模式下不可新建/修改共享模板，请先退出盲标'
+                  : '新建模板（当前椎体）'
+              }
               onClick={onNewTemplate}
             >
               <Icon name="polygon" size={15} />
@@ -308,7 +317,7 @@ export function Toolbar({
           type="button"
           className="btn"
           disabled={!hasFrame}
-          title="适合窗口（Ctrl+0）"
+          title={`适合窗口（${mod}+0）`}
           onClick={onFit}
         >
           <Icon name="fit" size={15} />
@@ -318,7 +327,7 @@ export function Toolbar({
           type="button"
           className="btn btn-11"
           disabled={!hasFrame}
-          title="原始像素比例（Ctrl+1）"
+          title={`原始像素比例（${mod}+1）`}
           onClick={onActualSize}
         >
           1:1
@@ -366,7 +375,7 @@ export function Toolbar({
             type="button"
             className="btn btn-primary"
             disabled={!canConfirm || locked}
-            title="确认（Enter）"
+            title="确认并保存为已确认（Enter）"
             onClick={onConfirm}
           >
             <Icon name="check" size={15} />

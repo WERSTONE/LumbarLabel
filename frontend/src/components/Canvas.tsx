@@ -908,7 +908,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     : candidate
       ? candidate.stage === 'place'
         ? `放置 ${candidate.vertebra} · 单击定位中心 · Esc 取消`
-        : `调整 ${candidate.vertebra} · 拖动平移 · R 旋转 · S 缩放 · 回车确认 · Esc 取消`
+        : `调整 ${candidate.vertebra} · 拖动平移 · R 旋转 · S 缩放 · 回车确认并保存为已确认 · Esc 取消`
       : null;
 
   return (

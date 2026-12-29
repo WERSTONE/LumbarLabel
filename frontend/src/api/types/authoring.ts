@@ -58,6 +58,7 @@ export interface MissingRequest {
   position_status?: string;
   direction_status?: string;
   review_state?: ReviewState;
+  overwrite_confirmed?: boolean;
   repeat?: string;
 }
 
@@ -66,6 +67,7 @@ export interface MissingClearRequest {
   series: string;
   frame: string;
   vertebra: string;
+  overwrite_confirmed?: boolean;
   repeat?: string;
 }
 

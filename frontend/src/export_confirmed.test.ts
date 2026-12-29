@@ -75,7 +75,7 @@ describe('confirmed-only export URLs', () => {
     const fallbackUrl = fetchMock.mock.calls[1][0] as string;
     expect(fallbackUrl).toContain('confirmed_only=1');
     expect(fallbackUrl).toContain('token=tok-confirm');
-    expect(result.filename).toBe('0001_export.zip');
+    expect(result.filename).toBe('0001_confirmed_measurements.csv.zip');
     expect(result.blob).toBe(blob);
   });
 });

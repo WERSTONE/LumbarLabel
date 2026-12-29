@@ -80,6 +80,7 @@ def track_from_previous(
     vertebrae: Sequence[str] | None = None,
     data_root: str | None = None,
     max_lookback: int = 30,
+    repeat: str | None = None,
 ) -> dict:
     """Track template placements from the nearest annotated anchor frame.
 
@@ -96,4 +97,5 @@ def track_from_previous(
         data_root=data_root,
         max_lookback=max_lookback,
         similarity=track_similarity,
+        repeat=repeat,
     )

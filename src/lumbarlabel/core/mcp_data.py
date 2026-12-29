@@ -14,7 +14,7 @@ from .models import (
 )
 from .qc import scan_subject_qc
 from .session import Session
-from .store import SubjectStore, scan_subject
+from .store import SubjectStore, normalize_repeat_id, scan_subject
 
 def default_data_root() -> Path:
     raw = os.environ.get("LUMBARLABEL_DATA_ROOT")
@@ -153,9 +153,7 @@ def list_frames(
     root = resolve_subject(subject, data_root)
     entry = _resolve_series(root, series)
     store = SubjectStore(root)
-    repeat_id = str(repeat).strip() if repeat is not None else None
-    if repeat_id == "":
-        repeat_id = None
+    repeat_id = normalize_repeat_id(repeat, label="repeat")
     rows = []
     for image in entry.images[int(offset):]:
         frame = None
@@ -400,10 +398,12 @@ def get_frame_context(
     data_root: str | None = None,
     previous_lookback: int = 20,
     include_annotations: bool = True,
+    repeat: str | None = None,
 ) -> dict:
     root = resolve_subject(subject, data_root)
     entry = _resolve_series(root, series)
     image_path = _resolve_frame(entry, frame)
+    repeat_id = normalize_repeat_id(repeat, label="repeat")
     session = Session(root)
     with Image.open(image_path) as im:
         width, height = im.size
@@ -415,6 +415,7 @@ def get_frame_context(
             "kind": entry.kind,
             "frame": image_path.name,
             "frame_stem": image_path.stem,
+            "repeat": repeat_id,
             "frame_index": entry.images.index(image_path) + 1,
             "frame_count": entry.count,
             "image_size": [int(width), int(height)],
@@ -430,7 +431,12 @@ def get_frame_context(
                 str(root), data_root=str(root.parent)
             )["templates"],
         }
-    annotation = session.open_image(image_path, width, height)
+    if repeat_id is not None:
+        annotation = session.open_repeat(
+            image_path, repeat_id, width, height
+        )
+    else:
+        annotation = session.open_image(image_path, width, height)
     store = session.store
     index = entry.images.index(image_path)
 
@@ -438,7 +444,12 @@ def get_frame_context(
         rows = []
         for neighbor_index in indices:
             neighbor_image = entry.images[neighbor_index]
-            neighbor_frame = store.load_frame(neighbor_image, width, height)
+            if repeat_id is not None:
+                neighbor_frame = store.load_repeat(
+                    neighbor_image, repeat_id, width, height
+                )
+            else:
+                neighbor_frame = store.load_frame(neighbor_image, width, height)
             if not (neighbor_frame.vertebrae or neighbor_frame.missing):
                 continue
             rows.append(
@@ -479,6 +490,7 @@ def get_frame_context(
         "kind": entry.kind,
         "frame": image_path.name,
         "frame_stem": image_path.stem,
+        "repeat": repeat_id,
         "frame_index": index + 1,
         "frame_count": entry.count,
         "image_size": [int(width), int(height)],
@@ -503,11 +515,19 @@ def get_qc_issues(
     *,
     data_root: str | None = None,
     limit: int = 100,
+    repeat: str | None = None,
+    series: str | None = None,
 ) -> dict:
     root = resolve_subject(subject, data_root)
-    issues = scan_subject_qc(root)
+    repeat_id = normalize_repeat_id(repeat, label="repeat")
+    issues = scan_subject_qc(root, series=series, repeat=repeat_id)
+    total = len(issues)
+    page = issues[: max(1, int(limit))]
     return {
         "subject": root.name,
-        "count": len(issues),
-        "issues": [issue.to_dict() for issue in issues[: max(1, int(limit))]],
+        "repeat": repeat_id,
+        "count": total,
+        "total": total,
+        "truncated": total > len(page),
+        "issues": [issue.to_dict() for issue in page],
     }

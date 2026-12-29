@@ -56,9 +56,13 @@ def _subject_name(root: Path) -> str:
     return Path(root).name
 
 
-def _frame_index(image: Path) -> str:
+def _frame_index(image: Path, fallback: int | None = None) -> str:
     match = re.search(r"(?:^|_)f(\d+)$", image.stem)
-    return match.group(1) if match else ""
+    if match:
+        return match.group(1)
+    if fallback is not None:
+        return str(int(fallback))
+    return ""
 
 
 def _filter_frame(frame: FrameAnnotation, confirmed_only: bool) -> FrameAnnotation:
@@ -86,14 +90,21 @@ def _filter_frame(frame: FrameAnnotation, confirmed_only: bool) -> FrameAnnotati
 def _annotated_frames(root: Path, *, confirmed_only: bool = False):
     store = SubjectStore(root)
     for series in scan_subject(root):
-        for image in series.images:
+        for index, image in enumerate(series.images, start=1):
             frame = _filter_frame(store.load_frame(image, 0, 0), confirmed_only)
             if frame.vertebrae or frame.missing:
-                yield store, series, image, frame
+                yield store, series, image, frame, index
 
 
 def _measurement_row(
-    subject: str, series: str, image: Path, frame: FrameAnnotation, vertebra: str, m: Measurement
+    subject: str,
+    series: str,
+    image: Path,
+    frame: FrameAnnotation,
+    vertebra: str,
+    m: Measurement,
+    *,
+    fallback_index: int | None = None,
 ) -> dict:
     transform = m.transform
     direction_measured = m.direction_status == "measured"
@@ -109,7 +120,7 @@ def _measurement_row(
         "subject": subject,
         "series": series,
         "image": image.name,
-        "frame_index": _frame_index(image),
+        "frame_index": _frame_index(image, fallback_index),
         "vertebra": vertebra,
         "record_type": "measurement",
         "x_px": f"{m.centroid[0]:.4f}",
@@ -143,13 +154,20 @@ def _measurement_row(
 
 
 def _missing_row(
-    subject: str, series: str, image: Path, frame: FrameAnnotation, vertebra: str, record: MissingRecord
+    subject: str,
+    series: str,
+    image: Path,
+    frame: FrameAnnotation,
+    vertebra: str,
+    record: MissingRecord,
+    *,
+    fallback_index: int | None = None,
 ) -> dict:
     return {
         "subject": subject,
         "series": series,
         "image": image.name,
-        "frame_index": _frame_index(image),
+        "frame_index": _frame_index(image, fallback_index),
         "vertebra": vertebra,
         "record_type": "missing",
         "x_px": "",
@@ -192,21 +210,37 @@ def export_csv(
     with open(path, "w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
         writer.writeheader()
-        for _, series, image, frame in _annotated_frames(
+        for _, series, image, frame, index in _annotated_frames(
             root, confirmed_only=confirmed_only
         ):
             for vertebra in VERTEBRAE:
                 measurement = frame.vertebrae.get(vertebra)
                 if measurement is not None:
                     writer.writerow(
-                        _measurement_row(subject, series.name, image, frame, vertebra, measurement)
+                        _measurement_row(
+                            subject,
+                            series.name,
+                            image,
+                            frame,
+                            vertebra,
+                            measurement,
+                            fallback_index=index,
+                        )
                     )
                     count += 1
                     continue
                 record = frame.missing.get(vertebra)
                 if record is not None:
                     writer.writerow(
-                        _missing_row(subject, series.name, image, frame, vertebra, record)
+                        _missing_row(
+                            subject,
+                            series.name,
+                            image,
+                            frame,
+                            vertebra,
+                            record,
+                            fallback_index=index,
+                        )
                     )
                     count += 1
     return path, count
@@ -237,7 +271,7 @@ def export_labelme(
     labelme_dir = Path(out_dir) / "labelme"
     labelme_dir.mkdir(parents=True, exist_ok=True)
     count = 0
-    for store, series, image, frame in _annotated_frames(
+    for store, series, image, frame, _index in _annotated_frames(
         root, confirmed_only=confirmed_only
     ):
         series_dir = labelme_dir / re.sub(r'[<>:"/\\|?*]', "_", series.name)
@@ -317,7 +351,7 @@ def export_labelme(
             "version": "5.0.1",
             "flags": flags,
             "shapes": shapes,
-            "imagePath": str(image.resolve()),
+            "imagePath": store.rel(image),
             "imageData": None,
             "imageHeight": frame.height,
             "imageWidth": frame.width,
@@ -441,15 +475,107 @@ def export_branch_csv(
     return branch_path, u_path, len(branch_rows)
 
 
+def _export_summary_stats(
+    root: Path,
+    *,
+    confirmed_only: bool,
+    branch_path: Path,
+    branch_u_path: Path,
+) -> dict:
+    store = SubjectStore(root)
+    frame_counts = {
+        "total": 0,
+        "annotated": 0,
+        "confirmed": 0,
+        "partial": 0,
+        "draft": 0,
+        "none": 0,
+    }
+    measurement_counts = {
+        "total": 0,
+        "confirmed": 0,
+        "draft": 0,
+        "ai_drafts": 0,
+    }
+    missing_counts = {
+        "total": 0,
+        "confirmed": 0,
+        "draft": 0,
+        "ai_drafts": 0,
+    }
+    for series in scan_subject(root):
+        for image in series.images:
+            frame_counts["total"] += 1
+            frame = _filter_frame(
+                store.load_frame(image, 0, 0), confirmed_only
+            )
+            if not frame.vertebrae and not frame.missing:
+                frame_counts["none"] += 1
+                continue
+            frame_counts["annotated"] += 1
+            status = frame_status(frame)
+            if status in frame_counts:
+                frame_counts[status] += 1
+            for measurement in frame.vertebrae.values():
+                measurement_counts["total"] += 1
+                if measurement.review_state == "draft":
+                    measurement_counts["draft"] += 1
+                    if str(measurement.source or "").lower().startswith("llm"):
+                        measurement_counts["ai_drafts"] += 1
+                else:
+                    measurement_counts["confirmed"] += 1
+            for record in frame.missing.values():
+                missing_counts["total"] += 1
+                if record.review_state == "draft":
+                    missing_counts["draft"] += 1
+                    if str(record.source or "").lower().startswith("llm"):
+                        missing_counts["ai_drafts"] += 1
+                else:
+                    missing_counts["confirmed"] += 1
+    branch_counts = {"total": 0}
+    with open(branch_path, encoding="utf-8-sig", newline="") as handle:
+        for row in csv.DictReader(handle):
+            branch_counts["total"] += 1
+            status = row.get("status") or "unknown"
+            branch_counts[status] = branch_counts.get(status, 0) + 1
+    with open(branch_u_path, encoding="utf-8-sig", newline="") as handle:
+        branch_u_rows = sum(1 for _ in csv.DictReader(handle))
+    branch_counts["u_rows"] = branch_u_rows
+    return {
+        "subject": root.name,
+        "confirmed_only": bool(confirmed_only),
+        "frames": frame_counts,
+        "measurements": measurement_counts,
+        "missing": missing_counts,
+        "branches": branch_counts,
+        "drafts_total": measurement_counts["draft"] + missing_counts["draft"],
+        "ai_drafts_total": (
+            measurement_counts["ai_drafts"] + missing_counts["ai_drafts"]
+        ),
+    }
+
+
 def export_all(
     root: Path, out_dir: Path, *, confirmed_only: bool = False
 ) -> dict:
+    root = Path(root)
+    out_dir = Path(out_dir)
     csv_path, rows = export_csv(root, out_dir, confirmed_only=confirmed_only)
     labelme_dir, images = export_labelme(
         root, out_dir, confirmed_only=confirmed_only
     )
     branch_path, u_path, branch_rows = export_branch_csv(
         root, out_dir, confirmed_only=confirmed_only
+    )
+    summary = _export_summary_stats(
+        root,
+        confirmed_only=confirmed_only,
+        branch_path=branch_path,
+        branch_u_path=u_path,
+    )
+    summary_path = out_dir / "summary.json"
+    summary_path.write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     return {
         "csv": str(csv_path),
@@ -459,4 +585,6 @@ def export_all(
         "branches": str(branch_path),
         "branch_u": str(u_path),
         "branch_rows": branch_rows,
+        "summary": str(summary_path),
+        "summary_data": summary,
     }

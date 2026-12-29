@@ -100,7 +100,7 @@
 
 .series-kind {
   flex: none;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.5;
   padding: 0 4px;
   border-radius: 4px;
@@ -129,7 +129,7 @@
 
 .series-count {
   flex: none;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
@@ -296,7 +296,7 @@
 .frame-row-index {
   width: 25px;
   flex: none;
-  font-size: 10.5px;
+  font-size: 11px;
   color: #77777d;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;

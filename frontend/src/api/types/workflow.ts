@@ -82,7 +82,16 @@ export interface QCIssue {
 export interface QCResponse {
   subject: string;
   count: number;
+  total?: number;
+  truncated?: boolean;
   issues: QCIssue[];
+}
+
+export interface QCQuery {
+  subject: string;
+  series?: string;
+  repeat?: string;
+  limit?: number;
 }
 
 export type ReviewQueueRecordType = 'measurement' | 'missing';
@@ -96,6 +105,7 @@ export interface ReviewQueueCounts {
 }
 
 export interface ReviewQueueItem {
+  subject?: string;
   series: string;
   frame: string;
   vertebra: string;
@@ -113,9 +123,19 @@ export interface ReviewQueueItem {
   note?: string;
 }
 
+export interface ReviewQueueQuery {
+  subject?: string;
+  repeat?: string;
+  series?: string;
+  limit?: number;
+  offset?: number;
+}
+
 export interface ReviewQueueResponse {
-  subject: string;
+  subject?: string;
   count: number;
+  offset?: number;
+  total?: number;
   truncated: boolean;
   counts: ReviewQueueCounts;
   items: ReviewQueueItem[];

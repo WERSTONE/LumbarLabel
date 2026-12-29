@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from ..core import geometry
 from ..core.models import VERTEBRAE
+from ..core.store import normalize_repeat_id
 
 _IMAGE_CONTENT_TYPES = {
     ".jpg": "image/jpeg",
@@ -238,16 +239,10 @@ def _body_alias_str(
 
 
 def _parse_repeat(value: Any, label: str = "repeat") -> str | None:
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise ApiError(
-            400,
-            f"{label} must be a string",
-            f"got {type(value).__name__}",
-        )
-    text = value.strip()
-    return text or None
+    try:
+        return normalize_repeat_id(value, label=label)
+    except ValueError as exc:
+        raise ApiError(400, str(exc), str(exc)) from exc
 
 
 def _parse_contour(raw: Any) -> list[list[float]]:

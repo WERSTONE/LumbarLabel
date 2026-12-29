@@ -35,25 +35,25 @@ uv run python -m lumbarlabel.mcp_server
 |---|---|
 | `list_subjects` | 列出数据根目录下的对象 |
 | `list_series` | 列出对象的序列（高剂量/低剂量/其他） |
-| `list_frames` | 分页列出帧及完成状态，可按 status 过滤 |
+| `list_frames` | 分页列出帧及完成状态，可按 status 过滤；可选 `repeat` 按盲标副本统计状态（不回落主标注） |
 | `list_templates` | 列出某椎体的全部模板变体（版本、来源、角度、面积、质心、bbox） |
 | `get_annotation_guide` | 返回完整可读的视觉标注教学/流程/checklist（纯文本），任何客户端可主动获取 |
-| `get_frame_context` | 当前帧尺寸、已有标注/缺失、模板摘要、附近已标注帧；盲测用 `include_annotations=False` |
+| `get_frame_context` | 当前帧尺寸、已有标注/缺失、模板摘要、附近已标注帧；盲测用 `include_annotations=False`；可选 `repeat` 只读取该副本 |
 | `render_template` | 渲染单个模板轮廓预览 |
 | `render_template_atlas` | 把所选模板叠加到其源图（如高剂量 R01），显示 L1–S1 形状/角度/顺序；盲测安全 |
-| `render_frame` | 增强帧（反相+对比度增强+CLAHE 可选+坐标网格），叠加已有标注和候选，支持 crop/zoom、`auto_crop` |
+| `render_frame` | 增强帧（反相+对比度增强+CLAHE 可选+坐标网格），叠加已有标注和候选，支持 crop/zoom、`auto_crop`；可选 `repeat` 只叠加/读取该副本 |
 | `render_grid` | 粗到细网格定位：返回带 `cells` bbox 的网格图，可递归放大子区域 |
 | `render_landmarks` | 在增强图上画输入点（如 S1/L5..L1 中心）校验层级顺序；只画点、不验证是否落在正确椎体 |
-| `render_vertebra` | 单椎体视觉工作台：模板预览 + 局部高倍裁剪 + 候选/质心/方向箭头/网格 + 当前参数；支持 `focus_endplate=True` |
+| `render_vertebra` | 单椎体视觉工作台：模板预览 + 局部高倍裁剪 + 候选/质心/方向箭头/网格 + 当前参数；支持 `focus_endplate=True`；可选 `repeat` 隔离已有标注 |
 | `render_candidate_sweep` | 同一候选按角度/尺度偏移生成 contact sheet，用于生成/比较假设（非自动验收） |
 | `adjust_candidate` | 对标准候选做相对微调：`dx/dy/scale_factor/rotate_deg`，返回新候选与 deltas（不写盘） |
 | `propose_chain_from_seed` | 从单个较可靠种子候选按模板 atlas 相对几何推导整链粗略初值（只读模板，盲测安全） |
 | `propose_chain_from_seeds` | 从 >=2 个种子拟合相似变换并线性外推角度趋势，生成整链初值（盲测安全） |
-| `track_from_previous` | 从最近前后已标注帧做局部相似变换跟踪，返回候选与置信度/守卫信息（不写盘） |
-| `save_draft` | 把单个候选保存为草稿（`review_state="draft"`, `source="llm"`）；支持四种候选模式；默认拒绝覆盖已确认记录 |
-| `save_drafts` | 批量保存多个候选，单次事务写一次 JSON；重复椎体/已确认冲突报错；不自动确认 |
-| `mark_missing` | 标记椎体缺失/出视野（`reason` + `note`），写入 draft 记录；默认拒绝覆盖已确认记录 |
-| `get_qc_issues` | 扫描对象内可疑标注（角度/质心/λ/sign/edge） |
+| `track_from_previous` | 从最近前后已标注帧做局部相似变换跟踪，返回候选与置信度/守卫信息（不写盘）；`repeat` 模式下拒绝调用 |
+| `save_draft` | 把单个候选保存为草稿（`review_state="draft"`, `source="llm"`）；支持四种候选模式；默认拒绝覆盖已确认记录；可选 `repeat` 写入该副本 |
+| `save_drafts` | 批量保存多个候选，单次事务写一次 JSON；重复椎体/已确认冲突报错；不自动确认；可选 `repeat` 写入该副本 |
+| `mark_missing` | 标记椎体缺失/出视野（`reason` + `note`），写入 draft 记录；默认拒绝覆盖已确认记录；可选 `repeat` 写入该副本 |
+| `get_qc_issues` | 扫描对象内可疑标注（角度/质心/λ/sign/edge）；可选 `repeat` 只扫描该副本 |
 
 ## 候选输入模式（四选一，不可混用）
 
@@ -93,7 +93,7 @@ uv run python -m lumbarlabel.mcp_server
 ## 跟踪、盲测与安全
 
 - **跟踪守卫**：相邻帧步长/累计尺度漂移超阈值会中止该椎体链并记入 `untracked`；候选附带 `confidence`、`min_confidence`、`mean_confidence`、`max_step_*`、`lam_drift_ratio`、`low_confidence`、`trusted`、`anchor_is_draft`，多椎体候选会做 bbox 重叠检查。高 NCC 不代表正确（漂移后仍可能 0.97–0.99）；`edge_score` 整体偏低且相关性弱。长序列建议每 20–30 帧确认关键帧作为新锚点，跨大运动时分段重锚，不要依赖跨全序列的单链。
-- **盲测模式**：`get_frame_context(..., include_annotations=False)`，并调用 `render_frame(..., show_existing=False)` / `render_vertebra(..., show_existing=False)`；此时已有标注、缺失、状态与最近标注帧都会被隐藏，`render_vertebra` 不回退到已有标注。`render_template_atlas`、`render_landmarks`、`render_grid`、`render_frame`、`render_vertebra`、`propose_chain_*` 均只读图像/模板，盲测安全。不要读取 GT 或参考标注文件。
+- **盲测模式（显式 repeat）**：对 `list_frames`、`get_frame_context`、`render_frame`、`render_vertebra`、`get_qc_issues`、`save_draft`、`save_drafts`、`mark_missing` 传入同一个 `repeat=<id>` 参数，服务端会严格只读写该副本文件并隐藏主标注（`render_*` 强制不叠加主标注）；`track_from_previous` 在 `repeat` 下直接拒绝。`get_qc_issues` 的 `repeat` 只扫描副本。无 `repeat` 的调用保持传统主标注行为；盲测宿主必须显式传 `repeat`，不要把 `include_annotations=False` 当作唯一隔离手段。`render_template_atlas`、`render_landmarks`、`render_grid`、`propose_chain_*` 只读图像/模板，盲测安全。不要读取 GT 或参考标注文件。
 - **写入安全**：所有写操作只生成草稿（`review_state="draft"`, `source="llm"`），沿用 `Session` 事务/备份/回滚，不自动确认；默认拒绝覆盖 `review_state="confirmed"` 的人工标注/缺失记录，只有显式 `overwrite_confirmed=True` 才允许，除非用户明确要求不要传。`mark_missing` 的 `reason` 支持 `out_of_view`、`occluded`、`blurred`、`endplate_not_visible`、`template_fail`、`other`。缺失记录也区分草稿/确认，AI 写入的缺失同样需人工确认。
 - **图像模型要求**：宿主 LLM 必须支持图像输入；工具返回 MCP 图片内容与元数据（含渲染 PNG 的 `path`）。不支持展示工具图片的客户端仍可从 `path` 打开本地渲染 PNG。
 

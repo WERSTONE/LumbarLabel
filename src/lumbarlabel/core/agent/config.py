@@ -3,12 +3,31 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
+
+_AUTH_HEADER_RE = re.compile(
+    r"(?i)(authorization\s*[:=]\s*)(?:bearer\s+)?[^\s\"',;]+"
+)
+_BEARER_RE = re.compile(r"(?i)\b(bearer)\s+[^\s\"',;]+")
+
+
+def redact_secrets(text: Any, *secrets: str) -> str:
+    """Remove raw API keys, Bearer tokens and Authorization values from text."""
+    result = str(text)
+    for secret in secrets:
+        if isinstance(secret, str) and secret.strip():
+            result = result.replace(secret.strip(), "[REDACTED]")
+            if secret != secret.strip():
+                result = result.replace(secret, "[REDACTED]")
+    result = _AUTH_HEADER_RE.sub(lambda m: f"{m.group(1)}[REDACTED]", result)
+    result = _BEARER_RE.sub(lambda m: f"{m.group(1)} [REDACTED]", result)
+    return result
 DEFAULT_MAX_STEPS = 12
 DEFAULT_TIMEOUT_S = 90
 MAX_JOBS = 24
@@ -132,6 +151,8 @@ def config_to_public(config: AgentConfig) -> dict[str, Any]:
 def save_config(updates: dict[str, Any], path: Path | None = None) -> AgentConfig:
     target = path or default_config_path()
     data = _read_config_file(target)
+    old_base_url = str(data.get("base_url") or DEFAULT_BASE_URL).strip().rstrip("/")
+    base_url_changed = False
     if "enabled" in updates and updates.get("enabled") is not None:
         if not isinstance(updates["enabled"], bool):
             raise ValueError("enabled 必须是布尔值")
@@ -140,7 +161,9 @@ def save_config(updates: dict[str, Any], path: Path | None = None) -> AgentConfi
         if not isinstance(updates["base_url"], str):
             raise ValueError("base_url 必须是字符串")
         raw_url = updates["base_url"].strip()
-        data["base_url"] = _normalize_base_url(raw_url) if raw_url else DEFAULT_BASE_URL
+        new_base_url = _normalize_base_url(raw_url) if raw_url else DEFAULT_BASE_URL
+        base_url_changed = new_base_url != old_base_url
+        data["base_url"] = new_base_url
     if "model" in updates and updates.get("model") is not None:
         if not isinstance(updates["model"], str):
             raise ValueError("model 必须是字符串")
@@ -162,8 +185,11 @@ def save_config(updates: dict[str, Any], path: Path | None = None) -> AgentConfi
             raise ValueError("api_key 过长")
         if key:
             data["api_key"] = key
-        elif updates.get("clear_api_key"):
+        elif base_url_changed:
             data["api_key"] = ""
+    elif base_url_changed:
+        # Never forward a saved key to a different endpoint implicitly.
+        data["api_key"] = ""
     target.parent.mkdir(parents=True, exist_ok=True)
     temp = target.with_suffix(target.suffix + ".tmp")
     temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")

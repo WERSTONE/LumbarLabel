@@ -28,6 +28,7 @@ import type {
   ImageRequest,
   MissingClearRequest,
   MissingRequest,
+  QCQuery,
   QCResponse,
   RepeatAggregateResponse,
   RepeatCompareRequest,
@@ -35,6 +36,7 @@ import type {
   RepeatDeleteRequest,
   RepeatDeleteResponse,
   RepeatsResponse,
+  ReviewQueueQuery,
   ReviewQueueResponse,
   SaveMeasurementRequest,
   SaveMeasurementResponse,
@@ -221,6 +223,22 @@ export function errorMessage(error: unknown): string {
   return String(error);
 }
 
+/** Map API failures (notably 409 confirmed protection) to actionable Chinese. */
+export function safeErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 409) {
+      return '目标包含已确认记录，已确认内容不会被静默修改；请确认覆盖后重试。';
+    }
+    if (error.status === 400) {
+      return `请求参数无效：${error.message}`;
+    }
+    if (error.status === 404) {
+      return `目标不存在：${error.message}`;
+    }
+  }
+  return errorMessage(error);
+}
+
 async function parseError(response: Response): Promise<ApiError> {
   let payload: unknown = null;
   let bodyError = '';
@@ -394,16 +412,25 @@ export function deleteBranch(body: BranchDeleteRequest): Promise<BranchesRespons
   return request<BranchesResponse>('/branches/delete', jsonInit('POST', body));
 }
 
-export function fetchQc(params: { subject: string; limit?: number }): Promise<QCResponse> {
+export function fetchQc(params: QCQuery): Promise<QCResponse> {
   const search = new URLSearchParams({
     subject: params.subject,
-    limit: String(params.limit ?? 100),
+    limit: String(params.limit ?? 1000),
   });
+  if (params.series) search.set('series', params.series);
+  if (params.repeat) search.set('repeat', params.repeat);
   return request<QCResponse>(`/qc?${search.toString()}`);
 }
 
-export function fetchReviewQueue(subject: string, limit = 500): Promise<ReviewQueueResponse> {
-  const search = new URLSearchParams({ subject, limit: String(limit) });
+export function fetchReviewQueue(params: ReviewQueueQuery): Promise<ReviewQueueResponse> {
+  const search = new URLSearchParams();
+  if (params.subject) search.set('subject', params.subject);
+  if (params.repeat) search.set('repeat', params.repeat);
+  if (params.series) search.set('series', params.series);
+  search.set('limit', String(params.limit ?? 500));
+  if (typeof params.offset === 'number' && params.offset > 0) {
+    search.set('offset', String(params.offset));
+  }
   return request<ReviewQueueResponse>(`/review/queue?${search.toString()}`);
 }
 
@@ -481,6 +508,22 @@ export function exportUrl(
   });
 }
 
+export function fallbackExportFilename(
+  subject: string,
+  format: ExportFormat,
+  confirmedOnly = false,
+): string {
+  const safeSubject =
+    subject
+      .replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_')
+      .replace(/^[.\s]+|[.\s]+$/g, '') || 'export';
+  const suffix = confirmedOnly ? '_confirmed' : '';
+  if (format === 'csv') return `${safeSubject}${suffix}_measurements.csv.zip`;
+  if (format === 'labelme') return `${safeSubject}${suffix}_labelme.zip`;
+  if (format === 'branches') return `${safeSubject}${suffix}_branches.csv.zip`;
+  return `${safeSubject}${suffix}_all.zip`;
+}
+
 export async function downloadExport(
   subject: string,
   format: ExportFormat,
@@ -516,7 +559,11 @@ export async function downloadExport(
   if (!response.ok) throw await parseError(response);
   const disposition = response.headers.get('Content-Disposition') ?? '';
   const match = /filename\*?=(?:UTF-8''|")?([^";]+)/i.exec(disposition);
-  const filename = match?.[1] ? decodeURIComponent(match[1].replace(/"/g, '')) : `${subject}_export.zip`;
+  const headerName = match?.[1] ? decodeURIComponent(match[1].replace(/"/g, '')) : '';
+  const filename =
+    headerName && headerName !== `${subject}_export.zip`
+      ? headerName
+      : fallbackExportFilename(subject, format, confirmedOnly);
   return { blob: await response.blob(), filename };
 }
 
@@ -574,6 +621,7 @@ export function fetchTrackPreflight(params: {
   series: string;
   frame: string;
   frame_count?: number;
+  repeat?: string;
 }): Promise<AgentTrackPreflight> {
   const search = new URLSearchParams({
     subject: params.subject,
@@ -583,6 +631,7 @@ export function fetchTrackPreflight(params: {
   if (typeof params.frame_count === 'number' && Number.isFinite(params.frame_count)) {
     search.set('frame_count', String(params.frame_count));
   }
+  if (params.repeat) search.set('repeat', params.repeat);
   return request<AgentTrackPreflight>(`/agent/track_preflight?${search.toString()}`);
 }
 

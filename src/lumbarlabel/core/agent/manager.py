@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from .. import mcp_ops
 from ..models import VERTEBRAE
+from ..store import normalize_repeat_id
 from .config import (
     DEFAULT_TRACK_FRAMES,
     MAX_JOBS,
@@ -118,11 +119,7 @@ class AgentManager:
         root = mcp_ops.resolve_subject(subject, self.data_root)
         entry = mcp_ops._resolve_series(root, series)
         image_path = mcp_ops._resolve_frame(entry, frame)
-        repeat_id = None
-        if repeat is not None and str(repeat).strip() != "":
-            repeat_id = str(repeat).strip()
-            if len(repeat_id) > 64:
-                raise ValueError("repeat id is too long")
+        repeat_id = normalize_repeat_id(repeat, label="repeat")
         target_frames: list[str] = []
         frame_count = 1
         max_steps = config.max_steps
@@ -327,10 +324,13 @@ class AgentManager:
                     else:
                         result, images = toolbox.execute(name, args)
                 except Exception as exc:  # tool errors go back to model
-                    message = _safe_error(exc)
+                    message = _safe_error(exc, config.api_key)
                     job.update_event(event_seq, status="error", detail=message)
-                    if "confirmed" in message.lower() or "已确认" in message:
+                    lowered = message.lower()
+                    if "confirmed" in lowered or "已确认" in message:
                         job.add_warning(f"已确认记录未覆盖：{message}")
+                    elif "manual draft" in lowered or "人工草稿" in message:
+                        job.add_warning(f"人工草稿未覆盖：{message}")
                     signature = f"{name}:{json.dumps(args, ensure_ascii=False, sort_keys=True)}"
                     failed_signatures[signature] = failed_signatures.get(signature, 0) + 1
                     if failed_signatures[signature] >= 3:
@@ -392,6 +392,8 @@ class AgentManager:
                 )
         else:
             exhausted = True
+            with job.lock:
+                job.step_limit_reached = True
             final_message = final_message or "已达到最大步骤上限"
             prefix = f"{frame_label}：" if frame_label else ""
             job.add_warning(prefix + "已达到最大步骤上限，结果可能不完整")
@@ -413,6 +415,8 @@ class AgentManager:
                 job.status = "running"
                 job.started_at = time.time()
             provider = self.provider_factory(config)
+            if hasattr(provider, "cancel_event"):
+                provider.cancel_event = job.cancel_event
             if job.task == "track_frames":
                 frames = list(job.target_frames)
                 per_frame_steps = _track_steps_per_frame(config)
@@ -538,12 +542,20 @@ class AgentManager:
                     job.result["missing"] = [dict(item) for item in toolbox.missing]
                     job.result["message"] = final_message
         except ProviderError as exc:
-            status = "failed"
-            error = _safe_error(exc)
+            if job.cancel_event.is_set():
+                status = "cancelled"
+                error = "已取消"
+            else:
+                status = "failed"
+                error = _safe_error(exc, config.api_key)
         except Exception as exc:  # noqa: BLE001 - surfaced to UI
-            status = "failed"
-            error = _safe_error(exc)
-            logger.exception("agent job failed: %s", job.id)
+            if job.cancel_event.is_set():
+                status = "cancelled"
+                error = "已取消"
+            else:
+                status = "failed"
+                error = _safe_error(exc, config.api_key)
+                logger.exception("agent job failed: %s", job.id)
         finally:
             history_before: dict[Path, bytes | None] = {}
             drafts_all: list[dict[str, Any]] = []
@@ -584,7 +596,7 @@ class AgentManager:
                             job.result["history_recorded"] = False
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("agent history record failed: %s", exc)
-                    job.add_warning(f"无法记录撤销历史：{_safe_error(exc)}")
+                    job.add_warning(f"无法记录撤销历史：{_safe_error(exc, config.api_key)}")
             shutil.rmtree(workdir, ignore_errors=True)
             with job.lock:
                 job.status = status

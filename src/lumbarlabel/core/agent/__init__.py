@@ -34,6 +34,7 @@ from .config import (
     config_to_public,
     default_config_path,
     load_config,
+    redact_secrets,
     save_config,
 )
 from .jobs import AgentJob
@@ -77,6 +78,7 @@ __all__ = [
     "default_config_path",
     "load_config",
     "preview_track_frames",
+    "redact_secrets",
     "save_config",
     "test_provider_connection",
     "test_vision_tool_calling",

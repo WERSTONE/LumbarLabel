@@ -14,6 +14,8 @@ interface UseAppShortcutsOptions {
   setDialog: Dispatch<SetStateAction<DialogState>>;
   requestDelete: () => void;
   requestMissing: () => void;
+  requestConfirmCurrent: (advance?: boolean) => void;
+  requestFlip: () => void;
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -33,6 +35,13 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
   return Boolean(target.closest('button, a, input, textarea, select, [role="combobox"], [role="button"]'));
 }
 
+function isComboboxOrListboxTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return Boolean(
+    target.closest('[role="combobox"], [role="listbox"], [role="option"], .dropdown-menu'),
+  );
+}
+
 export function useAppShortcuts({
   stateRef,
   dialogRef,
@@ -41,26 +50,33 @@ export function useAppShortcuts({
   setDialog,
   requestDelete,
   requestMissing,
+  requestConfirmCurrent,
+  requestFlip,
 }: UseAppShortcutsOptions): void {
   // Global keyboard shortcuts. Dialogs handle their own Escape/Tab.
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
-      if (dialogRef.current) return;
       const s = stateRef.current;
       const key = event.key;
       const lower = key.toLowerCase();
       const ctrl = event.ctrlKey || event.metaKey;
       const shift = event.shiftKey;
 
+      if (key === 'F1') {
+        event.preventDefault();
+        if (dialogRef.current) {
+          if (dialogRef.current.type === 'shortcuts') setDialog(null);
+          return;
+        }
+        setDialog({ type: 'shortcuts' });
+        return;
+      }
+      if (isComboboxOrListboxTarget(event.target)) return;
+      if (dialogRef.current) return;
       if (key === 'F5') {
         event.preventDefault();
         void s.reloadFrame();
-        return;
-      }
-      if (key === 'F1') {
-        event.preventDefault();
-        setDialog({ type: 'shortcuts' });
         return;
       }
       if (ctrl && !event.altKey) {
@@ -235,12 +251,12 @@ export function useAppShortcuts({
         }
         if (key === 'Enter') {
           event.preventDefault();
-          void s.confirmCurrent(shift);
+          requestConfirmCurrent(shift);
           return;
         }
         if (lower === 'f') {
           event.preventDefault();
-          s.flipAction();
+          requestFlip();
           return;
         }
         if (key === '[' || key === '-' || key === '_') {
@@ -299,7 +315,7 @@ export function useAppShortcuts({
       }
       if (lower === 'f') {
         event.preventDefault();
-        s.flipAction();
+        requestFlip();
         return;
       }
       if (lower === 't') {
@@ -316,5 +332,5 @@ export function useAppShortcuts({
 
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [requestDelete, requestMissing]);
+  }, [requestConfirmCurrent, requestDelete, requestFlip, requestMissing]);
 }

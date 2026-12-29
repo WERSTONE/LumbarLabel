@@ -4,8 +4,8 @@ import type {
   RepeatCompareResponse,
   RepeatCompareRow,
 } from '../api/types';
-import { errorMessage } from '../api/client';
-import { nextRepeatId } from '../state';
+import { safeErrorMessage } from '../api/client';
+import { nextRepeatId, validateRepeatId } from '../state';
 import { Dropdown } from './Dropdown';
 import { Icon } from './Icons';
 import { Modal } from './Modal';
@@ -67,6 +67,15 @@ export function RepeatsDialog({
 
   const handleStart = async () => {
     if (busy) return;
+    const validation = validateRepeatId(newId);
+    if (validation) {
+      setError(validation);
+      return;
+    }
+    if (allIds.includes(newId.trim())) {
+      setError(`盲标 ID ${newId.trim()} 已存在，请在“标注副本”中直接选择切换`);
+      return;
+    }
     setBusy(true);
     setError(null);
     const result = await onStart(newId);
@@ -134,7 +143,7 @@ export function RepeatsDialog({
               id="repeat-new-id"
               className="text-input"
               value={newId}
-              maxLength={32}
+              maxLength={64}
               spellCheck={false}
               disabled={busy}
               onChange={(event) => setNewId(event.target.value)}
@@ -167,7 +176,7 @@ export function RepeatsDialog({
           <div className="repeat-delete-zone">
             <div className="repeat-delete-head">
               <span className="field-label">删除盲标副本</span>
-              <span className="muted-inline">删除该副本在对象内所有帧的记录</span>
+              <span className="muted-inline">删除该副本在对象内所有帧的记录；删除后可撤销恢复</span>
             </div>
             <div className="repeat-delete-row">
               <Dropdown
@@ -287,7 +296,7 @@ export function RepeatCompareDialog({
     try {
       setData(await onLoad(target));
     } catch (err) {
-      setError(errorMessage(err));
+      setError(safeErrorMessage(err));
       setData(null);
     } finally {
       setLoading(false);
@@ -337,7 +346,7 @@ export function RepeatCompareDialog({
         <>
           <div className="summary-grid">
             <div className="summary-cell">
-              <span className="metric-label">配对椎体</span>
+              <span className="metric-label">配对椎体（仅测量）</span>
               <span className="summary-value">{summary?.n ?? 0}</span>
             </div>
             <div className="summary-cell">
@@ -357,12 +366,15 @@ export function RepeatCompareDialog({
               <span className="summary-value">{formatNum(summary?.mean_area_ratio, 3)}</span>
             </div>
             <div className="summary-cell">
-              <span className="metric-label">缺失 / 方向不一致</span>
+              <span className="metric-label">副本缺失 / 原始缺失 / 方向不一致</span>
               <span className="summary-value">
                 {summary?.missing_in_repeat ?? 0} / {summary?.missing_in_primary ?? 0} /{' '}
                 {summary?.sign_mismatch ?? 0}
               </span>
             </div>
+          </div>
+          <div className="compare-note">
+            距离、角度与面积统计仅纳入双方均已测量的配对椎体；缺失与方向不一致单列计数。
           </div>
           {rows.length === 0 ? (
             <div className="dialog-empty">
@@ -445,7 +457,7 @@ export function RepeatAggregateDialog({
     try {
       setData(await onLoad());
     } catch (err) {
-      setError(errorMessage(err));
+      setError(safeErrorMessage(err));
       setData(null);
     } finally {
       setLoading(false);
@@ -506,7 +518,7 @@ export function RepeatAggregateDialog({
         <>
           <div className="summary-grid">
             <div className="summary-cell">
-              <span className="metric-label">配对数量</span>
+              <span className="metric-label">配对数量（仅测量）</span>
               <span className="summary-value">{summary?.pairs ?? 0}</span>
             </div>
             <div className="summary-cell">
@@ -532,6 +544,9 @@ export function RepeatAggregateDialog({
                 {summary?.sign_mismatch ?? 0}
               </span>
             </div>
+          </div>
+          <div className="compare-note">
+            统计仅纳入双方均已测量的配对椎体；副本独有缺失、原始独有缺失与方向不一致按计数单列。
           </div>
           <div className="data-table-wrap">
             <table className="data-table">

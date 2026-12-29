@@ -36,6 +36,7 @@ class AgentJob:
     })
     error: str | None = None
     cancel_requested: bool = False
+    step_limit_reached: bool = False
     preview_bytes: bytes | None = None
     preview_version: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -117,6 +118,7 @@ class AgentJob:
                 "finished_at": self.finished_at,
                 "step": self.step,
                 "max_steps": self.max_steps,
+                "step_limit_reached": self.step_limit_reached,
                 "cancel_requested": self.cancel_requested,
                 "progress": 1.0 if self.status in {"completed", "failed", "cancelled"} else (
                     min(0.95, max(0.05, self.step / max(1, self.max_steps)))

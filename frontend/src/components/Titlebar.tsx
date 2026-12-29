@@ -1,6 +1,6 @@
 import type { MouseEvent } from 'react';
 import type { FrameStatus } from '../api/types';
-import { isTauriRuntime } from '../env';
+import { isTauriRuntime, modifierLabel } from '../env';
 import { FRAME_STATUS_COLORS, FRAME_STATUS_LABELS } from '../state';
 import { Icon } from './Icons';
 
@@ -18,8 +18,11 @@ interface TitlebarProps {
   onOpenSettings?: () => void;
   onOpenRepeats?: () => void;
   onOpenReviewQueue?: () => void;
+  reviewCount?: number;
   onOpenQc?: () => void;
   onOpenExport?: () => void;
+  exportDisabled?: boolean;
+  exportDisabledReason?: string;
 }
 
 async function currentWindow() {
@@ -41,10 +44,14 @@ export function Titlebar({
   onOpenSettings,
   onOpenRepeats,
   onOpenReviewQueue,
+  reviewCount = 0,
   onOpenQc,
   onOpenExport,
+  exportDisabled = false,
+  exportDisabledReason,
 }: TitlebarProps) {
   const tauri = isTauriRuntime();
+  const mod = modifierLabel();
 
   const trafficAction = async (action: 'close' | 'minimize' | 'maximize') => {
     if (!tauri) {
@@ -144,8 +151,8 @@ export function Titlebar({
             aria-label="撤销"
             title={
               canUndo && undoLabel
-                ? `撤销：${undoLabel}（Ctrl+Z）`
-                : '撤销（Ctrl+Z）'
+                ? `撤销：${undoLabel}（${mod}+Z）`
+                : `撤销（${mod}+Z）`
             }
             onClick={onUndo}
           >
@@ -161,8 +168,8 @@ export function Titlebar({
             aria-label="重做"
             title={
               canRedo && redoLabel
-                ? `重做：${redoLabel}（Ctrl+Shift+Z）`
-                : '重做（Ctrl+Shift+Z / Ctrl+Y）'
+                ? `重做：${redoLabel}（${mod}+Shift+Z）`
+                : `重做（${mod}+Shift+Z / ${mod}+Y）`
             }
             onClick={onRedo}
           >
@@ -187,8 +194,13 @@ export function Titlebar({
             type="button"
             className="icon-btn titlebar-help"
             data-no-drag
-            aria-label="导出结果"
-            title="导出结果（CSV / LabelMe / 分支 / 全部）"
+            disabled={exportDisabled}
+            aria-label={exportDisabled ? exportDisabledReason ?? '导出不可用' : '导出结果'}
+            title={
+              exportDisabled
+                ? exportDisabledReason ?? '盲标模式下不可导出主标注，请先退出盲标'
+                : '导出结果（CSV / LabelMe / 分支 / 全部）'
+            }
             onClick={onOpenExport}
           >
             <Icon name="download" size={15} />
@@ -197,13 +209,24 @@ export function Titlebar({
         {onOpenReviewQueue ? (
           <button
             type="button"
-            className="icon-btn titlebar-help"
+            className="icon-btn titlebar-help titlebar-queue-btn"
             data-no-drag
-            aria-label="待复核队列"
-            title="待复核队列"
+            aria-label={
+              reviewCount > 0 ? `待复核队列（${reviewCount} 条）` : '待复核队列'
+            }
+            title={
+              reviewCount > 0
+                ? `待复核队列（全项目 ${reviewCount} 条草稿）`
+                : '待复核队列'
+            }
             onClick={onOpenReviewQueue}
           >
             <Icon name="inbox" size={15} />
+            {reviewCount > 0 ? (
+              <span className="titlebar-badge" aria-hidden="true">
+                {reviewCount > 99 ? '99+' : reviewCount}
+              </span>
+            ) : null}
           </button>
         ) : null}
         {onOpenQc ? (

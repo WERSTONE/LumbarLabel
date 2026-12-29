@@ -6,7 +6,7 @@
 frontend/ (React 19 + TS + Vite) --HTTP /api--> src/lumbarlabel/api/ (stdlib HTTP sidecar)
                                                      │ reuses core, short-lived Session
                                                      ▼
-src/lumbarlabel/core/ (geometry, models, store, session, imaging, export, qc, tracking, mcp_ops)
+src/lumbarlabel/core/ (geometry, models, store, session, imaging, export, qc, tracking, mcp_* modules) + api/handlers_* + core/agent/*
 src-tauri/ (Tauri v2 shell: serves frontend/dist, spawns/cleans sidecar)
 ```
 
@@ -55,14 +55,19 @@ applicable.
 | `/api/image?subject=&series=&frame=&mode=display\|raw&invert=&enhance=&denoise=&temporal_window=&repeat=` | PNG display image or raw bytes (in-memory cache) |
 | `/api/template_atlas?subject=&template_version=&template_source=` | Render template atlas image |
 | `/api/branches?subject=&series=` | Series action branches |
-| `/api/qc?subject=&limit=` | QC issues from `scan_subject_qc` |
+| `/api/qc?subject=&series=&repeat=&limit=` | QC issues from `scan_subject_qc` (`limit` 1–5000, default 1000; repeat scope scans repeat frames only); response `{subject, count, total, truncated, issues}` |
 | `/api/export/summary?subject=` | Read-only preflight counts for frames/measurements/missing, confirmed vs draft and AI draft counts (primary annotations only) |
-| `/api/review/queue?subject=&limit=` | Read-only primary-scope pending draft queue (`counts`, sorted `items`, pagination `limit` 1–2000, `truncated`) |
-| `/api/export?subject=&format=csv\|labelme\|branches\|all&confirmed_only=0\|1` | ZIP download (`Export`/`LabelMe`/branch files); `confirmed_only=1` excludes draft/AI records and skips frames with no confirmed records |
-| `/api/repeats?subject=&series=&frame=` | Repeat IDs for frame |
-| `/api/repeats/compare?subject=&series=&frame=&repeat=` | Frame comparison primary vs repeat |
+| `/api/review/queue?subject=&repeat=&series=&limit=&offset=` | Pending draft queue; `subject` omitted = global across subjects (items carry `subject`), `repeat` requires `subject` and scans only that repeat; `limit` 1–2000 default 500, `offset` >= 0; response has `counts`, sorted `items`, `offset`, `total`, `truncated` |
+| `/api/export?subject=&format=csv\|labelme\|branches\|all&confirmed_only=0\|1` | ZIP download (`Export`/`LabelMe`/branch files); `confirmed_only=1` excludes draft/AI records and skips frames with no confirmed records; `format=all` includes `summary.json`; LabelMe `imagePath` is relative POSIX path; `frame_index` falls back to 1-based series order |
+| `/api/repeats?subject=&series=&frame=` | Object-wide repeat IDs (any frame in subject; series/frame kept for compatibility) |
+| `/api/repeats/compare?subject=&series=&frame=&repeat=` | Frame comparison primary vs repeat; object-level repeat with no file on this frame compares as empty copy |
 | `/api/repeats/aggregate?subject=` | Subject repeatability aggregate |
-| `/api/history?subject=` | Undo/redo availability and labels for the subject (sidecar session history) |
+| `/api/history?subject=` | Undo/redo availability and labels for the subject (sidecar session history); undo/redo return 409 if files changed externally since the snapshot |
+| `/api/agent/config` | Read built-in assistant config (never returns API key; `has_api_key`/`key_source` only) |
+| `/api/agent/jobs?subject=&limit=` | List in-memory assistant jobs for a subject |
+| `/api/agent/jobs/<id>?after=` | Poll job status/events/result/preview metadata; includes `step_limit_reached` flag |
+| `/api/agent/jobs/<id>/preview` | Latest render preview PNG (memory only) |
+| `/api/agent/track_preflight?subject=&series=&frame=&frame_count=` | Read-only track target preview; non-empty `repeat` returns 400 (blind mode disables batch tracking) |
 
 ### POST
 
@@ -70,26 +75,25 @@ applicable.
 | --- | --- |
 | `/api/resolve` | Resolve candidate (`cx/cy/lam/phi_deg`, `bbox`, `quad`, or `endplate_points`) to full contour metadata; same semantics as MCP. |
 | `/api/guidance/suggest` | Read-only edge-fit translation hint for a candidate transform; returns `dx/dy/gain` and never writes annotations. |
-| `/api/measurements/save` | Save measurement (`review_state` default `draft`, `source` default `web`); 409 on confirmed conflict unless `overwrite_confirmed: true`. |
-| `/api/measurements/confirm` | Confirm listed `vertebrae` (or all current records) and save. |
+| `/api/measurements/save` | Save measurement (`review_state` default `draft`, `source` default `web`); any existing confirmed record for the vertebra requires `overwrite_confirmed: true` regardless of requested `review_state`, else 409. |
+| `/api/measurements/confirm` | Confirm listed `vertebrae` (or all current records) and save; only flips `review_state` and backfills empty derived `edge_score`, never changes geometry. |
 | `/api/measurements/delete` | Delete measurement/missing for a vertebra; 409 on confirmed record unless `overwrite_confirmed: true`. |
 | `/api/measurements/batch_apply` | Apply/carry next `count` frames with anchor interpolation; skips existing records; `all_templates: true` applies all active templates in one undoable mutation. |
 | `/api/measurements/carry` | Copy missing vertebrae from previous frame as drafts. |
-| `/api/missing` | Save/update `MissingRecord` (full or direction-only; `position`/`direction`, `reason`, `note`, `review_state`). |
-| `/api/missing/clear` | Clear missing record and restore measured status where applicable. |
+| `/api/missing` | Save/update `MissingRecord` (full or direction-only; `position`/`direction`, `reason`, `note`, `review_state`; new records default confirmed for compatibility, but replacing/modifying confirmed measurement/missing requires `overwrite_confirmed: true`). |
+| `/api/missing/clear` | Clear missing record and restore measured status where applicable; clearing confirmed missing or confirmed measurement missing fields requires `overwrite_confirmed: true` (body bool). |
 | `/api/templates` | Create/update template variant from `contour` + `arc_indices` (`long_arc`, `sign`) on source image. |
 | `/api/templates/delete` | Delete template variant by `source_image`. |
 | `/api/templates/select` | Activate template variant for subject (`template_version`, `template_source`). |
 | `/api/branches` | Create/update branch (`action`, `phase`, `start`, `end`, optional `index`). |
 | `/api/branches/delete` | Delete branch by `index`. |
-| `/api/repeats/delete` | Delete all files of a blind repeat ID across the subject. |
-| `/api/history/undo` / `/api/history/redo` | Restore the previous/next file snapshot for the subject; returns `action` and updated history summary. |
-| `/api/agent/config` | Read/update built-in assistant config (never returns API key). |
-| `/api/agent/test` | Test an OpenAI-compatible endpoint (`/models`). |
-| `/api/agent/track_preflight` | Read-only track target preview (`frames`, `pending`, skip reasons, `total_pending`). |
-| `/api/agent/test_capabilities` | Optional endpoint/model/key overrides; tests vision + tool calling with a tiny synthetic image, no key echo. |
-| `/api/agent/jobs` | Create/list in-memory assistant jobs (`annotate_vertebra`, `annotate_frame`, `review`, `track_frames` with `frame_count`). |
-| `/api/agent/jobs/<id>` / `cancel` / `preview` | Poll job events/results, request cancellation, fetch latest render preview. |
+| `/api/repeats/delete` | Delete all files of a blind repeat ID across the subject; repeat IDs validated `[A-Za-z0-9._-]{1,64}`. |
+| `/api/history/undo` / `/api/history/redo` | Restore previous/next file snapshot; validates current files match expected snapshot, returns 409 on external modification and keeps history. |
+| `/api/agent/config` | Update built-in assistant config (never returns API key); changing `base_url` without a new `api_key` automatically clears the saved key. |
+| `/api/agent/test` | Test an OpenAI-compatible endpoint (`/models`); error strings redact API keys; base_url override different from saved endpoint never falls back to saved key. |
+| `/api/agent/test_capabilities` | Optional endpoint/model/key overrides; tests vision + tool calling with a tiny synthetic image; errors redacted; same no-fallback key rule. |
+| `/api/agent/jobs` | Create in-memory assistant job (`annotate_vertebra`, `annotate_frame`, `review`, `track_frames` with `frame_count`; repeat disables track_frames). |
+| `/api/agent/jobs/<id>/cancel` | Request cancellation; in-flight provider HTTP requests are interruptible via cancel event. |
 
 ## Conventions and safety
 
@@ -101,21 +105,29 @@ applicable.
   superior-anterior, superior-posterior, inferior-posterior, inferior-anterior), or
   `endplate_points` (superior endplate endpoints). Multiple variants require explicit
   `template_version` + `template_source`.
-- Confirmed annotations are protected; `overwrite_confirmed: true` is required to overwrite or
-  delete them. MCP writes are always `source="llm"` + `review_state="draft"`; only human/Web
-  confirm promotes them. Blind mode hides annotations client-side
-  (`include_annotations=false`, `show_existing=false` on MCP); the API still returns data to the UI.
+- Confirmed annotations are protected; `overwrite_confirmed: true` is required to overwrite,
+  update, replace, or delete any confirmed measurement/missing record. MCP/Agent writes are
+  always `source="llm"` or `source="llm:repeat"` and `review_state="draft"`; only human/Web confirm
+  promotes them.
+- Blind/repeat isolation is enforced end-to-end: `/api/frames`, `/api/context`, onion skin, writes,
+  review queue, QC, Agent tool allowlist/preflight, and MCP tools with explicit `repeat` read/write
+  only that repeat and never fall back to primary annotations. Frontend disables main export and
+  template edits while in blind mode. MCP calls without `repeat` retain legacy primary behavior;
+  blind hosts must pass `repeat` explicitly.
 - `context` includes a `history` summary (`can_undo/can_redo`, labels). The sidecar keeps up to 30
   undo entries per subject in memory, snapshotting affected frame/template/branch/repeat files
   before and after successful mutations. History is process-local and does not include writes made
-  by external MCP clients.
+  by external MCP clients; undo/redo compare current files with the expected snapshot and return
+  409 on external modification. Batch apply/carry and restore take per-file locks.
 - Blind isolation applies to frame lists and onion-skin context as well: when `repeat` is supplied,
   `/api/frames` and `/api/context.previous_annotations` read only that repeat's files and never fall
   back to primary annotations. Export summary and export ZIP scan primary annotations only.
 - Edge guidance (`guidance.suggest_translation`) is advisory (`applied: false`, read-only); applying
   a suggestion only adjusts the in-memory candidate and still requires explicit save/confirm.
 - Built-in agent jobs reuse `core/mcp_ops` with their own safety wrapper: draft-only writes,
-  confirmed protection, read-only tool allowlist for `review`, repeat/blind isolation, max
-  steps/timeout/cancel, latest preview in memory, and grouped undo history per run. Agent
-  config/endpoints inherit loopback + token auth and CORS rules; API keys are never returned by the
-  API or written to logs. See [`agent.md`](agent.md).
+  confirmed protection, never overwrites existing human/non-LLM drafts, read-only tool allowlist
+  for `review`, repeat/blind isolation (no `get_qc_issues`/`track_from_previous` in repeat),
+  max steps/timeout/cancel, explicit `step_limit_reached` snapshot flag, latest preview in memory,
+  and grouped undo history per run. Agent config/endpoints inherit loopback + token auth and CORS
+  rules; API keys are never returned by the API or written to logs, and provider error strings are
+  redacted. See [`agent.md`](agent.md).

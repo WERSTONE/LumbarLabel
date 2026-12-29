@@ -125,6 +125,18 @@ export function Dropdown({
 
   useEffect(() => {
     if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeMenu(true);
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [open, closeMenu]);
+
+  useEffect(() => {
+    if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (
@@ -203,6 +215,8 @@ export function Dropdown({
     } else if (key === 'Tab') {
       closeMenu(false);
     } else if (key.length === 1) {
+      event.preventDefault();
+      event.stopPropagation();
       const now = Date.now();
       const buffer =
         now - typeaheadRef.current.at < 600 ? typeaheadRef.current.text + key.toLowerCase() : key.toLowerCase();

@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import threading
 import time
 from typing import Any
 from urllib import error as urlerror
@@ -16,6 +17,7 @@ from .config import (
     AgentConfig,
     ProviderError,
     _normalize_base_url,
+    redact_secrets,
 )
 from .tools import _tool
 
@@ -40,6 +42,39 @@ def _auth_headers(api_key: str) -> dict[str, str]:
     return headers
 
 
+def _urlopen_read(
+    req: urlrequest.Request,
+    timeout: float,
+    cancel_event: threading.Event | None = None,
+) -> bytes:
+    if cancel_event is None:
+        with urlrequest.urlopen(req, timeout=timeout) as response:
+            return response.read()
+    if cancel_event.is_set():
+        raise ProviderError("已取消")
+    result: dict[str, Any] = {}
+    done = threading.Event()
+
+    def worker() -> None:
+        try:
+            with urlrequest.urlopen(req, timeout=timeout) as response:
+                result["raw"] = response.read()
+        except BaseException as exc:  # noqa: BLE001 - forwarded to caller
+            result["exc"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(
+        target=worker, name="lumbarlabel-agent-http", daemon=True
+    ).start()
+    while not done.wait(0.05):
+        if cancel_event.is_set():
+            raise ProviderError("已取消")
+    if "exc" in result:
+        raise result["exc"]
+    return result.get("raw", b"")
+
+
 def _http_json(
     url: str,
     *,
@@ -47,6 +82,7 @@ def _http_json(
     api_key: str = "",
     timeout: float = 30.0,
     method: str | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> dict[str, Any]:
     data = None
     if payload is not None:
@@ -58,8 +94,9 @@ def _http_json(
         method=method or ("POST" if data is not None else "GET"),
     )
     try:
-        with urlrequest.urlopen(req, timeout=timeout) as response:
-            raw = response.read()
+        raw = _urlopen_read(req, timeout, cancel_event=cancel_event)
+    except ProviderError:
+        raise
     except urlerror.HTTPError as exc:
         detail = ""
         try:
@@ -77,7 +114,9 @@ def _http_json(
                 detail = body
         except OSError:
             detail = ""
-        detail = detail.strip().replace("\n", " ")[:400]
+        detail = redact_secrets(
+            detail.strip().replace("\n", " ")[:400], api_key
+        )
         if exc.code in {401, 403}:
             message = "模型服务认证失败，请检查 API Key"
         elif exc.code == 404:
@@ -88,10 +127,14 @@ def _http_json(
             message = f"模型服务返回 HTTP {exc.code}"
         if detail:
             message = f"{message}：{detail}"
-        raise ProviderError(message, status=exc.code) from exc
+        raise ProviderError(redact_secrets(message, api_key), status=exc.code) from exc
     except (urlerror.URLError, TimeoutError, OSError) as exc:
         reason = getattr(exc, "reason", exc)
-        raise ProviderError(f"无法连接模型服务：{reason}") from exc
+        raise ProviderError(
+            redact_secrets(f"无法连接模型服务：{reason}", api_key)
+        ) from exc
+    if cancel_event is not None and cancel_event.is_set():
+        raise ProviderError("已取消")
     try:
         parsed = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -139,8 +182,14 @@ def _normalize_message(message: dict[str, Any]) -> dict[str, Any]:
 
 
 class OpenAICompatibleProvider:
-    def __init__(self, config: AgentConfig) -> None:
+    def __init__(
+        self,
+        config: AgentConfig,
+        *,
+        cancel_event: threading.Event | None = None,
+    ) -> None:
         self.config = config
+        self.cancel_event = cancel_event
 
     def chat(
         self,
@@ -158,18 +207,28 @@ class OpenAICompatibleProvider:
         response: dict[str, Any] | None = None
         last_error: ProviderError | None = None
         for attempt in range(3):
+            if self.cancel_event is not None and self.cancel_event.is_set():
+                raise ProviderError("已取消")
             try:
                 response = _http_json(
                     _chat_url(self.config.base_url),
                     payload=payload,
                     api_key=self.config.api_key,
                     timeout=timeout,
+                    cancel_event=self.cancel_event,
                 )
                 break
             except ProviderError as exc:
                 last_error = exc
+                if self.cancel_event is not None and self.cancel_event.is_set():
+                    raise ProviderError("已取消") from exc
                 if attempt < 2 and exc.status in {429, 500, 502, 503, 504}:
-                    time.sleep(2.0 * (attempt + 1))
+                    delay = 2.0 * (attempt + 1)
+                    if self.cancel_event is not None:
+                        if self.cancel_event.wait(delay):
+                            raise ProviderError("已取消") from exc
+                    else:
+                        time.sleep(delay)
                     continue
                 raise
         if response is None:
@@ -234,7 +293,7 @@ def test_vision_tool_calling(config: AgentConfig) -> dict[str, Any]:
             messages, tools, timeout=timeout
         )
     except ProviderError as exc:
-        message = str(exc)
+        message = redact_secrets(str(exc), config.api_key)
         return {
             "ok": False,
             "tool_calling": False,
@@ -294,18 +353,26 @@ def test_provider_connection(
 ) -> dict[str, Any]:
     overrides = overrides or {}
     base_url = overrides.get("base_url")
+    base_url_changed = False
     if isinstance(base_url, str) and base_url.strip():
         try:
             base_url = _normalize_base_url(base_url)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
+        base_url_changed = (
+            str(base_url).rstrip("/")
+            != str(config.base_url).strip().rstrip("/")
+        )
     else:
         base_url = config.base_url
-    api_key = overrides.get("api_key")
-    if not isinstance(api_key, str) or not api_key.strip():
-        api_key = config.api_key
+    raw_key = overrides.get("api_key")
+    has_override_key = isinstance(raw_key, str) and bool(raw_key.strip())
+    if has_override_key:
+        api_key = raw_key.strip()
+    elif base_url_changed:
+        api_key = ""
     else:
-        api_key = api_key.strip()
+        api_key = config.api_key
     model = overrides.get("model")
     model = str(model).strip() if isinstance(model, str) and model.strip() else config.model
     try:
@@ -315,7 +382,14 @@ def test_provider_connection(
             timeout=15.0,
         )
     except ProviderError as exc:
-        return {"ok": False, "error": str(exc)}
+        return {
+            "ok": False,
+            "error": redact_secrets(
+                str(exc),
+                config.api_key,
+                raw_key if isinstance(raw_key, str) else "",
+            ),
+        }
     ids: list[str] = []
     raw_list = data.get("data") if isinstance(data.get("data"), list) else data.get("models")
     if isinstance(raw_list, list):

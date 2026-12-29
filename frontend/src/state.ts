@@ -687,6 +687,53 @@ export function formatQcValue(issue: Pick<QCIssue, 'kind' | 'value'>): string {
   return value.toFixed(2);
 }
 
+export function qcValueColumnLabel(
+  issues: Array<Pick<QCIssue, 'kind'>>,
+): string {
+  const kinds = new Set(issues.map((issue) => issue.kind));
+  if (kinds.size === 1) {
+    const [kind] = [...kinds];
+    if (kind === 'angle_jump') return '跳变幅度';
+    if (kind === 'lambda_jump') return 'λ 跳变幅度';
+    if (kind === 'centroid_shift') return '质心位移';
+    if (kind === 'low_edge_score') return '边缘贴合得分';
+    if (kind === 'sign_flip') return '方向状态';
+  }
+  return '数值 / 跳变';
+}
+
+export function formatQcReference(reference: string | undefined | null): string {
+  const value = String(reference ?? '').trim();
+  if (!value) return '—';
+  return value
+    .replace(/edge_score/gi, '边缘贴合')
+    .replace(/\bedge\b/gi, '边缘贴合')
+    .replace(/>=/g, '≥')
+    .replace(/<=/g, '≤')
+    .replace(/\s+/g, ' ');
+}
+
+export function formatQcMessage(
+  issue: Pick<QCIssue, 'kind' | 'reference' | 'message'> & { value?: number },
+): string {
+  const message = String(issue.message ?? '').trim();
+  if (!message) return '—';
+  const reference = String(issue.reference ?? '').trim();
+  const localized = formatQcReference(reference);
+  const normalized = message.toLowerCase();
+  if (normalized === reference.toLowerCase() || normalized === localized.toLowerCase()) {
+    return '—';
+  }
+  const kindLabel = qcKindLabel(issue.kind).toLowerCase();
+  if (normalized === kindLabel) return '—';
+  const value = issue.value;
+  if (typeof value === 'number') {
+    const duplicate = `${kindLabel} ${formatQcValue({ kind: issue.kind, value })}`.toLowerCase();
+    if (normalized === duplicate) return '—';
+  }
+  return message;
+}
+
 export function normalizeRepeatIds(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   const result: string[] = [];
@@ -695,6 +742,17 @@ export function normalizeRepeatIds(raw: unknown): string[] {
     if (value && !result.includes(value)) result.push(value);
   }
   return result;
+}
+
+export const REPEAT_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+
+export function validateRepeatId(raw: string): string | null {
+  const id = raw.trim();
+  if (!id) return '请输入盲标 ID（如 R2）。';
+  if (!REPEAT_ID_PATTERN.test(id)) {
+    return '盲标 ID 仅支持字母、数字、点、下划线和连字符（1–64 字符）。';
+  }
+  return null;
 }
 
 export function nextRepeatId(ids: readonly string[]): string {

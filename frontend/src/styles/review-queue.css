@@ -56,3 +56,70 @@
   white-space: nowrap;
 }
 
+
+.chip-button {
+  appearance: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.chip-button:hover:not(:disabled) {
+  filter: brightness(1.16);
+}
+
+.chip-button.is-active {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.chip-stat {
+  opacity: 0.85;
+}
+
+.review-queue-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  margin-bottom: 6px;
+}
+
+.review-queue-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+.dropdown.review-subject-filter,
+.dropdown.review-series-filter {
+  width: 132px;
+  flex: none;
+}
+
+.review-queue-toolbar .dropdown.review-filter {
+  width: 112px;
+}
+
+.queue-cell-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.queue-note {
+  display: block;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-radius: 4px;
+}
+
+.queue-note:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

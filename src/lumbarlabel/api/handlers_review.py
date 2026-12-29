@@ -12,7 +12,7 @@ from PIL import Image
 
 from ..core import export as core_export
 from ..core import mcp_ops
-from ..core.models import VERTEBRAE, frame_status
+from ..core.models import FrameAnnotation, VERTEBRAE, frame_status
 from ..core.qc import scan_subject_qc
 from ..core.repeatability import aggregate_repeatability, compare_frames
 from ..core.session import Session
@@ -29,39 +29,161 @@ def _qc_payload(
     state: ApiState, query: dict[str, list[str]]
 ) -> dict[str, Any]:
     subject = _query_value(query, "subject", required=True)
-    limit = _query_int(query, "limit", default=100)
+    series = _query_value(query, "series", required=False, default=None)
+    repeat = _parse_repeat(
+        _query_value(query, "repeat", required=False, default=None),
+        "query parameter 'repeat'",
+    )
+    limit = _query_int(query, "limit", default=1000)
     if limit is None:
-        limit = 100
-    if limit <= 0:
+        limit = 1000
+    if int(limit) < 1 or int(limit) > 5000:
         raise ApiError(
-            400, "query parameter 'limit' must be > 0", f"got {limit}"
+            400,
+            "query parameter 'limit' must be between 1 and 5000",
+            f"got limit={limit}",
         )
+    limit = int(limit)
     root = mcp_ops.resolve_subject(subject, state.data_root)
-    issues = scan_subject_qc(root)
+    issues = scan_subject_qc(root, series=series, repeat=repeat)
+    total = len(issues)
+    page = issues[:limit]
     return {
         "subject": root.name,
-        "count": len(issues),
-        "issues": [issue.to_dict() for issue in issues[:limit]],
+        "count": total,
+        "total": total,
+        "truncated": total > len(page),
+        "issues": [issue.to_dict() for issue in page],
     }
+
+
+def _review_queue_item_records(
+    root: Path, store: SubjectStore, series, image: Path, repeat: str | None
+) -> list[dict[str, Any]]:
+    if repeat is not None:
+        if not store.repeat_path(image, repeat).exists():
+            return []
+        frame = store.load_repeat(image, repeat)
+    else:
+        if not store.is_annotated(image):
+            return []
+        frame = store.load_frame(image)
+    frame_items: list[dict[str, Any]] = []
+    vertebra_keys = sorted(
+        set(frame.vertebrae) | set(frame.missing),
+        key=lambda v: (
+            VERTEBRAE.index(v) if v in VERTEBRAE else len(VERTEBRAE),
+            v,
+        ),
+    )
+    for vertebra in vertebra_keys:
+        measurement = frame.vertebrae.get(vertebra)
+        if measurement is not None and measurement.review_state == "draft":
+            source = str(measurement.source or "")
+            is_ai = source.lower().startswith("llm")
+            lam = (
+                float(measurement.transform.lam)
+                if measurement.transform is not None
+                else 1.0
+            )
+            frame_items.append(
+                {
+                    "subject": root.name,
+                    "record_type": "measurement",
+                    "series": series.name,
+                    "frame": image.name,
+                    "vertebra": vertebra,
+                    "source": measurement.source,
+                    "ai": is_ai,
+                    "review_state": measurement.review_state,
+                    "angle_deg": float(measurement.angle_deg),
+                    "lam": lam,
+                    "centroid": [
+                        float(measurement.centroid[0]),
+                        float(measurement.centroid[1]),
+                    ],
+                    "edge_score": measurement.edge_score,
+                    "template_version": int(measurement.template_version),
+                    "template_source": measurement.template_source,
+                }
+            )
+        record = frame.missing.get(vertebra)
+        if record is not None and record.review_state == "draft":
+            source = str(record.source or "")
+            is_ai = source.lower().startswith("llm")
+            frame_items.append(
+                {
+                    "subject": root.name,
+                    "record_type": "missing",
+                    "series": series.name,
+                    "frame": image.name,
+                    "vertebra": vertebra,
+                    "source": record.source,
+                    "ai": is_ai,
+                    "review_state": record.review_state,
+                    "missing_reason": record.reason,
+                    "note": record.note,
+                }
+            )
+    return frame_items
 
 
 def _review_queue_payload(
     state: ApiState, query: dict[str, list[str]]
 ) -> dict[str, Any]:
-    subject = _query_value(query, "subject", required=True)
+    subject = _query_value(query, "subject", required=False, default=None)
+    series_filter = _query_value(query, "series", required=False, default=None)
+    repeat = _parse_repeat(
+        _query_value(query, "repeat", required=False, default=None),
+        "query parameter 'repeat'",
+    )
+    if repeat is not None and not subject:
+        raise ApiError(
+            400,
+            "query parameter 'repeat' requires 'subject'",
+            "repeat scope is per-subject; pass subject together with repeat",
+        )
     limit = _query_int(query, "limit", default=500)
     if limit is None:
         limit = 500
-    if int(limit) < 1:
+    if int(limit) < 1 or int(limit) > 2000:
         raise ApiError(
             400,
-            "query parameter 'limit' must be >= 1",
+            "query parameter 'limit' must be between 1 and 2000",
             f"got limit={limit}",
         )
-    limit = min(2000, int(limit))
-    root = mcp_ops.resolve_subject(subject, state.data_root)
-    store = SubjectStore(root)
-    items: list[dict[str, Any]] = []
+    offset = _query_int(query, "offset", default=0)
+    if offset is None:
+        offset = 0
+    if int(offset) < 0:
+        raise ApiError(
+            400,
+            "query parameter 'offset' must be >= 0",
+            f"got offset={offset}",
+        )
+    limit = int(limit)
+    offset = int(offset)
+
+    if subject:
+        root = mcp_ops.resolve_subject(subject, state.data_root)
+        roots = [root]
+        response_subject: str | None = root.name
+    else:
+        data_root = Path(state.data_root)
+        roots = (
+            sorted(
+                (
+                    child
+                    for child in data_root.iterdir()
+                    if child.is_dir() and not child.name.startswith(".")
+                ),
+                key=lambda p: p.name,
+            )
+            if data_root.is_dir()
+            else []
+        )
+        response_subject = None
+
     counts = {
         "all": 0,
         "ai_drafts": 0,
@@ -69,86 +191,41 @@ def _review_queue_payload(
         "missing_drafts": 0,
         "frames": 0,
     }
-    for series in scan_subject(root):
-        for image in series.images:
-            frame = store.load_frame(image, 0, 0)
-            frame_items: list[dict[str, Any]] = []
-            vertebra_keys = sorted(
-                set(frame.vertebrae) | set(frame.missing),
-                key=lambda v: (
-                    VERTEBRAE.index(v) if v in VERTEBRAE else len(VERTEBRAE),
-                    v,
-                ),
-            )
-            for vertebra in vertebra_keys:
-                measurement = frame.vertebrae.get(vertebra)
-                if (
-                    measurement is not None
-                    and measurement.review_state == "draft"
-                ):
-                    source = str(measurement.source or "")
-                    is_ai = source.lower().startswith("llm")
-                    lam = (
-                        float(measurement.transform.lam)
-                        if measurement.transform is not None
-                        else 1.0
-                    )
-                    frame_items.append(
-                        {
-                            "record_type": "measurement",
-                            "series": series.name,
-                            "frame": image.name,
-                            "vertebra": vertebra,
-                            "source": measurement.source,
-                            "ai": is_ai,
-                            "review_state": measurement.review_state,
-                            "angle_deg": float(measurement.angle_deg),
-                            "lam": lam,
-                            "centroid": [
-                                float(measurement.centroid[0]),
-                                float(measurement.centroid[1]),
-                            ],
-                            "edge_score": measurement.edge_score,
-                            "template_version": int(
-                                measurement.template_version
-                            ),
-                            "template_source": measurement.template_source,
-                        }
-                    )
-                record = frame.missing.get(vertebra)
-                if record is not None and record.review_state == "draft":
-                    source = str(record.source or "")
-                    is_ai = source.lower().startswith("llm")
-                    frame_items.append(
-                        {
-                            "record_type": "missing",
-                            "series": series.name,
-                            "frame": image.name,
-                            "vertebra": vertebra,
-                            "source": record.source,
-                            "ai": is_ai,
-                            "review_state": record.review_state,
-                            "missing_reason": record.reason,
-                            "note": record.note,
-                        }
-                    )
-            if frame_items:
+    all_items: list[dict[str, Any]] = []
+    for root in roots:
+        store = SubjectStore(root)
+        for series in scan_subject(root):
+            for image in series.images:
+                frame_items = _review_queue_item_records(
+                    root, store, series, image, repeat
+                )
+                if not frame_items:
+                    continue
                 counts["frames"] += 1
-            for item in frame_items:
-                counts["all"] += 1
-                if item["ai"]:
-                    counts["ai_drafts"] += 1
-                else:
-                    counts["manual_drafts"] += 1
-                if item["record_type"] == "missing":
-                    counts["missing_drafts"] += 1
-            items.extend(frame_items)
-    total = len(items)
-    page = items[:limit]
+                for item in frame_items:
+                    counts["all"] += 1
+                    if item["ai"]:
+                        counts["ai_drafts"] += 1
+                    else:
+                        counts["manual_drafts"] += 1
+                    if item["record_type"] == "missing":
+                        counts["missing_drafts"] += 1
+                all_items.extend(frame_items)
+
+    if series_filter:
+        filtered_items = [
+            item for item in all_items if item["series"] == series_filter
+        ]
+    else:
+        filtered_items = all_items
+    total = len(filtered_items)
+    page = filtered_items[offset : offset + limit]
     return {
-        "subject": root.name,
+        "subject": response_subject,
         "count": len(page),
-        "truncated": total > len(page),
+        "offset": offset,
+        "total": total,
+        "truncated": offset + len(page) < total,
         "counts": counts,
         "items": page,
     }
@@ -293,7 +370,7 @@ def _repeats_payload(
         "subject": root.name,
         "series": entry.name,
         "frame": image_path.name,
-        "repeat_ids": session.store.list_repeats(image_path),
+        "repeat_ids": session.store.list_subject_repeats(),
     }
 
 
@@ -312,18 +389,25 @@ def _repeat_compare_payload(
     entry = mcp_ops._resolve_series(root, series)
     image_path = mcp_ops._resolve_frame(entry, frame)
     session = Session(root)
-    repeat_ids = session.store.list_repeats(image_path)
-    if repeat not in repeat_ids:
+    subject_repeat_ids = session.store.list_subject_repeats()
+    if repeat not in subject_repeat_ids:
         raise ApiError(
             404,
             f"repeat not found: {repeat}",
-            f"available repeat_ids: {repeat_ids}",
+            f"available repeat_ids: {subject_repeat_ids}",
         )
     with Image.open(image_path) as image:
         width, height = image.size
     primary = session.store.load_frame(image_path, width, height)
-    repeated = session.store.load_repeat(
-        image_path, repeat, width, height
+    repeat_path = session.store.repeat_path(image_path, repeat)
+    repeated = (
+        session.store.load_repeat(image_path, repeat, width, height)
+        if repeat_path.exists()
+        else FrameAnnotation(
+            image=session.store.rel(image_path),
+            width=width,
+            height=height,
+        )
     )
     return compare_frames(primary, repeated)
 

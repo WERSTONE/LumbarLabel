@@ -29,10 +29,17 @@ LumbarLabel 是面向腰椎侧位 X 线片的模板化标注、人工复核与�
 - 设置弹窗：标题栏齿轮或 `Ctrl/⌘ + ,` 打开；标签/图像处理等显示偏好持久化到 localStorage。
 - 多轮提示词 guide、解剖示例、盲测对照报告在 `scripts/llm_visual_multiturn_eval_report.md` 与 `scripts/llm_visual_multiturn_eval_results.json`。
 
+### 本轮审计修复（fix/audit-findings）
+- confirmed 保护：measurements/save、missing、missing/clear 任何覆盖/修改/删除 confirmed 都要求显式 `overwrite_confirmed`，前端确认/反转/缺失/清除有二次确认；缺失支持草稿/确认双路径。
+- 盲标隔离：复核队列支持全局/序列/分页/repeat；QC 支持 series/repeat/total/truncated；盲标导出入口禁用；Agent/MCP repeat 工具集与 get_qc_issues/track 限制；盲标模板写操作禁用；对象级 `/api/repeats` 与跨帧副本对比。
+- 数据安全：API Key 错误脱敏、base_url 变更清旧 Key、测试覆盖端点不回退旧 Key；undo/redo 外部修改 409；batch/carry 写入锁；Agent 不覆盖人工 draft；Agent 可中断 HTTP 取消；job 显式 `step_limit_reached`。
+- 体验与导出：待复核队列角标/分页/筛选/拒绝确认；QC 列名/本地化/说明去重；导出 summary.json、LabelMe 相对路径、frame_index 回退、格式区分文件名与成功提示；Modal+Dropdown Esc 分层、F1 开关、Toast portal、重复性/模板/助手设置交互与 Apple 风格细节。
+- 结构：后端 API/agent/mcp 模块化，前端 styles/hooks/types/Canvas 模块化；详细契约见 docs/tauri_migration.md、docs/mcp.md、docs/agent.md。
+
 ### 最近验证状态
 
-- Python：**155 passed**（`uv run pytest -q -o addopts=""`）
-- 前端：**61 passed**（`npm --prefix frontend run test`），`npm --prefix frontend run build` 通过
+- Python：**175 passed**（`uv run pytest -q -o addopts=""`）
+- 前端：**100 passed / 13 个测试文件**（`npm --prefix frontend run test`），`npm --prefix frontend run build` 通过
 - 浏览器实测（合成临时数据，1280×800 与 1024×640）：助手标注/复核/取消/最近运行/结果定位/撤销布局、批量跟踪目标预览与按帧分组结果、确认整帧摘要对话框、仅导出已确认开关、待复核队列（计数/筛选/跳转/接受/拒绝）、设置与测试连接、Dropdown 展开闭合与键盘操作。
 - sidecar：`scripts/build_sidecar.ps1` 构建并验证通过（约 27 MB）
 - 安装包：`src-tauri/target/release/bundle/nsis/LumbarLabel_0.1.0_x64-setup.exe` 已重新构建（约 28.4 MiB），release 可执行文件启动内置 sidecar 验证通过：`127.0.0.1:8765`，`/api/health` 200，未认证 `/api/subjects` 401
@@ -64,7 +71,7 @@ cd src-tauri
 - 不要重新引入 PySide6/Qt 或 conda；Python 一律使用 `uv`/`.venv`。
 - 不要在真实数据根目录 `D:/lumber/data/raw` 上保存/修改/确认标注；写入测试/截图使用临时合成 clean subject（只复制/生成图像与 `.annos/templates.json` 风格数据，不接触真实患者数据）。
 - 盲测/评测前不得读取参考 GT；先锁定预测 JSON 和图，再解封参考。
-- 保留安全边界：MCP/API 写入只能生成 draft；confirmed 保护；盲测 `show_existing=false` / `include_annotations=false`；`/api/frames`、`/api/context` 洋葱皮与写入按 repeat 作用域隔离；API 仅 loopback、token 鉴权、CORS 白名单；导出摘要不统计 repeat。
+- 保留安全边界：MCP/API 写入只能生成 draft；confirmed 保护；盲测用显式 `repeat` / `include_annotations=false` / `show_existing=false` 隔离；复核队列/QC/Agent/MCP repeat 与导出均不得泄漏主标注（盲标导出入口禁用）；API 仅 loopback、token 鉴权、CORS 白名单；导出摘要不统计 repeat；外部修改撤销/重做返回 409。
 - 不提交真实数据、临时截图、测试目录或 sidecar 构建物到 git（`src-tauri/bin` 已忽略）。
 - 改前端前读 `C:/Users/35297/.agents/skills/apple-design-skill/SKILL.md`，保持简洁 macOS 原生风格和现有设计系统；Dropdown 需同时检查闭合和展开态。
 - 任何写盘/构建/启动服务后检查并清理 `lumbarlabel-api` / `python` / `lumbarlabel` 临时进程、端口与临时目录。
@@ -85,12 +92,10 @@ cd src-tauri
    - 确定性局部模板 top-k 候选生成、端点梯度吸附/局部配准、多候选评分与脊柱曲线一致性约束；LLM 只做候选选择/异常复核，人工最终确认。
    - 建立多对象、多姿势、多清晰度双人参考基准，按 L1–L5/S1 分层报告质心/角度/IoU/λ/弃权率/人工修正幅度；`edge_score` 和贴合建议阈值需在该基准上校准，不能作为自动验收门槛。
 4. **审核与协作工作流**
-   - 更完整的待复核队列（按 AI 草稿、部分帧、QC 原因、低 edge/漂移风险筛选，点击聚焦对应轮廓）；批量确认前摘要预览与整批回滚。
-   - 可选 provenance 记录：模型/客户端标识、工具版本、初始/最终候选、显示配置、人工修改差异；方便复盘 LLM 错误归因。
+   - 在现有分页/筛选/角标基础上评估批量接受/拒绝与跨对象状态视图；可选 provenance 记录（模型/客户端标识、工具版本、初始/最终候选、显示配置、人工修改差异）。
    - 批量缺失（本帧多椎体一次标记）与更细的画布显示过滤。
 5. **导出与数据质控**
-   - 导出 confirmed-only 选项或显式勾选纳入 draft；导出前摘要与导出文件内容保持同口径。
-   - 重复性结果/QC 报告进入导出包，或提供对象级汇总报表。
+   - 重复性结果/QC 报告进入导出包，或提供对象级汇总报表；在现有 summary.json 基础上扩展报告字段。
 6. **性能与 UI 打磨**
    - 大序列帧草稿/AI 计数缓存与状态增量更新，避免每次改动重读大量 JSON。
    - 窄屏（1024×640）与 Tauri WebView2 视觉回归；可收起侧栏/检查器、聚焦选中椎体、更多可访问性（截图需使用临时合成数据）。
@@ -104,12 +109,12 @@ cd src-tauri
 项目已完成 Tauri v2 + React/TS + Python API sidecar 迁移；PySide6/Qt 已退役，不要重新引入。
 Python 用 uv/.venv；运行/打包用 run-web.ps1、run-tauri.ps1、scripts/build_sidecar.ps1；
 先运行 uv run pytest -q -o addopts=""、npm --prefix frontend run test、npm --prefix frontend run build 确认基线。
-当前验证基线：123 Python / 53 frontend；sidecar 与 NSIS 安装包已构建，release exe 已用临时数据根验证内置 sidecar（health 200 / 未认证 401）。
+当前验证基线：175 Python / 100 frontend；sidecar 与 NSIS 安装包此前已构建验证（本轮代码修改后未重新打包发布）。
 
 当前目标：按用户明确需求做小而准确的维护，只修复用户反馈的问题或发布必需项，不实现未要求的重构。
-保留安全语义：confirmed 保护（保存和删除都需显式 overwrite_confirmed）、MCP 只写 draft、
-盲测隔离（frames/context 洋葱皮/写入按 repeat 作用域，不读取主标注）、API loopback + token 鉴权、
-CORS 白名单、uv 依赖、不读取真实标注做写入测试、导出摘要不含 repeat。
+保留安全语义：confirmed 保护（保存/更新/删除/清除的任何覆盖都必须显式 overwrite_confirmed，404/409 映射中文）、MCP/Agent 写入只生成 draft、
+盲测隔离（frames/context/洋葱皮/写入/复核队列/QC/导出/Agent/MCP repeat 严格隔离，不读取或修改主标注）、API loopback + token 鉴权、
+CORS 白名单、uv 依赖、不读取真实标注做写入测试、导出摘要不含 repeat、外部修改撤销/重做返回 409。
 改前端前读 C:/Users/35297/.agents/skills/apple-design-skill/SKILL.md，保持简洁 macOS 风格；
 Dropdown 变更必须检查闭合与展开态。任何写盘/构建操作后清理 lumbarlabel-api/python/lumbarlabel
 临时进程、端口与临时目录；不要提交真实数据、临时截图或 sidecar 构建物。

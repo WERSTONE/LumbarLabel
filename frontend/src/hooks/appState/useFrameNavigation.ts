@@ -66,11 +66,7 @@ export function useFrameNavigation(core: AppCore) {
         contextRef.current = normalized;
         setContext(normalized);
         setContextLoading(false);
-        const normalizedRepeatIds = normalizeRepeatIds(normalized.repeat_ids);
-        if (repeat && !normalizedRepeatIds.includes(repeat)) {
-          normalizedRepeatIds.push(repeat);
-        }
-        setRepeatIdsBoth(normalizedRepeatIds);
+        setRepeatIdsBoth(normalizeRepeatIds(normalized.repeat_ids));
         applyBranches(normalized.branches ?? []);
         applyHistory(normalized.history);
         setFrames((previous) =>
@@ -289,15 +285,20 @@ export function useFrameNavigation(core: AppCore) {
   );
 
   const openSeriesFrame = useCallback(
-    async (seriesName: string, frameName: string): Promise<ContextResponse | null> => {
+    async (
+      seriesName: string,
+      frameName: string,
+      repeatOverride?: string | null,
+    ): Promise<ContextResponse | null> => {
       const subjectName = subjectRef.current;
       if (!subjectName) return null;
+      const repeat =
+        repeatOverride !== undefined ? repeatOverride : activeRepeatRef.current;
       const seriesChanged = seriesName !== seriesRef.current;
       framesTokenRef.current += 1;
       contextTokenRef.current += 1;
       applyCandidate(null);
       applyTemplateDraft(null);
-      setRepeatState(null);
       setContextError(null);
       if (seriesChanged) {
         const token = framesTokenRef.current;
@@ -320,7 +321,7 @@ export function useFrameNavigation(core: AppCore) {
             series: seriesName,
             offset: 0,
             limit: 5000,
-            repeat: activeRepeatRef.current ?? undefined,
+            repeat: repeat ?? undefined,
           });
           if (token !== framesTokenRef.current) return null;
           const list = normalizeFrameList(response.frames);
@@ -330,10 +331,14 @@ export function useFrameNavigation(core: AppCore) {
           if (!list.some((item) => item.name === frameName)) return null;
           frameRef.current = frameName;
           setFrame(frameName);
-          return await loadContextFor(subjectName, seriesName, frameName, {
-            repeat: null,
+          const loaded = await loadContextFor(subjectName, seriesName, frameName, {
+            repeat,
             preserveSelection: false,
           });
+          if (loaded && (activeRepeatRef.current ?? null) !== (repeat ?? null)) {
+            setRepeatState(repeat ?? null);
+          }
+          return loaded;
         } catch (error) {
           if (token !== framesTokenRef.current) return null;
           setFramesLoading(false);
@@ -353,10 +358,14 @@ export function useFrameNavigation(core: AppCore) {
       setContextLoading(false);
       selectedRef.current = null;
       setSelected(null);
-      return await loadContextFor(subjectName, seriesName, frameName, {
-        repeat: null,
+      const loaded = await loadContextFor(subjectName, seriesName, frameName, {
+        repeat,
         preserveSelection: false,
       });
+      if (loaded && (activeRepeatRef.current ?? null) !== (repeat ?? null)) {
+        setRepeatState(repeat ?? null);
+      }
+      return loaded;
     },
     [
       applyCandidate,
@@ -556,9 +565,7 @@ export function useFrameNavigation(core: AppCore) {
           frameDraftCounts(normalized.frame_detail),
         ),
       );
-      const currentRepeatIds = normalizeRepeatIds(normalized.repeat_ids);
-      if (repeat && !currentRepeatIds.includes(repeat)) currentRepeatIds.push(repeat);
-      setRepeatIdsBoth(currentRepeatIds);
+      setRepeatIdsBoth(normalizeRepeatIds(normalized.repeat_ids));
       applyBranches(normalized.branches ?? []);
       applyHistory(normalized.history);
       setContextLoading(false);

@@ -16,11 +16,32 @@ const FORMATS: Array<{
   format: ExportFormat;
   title: string;
   description: string;
+  action: string;
 }> = [
-  { format: 'csv', title: '测量表 (CSV)', description: '导出全部序列/帧的测量指标、状态与 QC 字段。' },
-  { format: 'labelme', title: 'LabelMe JSON', description: '按帧导出多边形/轮廓标注，便于通用标注工具查看。' },
-  { format: 'branches', title: '动作分支 (CSV)', description: '导出动作分支、α 角度与归一化进度 u。' },
-  { format: 'all', title: '全部结果 (ZIP)', description: '包含 CSV、LabelMe、动作分支与汇总报告。' },
+  {
+    format: 'csv',
+    title: '测量表 (CSV)',
+    description: '导出全部序列/帧的测量指标、状态与 QC 字段（ZIP 包内含 CSV）。',
+    action: '下载 CSV ZIP',
+  },
+  {
+    format: 'labelme',
+    title: 'LabelMe JSON',
+    description: '按帧导出多边形/轮廓标注，便于通用标注工具查看（ZIP 包）。',
+    action: '下载 LabelMe ZIP',
+  },
+  {
+    format: 'branches',
+    title: '动作分支 (CSV)',
+    description: '导出动作分支、α 角度与归一化进度 u（ZIP 包内含 CSV）。',
+    action: '下载分支 ZIP',
+  },
+  {
+    format: 'all',
+    title: '全部结果 (ZIP)',
+    description: '包含测量 CSV、LabelMe、动作分支与汇总报告（summary.json）。',
+    action: '下载全部 ZIP',
+  },
 ];
 
 export function ExportDialog({
@@ -49,12 +70,22 @@ export function ExportDialog({
     }
   }, [onLoadSummary]);
 
+  const exportBlocked = Boolean(repeatActive);
+
   useEffect(() => {
+    if (exportBlocked) {
+      setSummary(null);
+      setSummaryError(null);
+      setSummaryLoading(false);
+      return;
+    }
     void loadSummary();
-  }, [loadSummary]);
+  }, [exportBlocked, loadSummary]);
+
+  const actionsDisabled = busy !== null || summaryLoading || Boolean(summaryError) || exportBlocked;
 
   const handleExport = async (format: ExportFormat) => {
-    if (busy) return;
+    if (busy || actionsDisabled) return;
     setBusy(format);
     setError(null);
     const result = await onExport(format, confirmedOnly);
@@ -67,12 +98,11 @@ export function ExportDialog({
   };
 
   return (
-    <Modal title={`导出结果 · ${subject}`} onClose={onClose} width={470} closeDisabled={busy !== null}>
+    <Modal title={`导出结果 · ${subject}`} onClose={onClose} width={490} closeDisabled={busy !== null}>
       {repeatActive ? (
-        <div className="export-scope-row">
-          <span className="chip chip-repeat">
-            盲标 {repeatActive} · 导出内容来自原始主标注
-          </span>
+        <div className="dialog-warning export-blocked" role="alert">
+          <Icon name="alert" size={13} />
+          <span>盲标模式下不可导出主标注，请先退出盲标。</span>
         </div>
       ) : null}
       <div className="export-preflight" aria-live="polite">
@@ -94,22 +124,22 @@ export function ExportDialog({
                 <span className="metric-label">帧</span>
                 <strong>{summary.frames.total}</strong>
                 <span className="export-preflight-sub">
-                  已确认 {summary.frames.confirmed} · 部分 {summary.frames.partial} · 草稿{' '}
+                  完整确认 {summary.frames.confirmed} · 部分 {summary.frames.partial} · 草稿{' '}
                   {summary.frames.draft} · 未标注 {summary.frames.none}
                 </span>
               </div>
               <div className="export-preflight-cell">
-                <span className="metric-label">测量</span>
+                <span className="metric-label">测量记录</span>
                 <strong>{summary.measurements.total}</strong>
                 <span className="export-preflight-sub">
-                  已确认 {summary.measurements.confirmed} · 草稿 {summary.measurements.draft}
+                  已确认记录 {summary.measurements.confirmed} · 草稿 {summary.measurements.draft}
                 </span>
               </div>
               <div className="export-preflight-cell">
-                <span className="metric-label">缺失</span>
+                <span className="metric-label">缺失记录</span>
                 <strong>{summary.missing.total}</strong>
                 <span className="export-preflight-sub">
-                  已确认 {summary.missing.confirmed} · 草稿 {summary.missing.draft}
+                  已确认记录 {summary.missing.confirmed} · 草稿 {summary.missing.draft}
                 </span>
               </div>
               <div className="export-preflight-cell">
@@ -120,12 +150,15 @@ export function ExportDialog({
                 </span>
               </div>
             </div>
+            <div className="export-preflight-note">
+              “完整确认帧”指 6/6 椎体均为已确认记录的帧；“已确认记录”按测量/缺失逐条统计。
+            </div>
             {summary.drafts_total > 0 ? (
               <div className="dialog-warning export-warning">
                 <Icon name="alert" size={13} />
                 <span>
                   {confirmedOnly
-                    ? `已开启仅导出已确认记录：将排除 ${summary.drafts_total} 条草稿（含 AI ${summary.ai_drafts_total} 条）。`
+                    ? `已开启仅导出已确认记录：将排除 ${summary.drafts_total} 条草稿（含 AI ${summary.ai_drafts_total} 条）；摘要仍显示全部记录总数。`
                     : `存在 ${summary.drafts_total} 条草稿（含 AI 草稿 ${summary.ai_drafts_total} 条），导出会保留 review_state=draft，不会自动确认。`}
                 </span>
               </div>
@@ -133,7 +166,7 @@ export function ExportDialog({
               <div className="dialog-hint export-ok">已保存记录中没有草稿。</div>
             )}
             <div className="export-preflight-note">
-              仅统计主标注，不含盲标副本与未保存候选。
+              仅统计并导出主标注，不含盲标副本与未保存候选。
             </div>
           </>
         ) : null}
@@ -147,7 +180,8 @@ export function ExportDialog({
           aria-checked={confirmedOnly}
           aria-label="仅导出已确认记录"
           className={`settings-switch ${confirmedOnly ? 'is-on' : ''}`}
-          disabled={busy !== null}
+          data-autofocus
+          disabled={busy !== null || exportBlocked}
           onClick={() => setConfirmedOnly((value) => !value)}
         >
           <span className="settings-switch-thumb" />
@@ -155,13 +189,21 @@ export function ExportDialog({
       </div>
 
       <div className="export-list">
-        {FORMATS.map((item, index) => (
+        {FORMATS.map((item) => (
           <button
             key={item.format}
             type="button"
             className="export-option"
-            data-autofocus={index === 0 ? '' : undefined}
-            disabled={busy !== null}
+            disabled={actionsDisabled}
+            title={
+              exportBlocked
+                ? '盲标模式下不可导出主标注，请先退出盲标'
+                : summaryLoading
+                  ? '正在统计导出范围…'
+                  : summaryError
+                    ? '导出前统计失败，请先重试'
+                    : undefined
+            }
             onClick={() => void handleExport(item.format)}
           >
             <span className="export-option-icon" aria-hidden="true">
@@ -171,7 +213,9 @@ export function ExportDialog({
               <strong>{item.title}</strong>
               <span>{item.description}</span>
             </span>
-            <span className="export-option-action">{busy === item.format ? '生成中…' : '下载 ZIP'}</span>
+            <span className="export-option-action">
+              {busy === item.format ? '生成中…' : item.action}
+            </span>
           </button>
         ))}
       </div>

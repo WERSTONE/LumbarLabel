@@ -15,6 +15,9 @@ interface ModalProps {
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+// Track open modals so nested dialogs (e.g. confirm overwrite) only close the top one.
+const modalStack: symbol[] = [];
+
 function visibleFocusable(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
@@ -32,6 +35,7 @@ export function Modal({
   role = 'dialog',
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const modalIdRef = useRef<symbol>(Symbol('modal'));
   const titleId = useId();
   const onCloseRef = useRef(onClose);
   const closeDisabledRef = useRef(closeDisabled);
@@ -43,16 +47,31 @@ export function Modal({
     const shell = document.querySelector<HTMLElement>('.app-shell');
     const hadInert = shell?.hasAttribute('inert') ?? false;
     if (shell) shell.setAttribute('inert', '');
+    const modalId = modalIdRef.current;
+    modalStack.push(modalId);
 
-    const panel = panelRef.current;
-    const focusTarget =
-      panel?.querySelector<HTMLElement>('[data-autofocus]') ??
-      visibleFocusable(panel)[0] ??
-      panel;
-    const frame = window.requestAnimationFrame(() => focusTarget?.focus());
+    const frame = window.requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      if (!panel) return;
+      const body = panel.querySelector<HTMLElement>('.modal-body');
+      const auto = panel.querySelector<HTMLElement>('[data-autofocus]');
+      const autoUsable =
+        auto && !(auto instanceof HTMLButtonElement && auto.disabled)
+          ? auto
+          : null;
+      const focusTarget =
+        autoUsable ??
+        body?.querySelector<HTMLElement>(FOCUSABLE) ??
+        visibleFocusable(panel)[0] ??
+        panel;
+      focusTarget.focus();
+    });
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (modalStack[modalStack.length - 1] !== modalId) return;
       if (event.key === 'Escape') {
+        // An open dropdown owns Escape first; its document listener closes the menu.
+        if (document.querySelector('.dropdown-menu')) return;
         event.preventDefault();
         event.stopPropagation();
         if (!closeDisabledRef.current) onCloseRef.current();
@@ -83,6 +102,8 @@ export function Modal({
     return () => {
       window.cancelAnimationFrame(frame);
       document.removeEventListener('keydown', handleKeyDown, true);
+      const index = modalStack.indexOf(modalId);
+      if (index >= 0) modalStack.splice(index, 1);
       if (shell && !hadInert) shell.removeAttribute('inert');
       if (previous && previous.isConnected) {
         window.requestAnimationFrame(() => previous.focus());

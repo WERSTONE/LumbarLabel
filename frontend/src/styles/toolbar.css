@@ -170,10 +170,10 @@
 }
 
 .btn-primary:disabled {
-  background: rgba(10, 132, 255, 0.2);
-  border-color: rgba(10, 132, 255, 0.18);
-  color: rgba(255, 255, 255, 0.45);
-  opacity: 1;
+  background: rgba(255, 255, 255, 0.07);
+  border-color: var(--border-soft);
+  color: var(--faint);
+  opacity: 0.8;
 }
 
 .btn-accent-soft {

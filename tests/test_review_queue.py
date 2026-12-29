@@ -282,6 +282,8 @@ def test_review_queue_items_order_counts_and_fields(api):
 
     assert data["subject"] == "0100"
     assert data["count"] == 6
+    assert data["offset"] == 0
+    assert data["total"] == 6
     assert data["truncated"] is False
     assert data["counts"] == EXPECTED_COUNTS
     items = data["items"]
@@ -301,6 +303,7 @@ def test_review_queue_items_order_counts_and_fields(api):
     assert ("z_high_dose", "h2.jpg", "S1", "measurement") not in returned
 
     measurement_keys = {
+        "subject",
         "record_type",
         "series",
         "frame",
@@ -316,6 +319,7 @@ def test_review_queue_items_order_counts_and_fields(api):
         "template_source",
     }
     missing_keys = {
+        "subject",
         "record_type",
         "series",
         "frame",
@@ -330,6 +334,7 @@ def test_review_queue_items_order_counts_and_fields(api):
     high_manual = items[0]
     assert set(high_manual) == measurement_keys
     assert high_manual == {
+        "subject": "0100",
         "record_type": "measurement",
         "series": "z_high_dose",
         "frame": "h2.jpg",
@@ -360,6 +365,7 @@ def test_review_queue_items_order_counts_and_fields(api):
     missing_ai = items[2]
     assert set(missing_ai) == missing_keys
     assert missing_ai == {
+        "subject": "0100",
         "record_type": "missing",
         "series": "a_low_dose",
         "frame": "f2.jpg",
@@ -374,6 +380,7 @@ def test_review_queue_items_order_counts_and_fields(api):
     low_manual = items[3]
     assert set(low_manual) == measurement_keys
     assert low_manual == {
+        "subject": "0100",
         "record_type": "measurement",
         "series": "a_low_dose",
         "frame": "f2.jpg",
@@ -474,6 +481,8 @@ def test_review_queue_subject_without_drafts_returns_empty(api):
     assert data == {
         "subject": "0200",
         "count": 0,
+        "offset": 0,
+        "total": 0,
         "truncated": False,
         "counts": {
             "all": 0,

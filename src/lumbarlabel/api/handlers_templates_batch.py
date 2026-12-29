@@ -1,6 +1,7 @@
 """Template editing plus batch-apply and carry-forward endpoints."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from ..core.models import (
     frame_status,
 )
 from ..core.session import Session
+from ..core.store import file_lock
 from .common import (
     ApiError,
     _body_bool,
@@ -217,145 +219,154 @@ def _batch_apply_payload(
             history_paths.extend(
                 _frame_history_paths(session, image, repeat)
             )
-        history_before = _capture_history_files(history_paths)
+        target_paths = [
+            (
+                session.store.repeat_path(image, repeat)
+                if repeat is not None
+                else session.store.frame_path(image)
+            )
+            for image in target_images
+        ]
+        with ExitStack() as locks:
+            for path in target_paths:
+                locks.enter_context(file_lock(path))
+            history_before = _capture_history_files(history_paths)
+            def load_target_frame(
+                image: Path,
+            ) -> FrameAnnotation:
+                if repeat is not None:
+                    target = session.store.load_repeat(
+                        image, repeat, width, height
+                    )
+                else:
+                    target = session.store.load_frame(image, width, height)
+                if target.width <= 0:
+                    target.width = width
+                if target.height <= 0:
+                    target.height = height
+                return target
 
-        def load_target_frame(
-            image: Path,
-        ) -> FrameAnnotation:
-            if repeat is not None:
-                target = session.store.load_repeat(
-                    image, repeat, width, height
-                )
-            else:
-                target = session.store.load_frame(image, width, height)
-            if target.width <= 0:
-                target.width = width
-            if target.height <= 0:
-                target.height = height
-            return target
+            total_created = 0
+            total_skipped = 0
+            total_failed = 0
+            all_anchors: list[str] = []
+            by_vertebra: dict[str, dict[str, Any]] = {}
 
-        total_created = 0
-        total_skipped = 0
-        total_failed = 0
-        all_anchors: list[str] = []
-        by_vertebra: dict[str, dict[str, Any]] = {}
-
-        for level in levels:
-            template = session.template(level)
-            assert template is not None
-            seed: Transform | None = None
-            current_measurement = annotation.vertebrae.get(level)
-            if (
-                current_measurement is not None
-                and current_measurement.transform is not None
-            ):
-                seed = Transform.from_dict(
-                    current_measurement.transform.to_dict()
-                )
-            elif current_index > 0:
-                previous_image = entry.images[current_index - 1]
-                previous_frame = load_target_frame(previous_image)
-                previous_measurement = previous_frame.vertebrae.get(level)
+            for level in levels:
+                template = session.template(level)
+                assert template is not None
+                seed: Transform | None = None
+                current_measurement = annotation.vertebrae.get(level)
                 if (
-                    previous_measurement is not None
-                    and previous_measurement.transform is not None
+                    current_measurement is not None
+                    and current_measurement.transform is not None
                 ):
                     seed = Transform.from_dict(
-                        previous_measurement.transform.to_dict()
+                        current_measurement.transform.to_dict()
                     )
-            if seed is None:
-                seed = Transform(
-                    cx=float(width) * 0.5,
-                    cy=float(height) * 0.5,
-                    lam=1.0,
-                    phi_deg=0.0,
-                )
-
-            target_frames: list[tuple[Path, FrameAnnotation]] = []
-            for image in target_images:
-                target_frames.append((image, load_target_frame(image)))
-
-            created = 0
-            skipped = 0
-            failed = 0
-            anchor_names: list[str] = []
-            pending: list[tuple[int, Path, FrameAnnotation]] = []
-            aborted = False
-            seed_pos = -1
-
-            def write_draft(
-                image: Path, target: FrameAnnotation, placement: Transform
-            ) -> bool:
-                nonlocal created, failed
-                measurement = Measurement.from_template(template, placement)
-                measurement.review_state = "draft"
-                target.vertebrae[level] = measurement
-                try:
-                    if repeat is not None:
-                        session.store.save_repeat(image, repeat, target)
-                    else:
-                        session.store.save_frame(image, target)
-                except OSError:
-                    failed += 1
-                    return False
-                created += 1
-                return True
-
-            for target_index, (image, target) in enumerate(target_frames):
-                existing = target.vertebrae.get(level)
-                if existing is not None or level in target.missing:
-                    skipped += 1
+                elif current_index > 0:
+                    previous_image = entry.images[current_index - 1]
+                    previous_frame = load_target_frame(previous_image)
+                    previous_measurement = previous_frame.vertebrae.get(level)
                     if (
-                        existing is not None
-                        and existing.review_state == "confirmed"
-                        and existing.transform is not None
+                        previous_measurement is not None
+                        and previous_measurement.transform is not None
                     ):
-                        anchor_transform = Transform.from_dict(
-                            existing.transform.to_dict()
+                        seed = Transform.from_dict(
+                            previous_measurement.transform.to_dict()
                         )
-                        span = float(target_index - seed_pos)
-                        for pindex, pimage, pframe in pending:
-                            step = float(pindex - seed_pos) / span
-                            placement = seed.interpolate(
-                                anchor_transform, step
+                if seed is None:
+                    seed = Transform(
+                        cx=float(width) * 0.5,
+                        cy=float(height) * 0.5,
+                        lam=1.0,
+                        phi_deg=0.0,
+                    )
+
+                target_frames: list[tuple[Path, FrameAnnotation]] = []
+                for image in target_images:
+                    target_frames.append((image, load_target_frame(image)))
+
+                created = 0
+                skipped = 0
+                failed = 0
+                anchor_names: list[str] = []
+                pending: list[tuple[int, Path, FrameAnnotation]] = []
+                aborted = False
+                seed_pos = -1
+
+                def write_draft(
+                    image: Path, target: FrameAnnotation, placement: Transform
+                ) -> bool:
+                    nonlocal created, failed
+                    measurement = Measurement.from_template(template, placement)
+                    measurement.review_state = "draft"
+                    target.vertebrae[level] = measurement
+                    try:
+                        if repeat is not None:
+                            session.store.save_repeat(image, repeat, target, locked=True)
+                        else:
+                            session.store.save_frame(image, target, locked=True)
+                    except OSError:
+                        failed += 1
+                        return False
+                    created += 1
+                    return True
+
+                for target_index, (image, target) in enumerate(target_frames):
+                    existing = target.vertebrae.get(level)
+                    if existing is not None or level in target.missing:
+                        skipped += 1
+                        if (
+                            existing is not None
+                            and existing.review_state == "confirmed"
+                            and existing.transform is not None
+                        ):
+                            anchor_transform = Transform.from_dict(
+                                existing.transform.to_dict()
                             )
-                            if not write_draft(pimage, pframe, placement):
-                                aborted = True
+                            span = float(target_index - seed_pos)
+                            for pindex, pimage, pframe in pending:
+                                step = float(pindex - seed_pos) / span
+                                placement = seed.interpolate(
+                                    anchor_transform, step
+                                )
+                                if not write_draft(pimage, pframe, placement):
+                                    aborted = True
+                                    break
+                            pending = []
+                            if aborted:
                                 break
-                        pending = []
-                        if aborted:
+                            anchor_names.append(image.name)
+                            seed = anchor_transform
+                            seed_pos = target_index
+                        continue
+                    pending.append((target_index, image, target))
+
+                if not aborted:
+                    for _pindex, pimage, pframe in pending:
+                        placement = Transform.from_dict(seed.to_dict())
+                        if not write_draft(pimage, pframe, placement):
                             break
-                        anchor_names.append(image.name)
-                        seed = anchor_transform
-                        seed_pos = target_index
-                    continue
-                pending.append((target_index, image, target))
 
-            if not aborted:
-                for _pindex, pimage, pframe in pending:
-                    placement = Transform.from_dict(seed.to_dict())
-                    if not write_draft(pimage, pframe, placement):
-                        break
-
-            by_vertebra[level] = {
-                "created": created,
-                "skipped": skipped,
-                "failed": failed,
-                "anchors": anchor_names,
-            }
-            total_created += created
-            total_skipped += skipped
-            total_failed += failed
-            for anchor in anchor_names:
-                if anchor not in all_anchors:
-                    all_anchors.append(anchor)
-
-        _record_history(
-            state,
-            root,
-            "批量应用全部模板" if all_templates else f"批量应用 {vertebra}",
-            history_before,
-        )
+                by_vertebra[level] = {
+                    "created": created,
+                    "skipped": skipped,
+                    "failed": failed,
+                    "anchors": anchor_names,
+                }
+                total_created += created
+                total_skipped += skipped
+                total_failed += failed
+                for anchor in anchor_names:
+                    if anchor not in all_anchors:
+                        all_anchors.append(anchor)
+            _record_history(
+                state,
+                root,
+                "批量应用全部模板" if all_templates else f"批量应用 {vertebra}",
+                history_before,
+            )
         detail = _frame_detail(annotation, session.store, image_path)
         return {
             "ok": True,

@@ -20,6 +20,7 @@ from .models import (
     frame_status,
 )
 from .session import Session
+from .store import normalize_repeat_id
 from .mcp_candidates import (
     _finite_number,
     _resolve_candidate,
@@ -66,14 +67,21 @@ def render_frame(
     output_path: str | None = None,
     title: str = "",
     auto_crop: bool = False,
+    repeat: str | None = None,
 ) -> dict:
     root = resolve_subject(subject, data_root)
     entry = _resolve_series(root, series)
     image_path = _resolve_frame(entry, frame)
+    repeat_id = normalize_repeat_id(repeat, label="repeat")
     session = Session(root)
     with Image.open(image_path) as im:
         width, height = im.size
-    annotation = session.open_image(image_path, width, height)
+    if repeat_id is not None:
+        annotation = session.open_repeat(
+            image_path, repeat_id, width, height
+        )
+    else:
+        annotation = session.open_image(image_path, width, height)
 
     overlays: list[OverlayShape] = []
     if show_existing:
@@ -283,6 +291,7 @@ def render_frame(
             "series": entry.name,
             "frame": image_path.name,
             "frame_stem": image_path.stem,
+            "repeat": repeat_id,
             "frame_status": frame_status(annotation) if show_existing else "hidden",
             "crop_source": crop_source,
             "temporal_window": temporal,
@@ -318,6 +327,7 @@ def render_vertebra(
     invert: bool | None = None,
     output_path: str | None = None,
     data_root: str | None = None,
+    repeat: str | None = None,
 ) -> dict:
     """Render a single-vertebra visual workbench image for VLM refinement.
 
@@ -343,10 +353,16 @@ def render_vertebra(
     root = resolve_subject(subject, data_root)
     entry = _resolve_series(root, series)
     image_path = _resolve_frame(entry, frame)
+    repeat_id = normalize_repeat_id(repeat, label="repeat")
     session = Session(root)
     with Image.open(image_path) as im:
         width, height = im.size
-    annotation = session.open_image(image_path, width, height)
+    if repeat_id is not None:
+        annotation = session.open_repeat(
+            image_path, repeat_id, width, height
+        )
+    else:
+        annotation = session.open_image(image_path, width, height)
 
     existing_measurement = annotation.vertebrae.get(vertebra) if show_existing else None
     existing_missing = annotation.missing.get(vertebra) if show_existing else None
@@ -566,6 +582,7 @@ def render_vertebra(
             "series": entry.name,
             "frame": image_path.name,
             "frame_stem": image_path.stem,
+            "repeat": repeat_id,
             "frame_status": frame_status(annotation) if show_existing else "hidden",
             "vertebra": vertebra,
             "zoom": zoom_f,

@@ -78,10 +78,18 @@
   .inspector-shell,
   .inspector-actions,
   .mode-badge,
+  .canvas-pill,
   .empty-card,
   .modal-panel,
+  .modal-backdrop,
   .toast,
-  .dropdown-menu {
+  .dropdown-menu,
+  .card,
+  .agent-job,
+  .settings-section,
+  .export-option,
+  .summary-cell,
+  .export-preflight-cell {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
     background: var(--panel-solid) !important;
@@ -95,6 +103,38 @@
     --border-strong: rgba(255, 255, 255, 0.45);
     --muted: #c7c7cc;
     --faint: #aeaeB4;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline-width: 3px;
+    outline-color: #ffffff;
+  }
+
+  .btn:disabled,
+  .dropdown-trigger:disabled,
+  .btn-icon-plain:disabled,
+  .settings-switch:disabled {
+    opacity: 0.72;
+    color: #b6b6bc;
+  }
+
+  .chip,
+  .card,
+  .agent-job,
+  .settings-section,
+  .modal-panel,
+  .export-option {
+    border-color: rgba(255, 255, 255, 0.36);
+  }
+
+  .dialog-hint,
+  .muted-inline,
+  .settings-key-notice,
+  .queue-note {
+    color: #d6d6dc;
   }
 }
 

@@ -86,9 +86,13 @@ function LazyThumb({
       type="button"
       className={`film-cell ${active ? 'is-active' : ''}`}
       style={{ width: CELL_WIDTH }}
-      title={`${frame.name} · ${FRAME_STATUS_LABELS[status]}`}
+      title={`${frame.name} · ${FRAME_STATUS_LABELS[status]}${
+        (frame.ai_drafts ?? 0) > 0 ? ` · ${frame.ai_drafts} 条 AI 草稿` : ''
+      }`}
       aria-current={active ? 'true' : undefined}
-      aria-label={`第 ${index + 1} 帧 ${frame.name} · ${FRAME_STATUS_LABELS[status]}`}
+      aria-label={`第 ${index + 1} 帧 ${frame.name} · ${FRAME_STATUS_LABELS[status]}${
+        (frame.ai_drafts ?? 0) > 0 ? ` · ${frame.ai_drafts} 条 AI 草稿` : ''
+      }`}
       onClick={() => onSelect(frame.name)}
     >
       <span className="film-thumb">
@@ -121,6 +125,11 @@ function LazyThumb({
           style={{ backgroundColor: FRAME_STATUS_COLORS[status] }}
           aria-hidden="true"
         />
+        {(frame.ai_drafts ?? 0) > 0 ? (
+          <span className="ai-tag film-ai-tag" aria-hidden="true">
+            AI
+          </span>
+        ) : null}
         {branchColors.length > 0 ? (
           <span className="film-cell-branches" aria-hidden="true">
             {branchColors.map((color, stripeIndex) => (

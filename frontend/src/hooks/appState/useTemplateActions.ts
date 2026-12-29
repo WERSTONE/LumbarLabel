@@ -2,7 +2,7 @@ import { useCallback, useEffect } from 'react';
 import {
   createTemplate,
   deleteTemplate as deleteTemplateApi,
-  errorMessage,
+  safeErrorMessage,
   fetchGuidanceSuggestion,
   saveMeasurement,
   trySelectTemplate,
@@ -204,7 +204,12 @@ export function useTemplateActions(core: AppCore, nav: FrameNavigation) {
   );
 
   const beginEditDraft = useCallback(
-    (variant: TemplateVariant, level: Vertebra, sourceImage: string) => {
+    (
+      variant: TemplateVariant,
+      level: Vertebra,
+      sourceImage: string,
+      jumpedToSource = false,
+    ) => {
       const endpoints = templateArcEndpoints(variant);
       const contour = variant.contour.map((point): Point => [point[0], point[1]]);
       const draft: TemplateDraft = {
@@ -223,7 +228,9 @@ export function useTemplateActions(core: AppCore, nav: FrameNavigation) {
       setSelection(null);
       applyTemplateDraft(draft);
       showToast(
-        `编辑 ${level} 模板：${variantLabel(variant)} · 拖顶点 / Tab 切换弧段 / F 反转 / 回车保存`,
+        `${
+          jumpedToSource ? `已跳转到模板来源帧 ${sourceImage}；` : ''
+        }编辑 ${level} 模板：${variantLabel(variant)} · 拖顶点 / Tab 切换弧段 / F 反转 / 回车保存`,
         'info',
       );
     },
@@ -232,6 +239,10 @@ export function useTemplateActions(core: AppCore, nav: FrameNavigation) {
 
   const startNewTemplate = useCallback(
     (explicitVertebra?: Vertebra) => {
+      if (activeRepeatRef.current) {
+        showToast('盲标模式下不可修改共享模板，请先退出盲标', 'error');
+        return;
+      }
       if (busyRef.current) return;
       if (candidateRef.current) {
         showToast('请先完成或取消当前放置，再创建模板', 'error');
@@ -267,6 +278,10 @@ export function useTemplateActions(core: AppCore, nav: FrameNavigation) {
 
   const editActiveTemplate = useCallback(
     async (explicitVertebra?: Vertebra): Promise<void> => {
+      if (activeRepeatRef.current) {
+        showToast('盲标模式下不可修改共享模板，请先退出盲标', 'error');
+        return;
+      }
       if (busyRef.current || candidateRef.current || templateDraftRef.current) return;
       const level = explicitVertebra ?? vertebraRef.current;
       const ctxData = contextRef.current;
@@ -292,14 +307,14 @@ export function useTemplateActions(core: AppCore, nav: FrameNavigation) {
           Boolean(contextRef.current);
         let loaded: ContextResponse | null = contextRef.current;
         if (!sameFrame) {
-          loaded = await openSeriesFrame(targetSeries, targetFrame);
+          loaded = await openSeriesFrame(targetSeries, targetFrame, null);
         }
         if (!loaded) {
           showToast(`无法打开模板来源帧：${targetFrame}`, 'error');
           return;
         }
         const sourceImage = `${targetSeries}/${targetFrame}`;
-        beginEditDraft(template, level, sourceImage);
+        beginEditDraft(template, level, sourceImage, !sameFrame);
       } finally {
         endBusy();
       }
@@ -529,7 +544,7 @@ export function useTemplateActions(core: AppCore, nav: FrameNavigation) {
         showToast('模板已保存，但重新载入上下文失败', 'error');
       }
     } catch (error) {
-      showToast(`保存模板失败：${errorMessage(error)}`, 'error');
+      showToast(`保存模板失败：${safeErrorMessage(error)}`, 'error');
     } finally {
       endBusy();
     }
@@ -545,6 +560,9 @@ export function useTemplateActions(core: AppCore, nav: FrameNavigation) {
 
   const deleteTemplateVariant = useCallback(
     async (explicitVertebra?: Vertebra, sourceImage?: string): Promise<string | null> => {
+      if (activeRepeatRef.current) {
+        return '盲标模式下不可修改共享模板，请先退出盲标。';
+      }
       if (candidateRef.current || templateDraftRef.current) {
         return '请先完成或取消当前操作，再删除模板。';
       }
@@ -579,7 +597,7 @@ export function useTemplateActions(core: AppCore, nav: FrameNavigation) {
         showToast(`${level} 模板变体已删除`, 'success');
         return null;
       } catch (error) {
-        const message = errorMessage(error);
+        const message = safeErrorMessage(error);
         showToast(`删除模板失败：${message}`, 'error');
         return message;
       } finally {
@@ -695,59 +713,64 @@ export function useTemplateActions(core: AppCore, nav: FrameNavigation) {
 
   const dismissGuidance = useCallback(() => setGuidance(null), []);
 
-  const flipAction = useCallback(() => {
-    const draft = templateDraftRef.current;
-    if (draft) {
-      mutateDraft((current) => {
-        current.sign = -current.sign;
-        return current;
-      });
-      return;
-    }
-    const cand = candidateRef.current;
-    if (cand) {
-      const next: Candidate = { ...cand, sign: -cand.sign };
-      candidateRef.current = next;
-      setCandidate(next);
-      return;
-    }
-    if (busyRef.current) return;
-    const level = selectedRef.current;
-    const ctxData = contextRef.current;
-    const subjectName = subjectRef.current;
-    const seriesName = seriesRef.current;
-    const frameName = frameRef.current;
-    if (!level || !ctxData || !subjectName || !seriesName || !frameName) return;
-    const measurement = ctxData.frame_detail?.vertebrae?.[level];
-    if (!measurement) {
-      showToast('请先选择已标注椎体', 'info');
-      return;
-    }
-    if (
-      measurement.direction_status != null &&
-      measurement.direction_status !== 'measured'
-    ) {
-      showToast('该椎体方向缺失，无法反转；请先清除方向缺失', 'error');
-      return;
-    }
-    if (!measurement.transform) {
-      showToast('缺少模板变换信息，无法反转方向', 'error');
-      return;
-    }
-    if (!beginBusy('flip')) return;
-    void (async () => {
+  const flipAction = useCallback(
+    async (options?: { overwriteConfirmed?: boolean }): Promise<string | null> => {
+      const draft = templateDraftRef.current;
+      if (draft) {
+        mutateDraft((current) => {
+          current.sign = -current.sign;
+          return current;
+        });
+        return null;
+      }
+      const cand = candidateRef.current;
+      if (cand) {
+        const next: Candidate = { ...cand, sign: -cand.sign };
+        candidateRef.current = next;
+        setCandidate(next);
+        return null;
+      }
+      if (busyRef.current) return '正在处理其他操作，请稍候。';
+      const level = selectedRef.current;
+      const ctxData = contextRef.current;
+      const subjectName = subjectRef.current;
+      const seriesName = seriesRef.current;
+      const frameName = frameRef.current;
+      if (!level || !ctxData || !subjectName || !seriesName || !frameName) return null;
+      const measurement = ctxData.frame_detail?.vertebrae?.[level];
+      if (!measurement) {
+        showToast('请先选择已标注椎体', 'info');
+        return null;
+      }
+      if (
+        measurement.direction_status != null &&
+        measurement.direction_status !== 'measured'
+      ) {
+        showToast('该椎体方向缺失，无法反转；请先清除方向缺失', 'error');
+        return null;
+      }
+      if (!measurement.transform) {
+        showToast('缺少模板变换信息，无法反转方向', 'error');
+        return null;
+      }
+      const confirmed = measurement.review_state === 'confirmed';
+      if (confirmed && !options?.overwriteConfirmed) {
+        return '覆盖已确认标注前需要显式确认。';
+      }
+      if (!beginBusy('flip')) return '正在处理其他操作，请稍候。';
       try {
         await saveMeasurement({
           subject: subjectName,
           series: seriesName,
           frame: frameName,
           vertebra: level,
-          transform: { ...measurement.transform! },
+          transform: { ...measurement.transform },
           sign: -measurement.sign,
           template_version: measurement.template_version ?? 1,
           template_source: measurement.template_source ?? '',
           review_state: measurement.review_state ?? 'confirmed',
           source: 'web',
+          overwrite_confirmed: confirmed ? true : undefined,
           repeat: activeRepeatRef.current ?? undefined,
         });
         const reloaded = await loadContextFor(subjectName, seriesName, frameName, {
@@ -755,13 +778,17 @@ export function useTemplateActions(core: AppCore, nav: FrameNavigation) {
         });
         if (reloaded) showToast(`${level} 方向已反转`, 'success');
         else showToast('方向已保存，但重新载入上下文失败', 'error');
+        return null;
       } catch (error) {
-        showToast(`反转失败：${errorMessage(error)}`, 'error');
+        const message = safeErrorMessage(error);
+        showToast(`反转失败：${message}`, 'error');
+        return message;
       } finally {
         endBusy();
       }
-    })();
-  }, [beginBusy, endBusy, loadContextFor, mutateDraft, showToast]);
+    },
+    [beginBusy, endBusy, loadContextFor, mutateDraft, showToast],
+  );
 
 
   return {

@@ -7,6 +7,12 @@ export type DialogState =
   | { type: 'batch'; vertebra: Vertebra }
   | { type: 'carry' }
   | { type: 'confirmFrame' }
+  | {
+      type: 'overwriteConfirm';
+      action: 'confirmCurrent' | 'flip';
+      vertebra: Vertebra;
+      advance?: boolean;
+    }
   | { type: 'branches' }
   | { type: 'qc' }
   | { type: 'reviewQueue' }

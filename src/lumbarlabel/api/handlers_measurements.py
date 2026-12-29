@@ -267,7 +267,10 @@ def _save_measurement_payload(
     review_state = body.get("review_state")
     if review_state is None:
         review_state = "draft"
-    if review_state not in {"draft", "confirmed"}:
+    if not isinstance(review_state, str) or review_state not in {
+        "draft",
+        "confirmed",
+    }:
         raise ApiError(
             400,
             f"invalid review_state: {review_state!r}",
@@ -293,7 +296,7 @@ def _save_measurement_payload(
         history_before = _capture_history_files(
             _frame_history_paths(session, image_path, repeat)
         )
-        if review_state == "draft" and not overwrite_confirmed:
+        if not overwrite_confirmed:
             conflict = mcp_ops._conflict_for(annotation, vertebra)
             if conflict:
                 raise ApiError(
@@ -385,18 +388,16 @@ def _confirm_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
                 if level in annotation.vertebrae or level in annotation.missing
             ]
         if confirmed_targets:
+            gray = imaging.load_gray(image_path)
             def mutate() -> None:
-                gray = None
                 for level in confirmed_targets:
                     measurement = annotation.vertebrae.get(level)
                     if measurement is not None:
+                        measurement.review_state = "confirmed"
                         if measurement.edge_score is None:
-                            if gray is None:
-                                gray = imaging.load_gray(image_path)
                             measurement.edge_score = float(
                                 guidance.edge_score(gray, measurement.contour)
                             )
-                        measurement.review_state = "confirmed"
                     record = annotation.missing.get(level)
                     if record is not None:
                         record.review_state = "confirmed"
@@ -605,7 +606,7 @@ def _mark_missing_payload(
                 f"invalid direction: {direction!r}",
                 f"available: {', '.join(sorted(_MISSING_POSITIONS))}",
             )
-        if review_state == "draft" and not overwrite_confirmed:
+        if not overwrite_confirmed:
             conflict = mcp_ops._conflict_for(annotation, vertebra)
             if conflict:
                 raise ApiError(
@@ -707,6 +708,9 @@ def _clear_missing_payload(
     frame = _body_required_str(body, "frame")
     vertebra = _require_vertebra(body)
     repeat = _parse_repeat(body.get("repeat"), "field 'repeat'")
+    overwrite_confirmed = _body_bool(
+        body, "overwrite_confirmed", default=False
+    )
     with state.mutation_lock:
         root, entry, image_path, session, annotation, _dims = (
             _load_frame_session(state, subject, series, frame, repeat=repeat)
@@ -723,6 +727,22 @@ def _clear_missing_payload(
             or bool(measurement.missing_note)
         )
         cleared = record is not None or needs_measurement_clear
+        if cleared and not overwrite_confirmed:
+            confirmed_kinds = []
+            if record is not None and record.review_state == "confirmed":
+                confirmed_kinds.append("missing")
+            if (
+                needs_measurement_clear
+                and measurement is not None
+                and measurement.review_state == "confirmed"
+            ):
+                confirmed_kinds.append("measurement")
+            if confirmed_kinds:
+                raise ApiError(
+                    409,
+                    f"refusing to clear confirmed annotation: {vertebra} {confirmed_kinds[0]}",
+                    "pass overwrite_confirmed=true to clear explicitly",
+                )
 
         if cleared:
             def mutate_clear() -> None:

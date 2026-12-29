@@ -595,12 +595,30 @@ def test_save_confirm_delete_missing_and_confirmed_protection(api):
         == "http://localhost:5173"
     )
 
-    # Saving with review_state=confirmed is an allowed human confirm.
+    # Saving review_state=confirmed over an existing confirmed record is also
+    # protected unless overwrite_confirmed is explicit.
+    reopened_conflict = api.client.post(
+        "/api/measurements/save",
+        {
+            **save_payload,
+            "review_state": "confirmed",
+            "transform": {
+                "cx": 82.0,
+                "cy": 62.0,
+                "lam": 0.6,
+                "phi_deg": 0.0,
+            },
+        },
+    )
+    assert reopened_conflict.status == 409
+    assert "confirmed" in reopened_conflict.json()["error"]
+
     reopened = api.client.post(
         "/api/measurements/save",
         {
             **save_payload,
             "review_state": "confirmed",
+            "overwrite_confirmed": True,
             "transform": {
                 "cx": 82.0,
                 "cy": 62.0,
@@ -667,6 +685,12 @@ def test_save_confirm_delete_missing_and_confirmed_protection(api):
     )
     assert missing_conflict.status == 409
     assert set(missing_conflict.json()) >= {"error", "detail"}
+
+    missing_confirmed_conflict = api.client.post(
+        "/api/missing",
+        {**base, "vertebra": "L4", "review_state": "confirmed"},
+    )
+    assert missing_confirmed_conflict.status == 409
 
     # Deleting confirmed records requires an explicit overwrite flag.
     delete_missing_conflict = api.client.post(
@@ -1059,6 +1083,21 @@ def test_partial_visibility_missing_and_clear(api):
     assert no_measurement.status == 400
     assert set(no_measurement.json()) >= {"error", "detail"}
 
+    # Updating a confirmed measurement\'s missing/direction fields also needs
+    # explicit overwrite_confirmed.
+    blocked_alias = api.client.post(
+        "/api/missing",
+        {
+            **base,
+            "vertebra": "L2",
+            "position_status": "measured",
+            "direction_status": "not_attempted",
+            "reason": "blurred",
+            "note": "alias",
+        },
+    )
+    assert blocked_alias.status == 409
+
     # Alias fields position_status/direction_status are accepted.
     alias = api.client.post(
         "/api/missing",
@@ -1069,6 +1108,7 @@ def test_partial_visibility_missing_and_clear(api):
             "direction_status": "not_attempted",
             "reason": "blurred",
             "note": "alias",
+            "overwrite_confirmed": True,
         },
     )
     assert alias.status == 200
@@ -1081,8 +1121,14 @@ def test_partial_visibility_missing_and_clear(api):
     assert alias_measurement["review_state"] == "confirmed"
     assert alias_measurement["contour"] == original["contour"]
 
-    cleared = api.client.post(
+    clear_conflict = api.client.post(
         "/api/missing/clear", {**base, "vertebra": "L2"}
+    )
+    assert clear_conflict.status == 409
+
+    cleared = api.client.post(
+        "/api/missing/clear",
+        {**base, "vertebra": "L2", "overwrite_confirmed": True},
     )
     assert cleared.status == 200
     assert cleared.json()["cleared"] is True
@@ -1118,23 +1164,46 @@ def test_partial_visibility_missing_and_clear(api):
     assert full_data["frame"]["missing"]["L4"]["review_state"] == "confirmed"
     assert full_data["frame_status"] == "partial"
 
-    cleared_missing = api.client.post(
+    cleared_missing_conflict = api.client.post(
         "/api/missing/clear", {**base, "vertebra": "L4"}
+    )
+    assert cleared_missing_conflict.status == 409
+
+    cleared_missing = api.client.post(
+        "/api/missing/clear",
+        {**base, "vertebra": "L4", "overwrite_confirmed": True},
     )
     assert cleared_missing.status == 200
     assert cleared_missing.json()["cleared"] is True
     assert "L4" not in cleared_missing.json()["frame"]["missing"]
 
-    # Full missing removes an existing measurement; clear does not resurrect it.
-    removed_measurement = api.client.post(
+    # Full missing replaces an existing confirmed measurement; still protected.
+    removed_conflict = api.client.post(
         "/api/missing",
         {**base, "vertebra": "L2", "position": "missing", "direction": "missing"},
+    )
+    assert removed_conflict.status == 409
+
+    removed_measurement = api.client.post(
+        "/api/missing",
+        {
+            **base,
+            "vertebra": "L2",
+            "position": "missing",
+            "direction": "missing",
+            "overwrite_confirmed": True,
+        },
     )
     assert removed_measurement.status == 200
     assert "L2" not in removed_measurement.json()["frame"]["vertebrae"]
     assert "L2" in removed_measurement.json()["frame"]["missing"]
-    cleared_full = api.client.post(
+    cleared_full_conflict = api.client.post(
         "/api/missing/clear", {**base, "vertebra": "L2"}
+    )
+    assert cleared_full_conflict.status == 409
+    cleared_full = api.client.post(
+        "/api/missing/clear",
+        {**base, "vertebra": "L2", "overwrite_confirmed": True},
     )
     assert cleared_full.status == 200
     assert "L2" not in cleared_full.json()["frame"]["missing"]
@@ -1437,6 +1506,8 @@ def test_qc_and_export_zip_endpoints(api):
     assert initial_qc.json() == {
         "subject": "0001",
         "count": 0,
+        "total": 0,
+        "truncated": False,
         "issues": [],
     }
 
@@ -1502,6 +1573,8 @@ def test_qc_and_export_zip_endpoints(api):
     limited = api.client.get("/api/qc", {"subject": "0001", "limit": 1})
     assert limited.status == 200
     assert limited.json()["count"] == qc_data["count"]
+    assert limited.json()["total"] == qc_data["count"]
+    assert limited.json()["truncated"] == (qc_data["total"] > 1)
     assert len(limited.json()["issues"]) == 1
 
     bad_limit = api.client.get("/api/qc", {"subject": "0001", "limit": 0})
@@ -1546,8 +1619,16 @@ def test_qc_and_export_zip_endpoints(api):
         "annotations.csv",
         "branches.csv",
         "branch_u.csv",
+        "summary.json",
     } <= all_names
     assert any(name.startswith("labelme/") for name in all_names)
+    summary_doc = json.loads(all_zip.read("summary.json").decode("utf-8"))
+    assert summary_doc["subject"] == "0001"
+    assert summary_doc["frames"]["total"] == 5
+    assert summary_doc["measurements"]["total"] == 2
+    assert summary_doc["missing"]["total"] == 1
+    assert summary_doc["branches"]["total"] == 1
+    assert summary_doc["branches"]["u_rows"] == 2
 
     bad_format = api.client.get(
         "/api/export", {"subject": "0001", "format": "bogus"}
