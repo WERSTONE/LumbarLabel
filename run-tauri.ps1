@@ -63,16 +63,16 @@ if (-not (Test-Path (Join-Path $frontend "node_modules"))) {
 }
 
 Write-Host "[run-tauri] Building Rust API and MCP binaries (cargo build)..."
-& cargo build --manifest-path (Join-Path $root "rust\Cargo.toml") -p lumbarlabel-api -p lumbarlabel-mcp
+& cargo build --manifest-path (Join-Path $root "backend\Cargo.toml") -p lumbarlabel-api -p lumbarlabel-mcp
 if ($LASTEXITCODE -ne 0) {
-    throw "cargo build failed with exit code $LASTEXITCODE. Run: cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp"
+    throw "cargo build failed with exit code $LASTEXITCODE. Run: cargo build --manifest-path backend/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp"
 }
-$apiExe = Join-Path $root "rust\target\debug\lumbarlabel-api.exe"
+$apiExe = Join-Path $root "backend\target\debug\lumbarlabel-api.exe"
 if (-not (Test-Path $apiExe)) {
-    $apiExe = Join-Path $root "rust\target\debug\lumbarlabel-api"
+    $apiExe = Join-Path $root "backend\target\debug\lumbarlabel-api"
 }
 if (-not (Test-Path $apiExe)) {
-    throw "Rust API binary not found after build under rust\target\debug. Run: cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-api"
+    throw "Rust API binary not found after build under backend\target\debug. Run: cargo build --manifest-path backend/Cargo.toml -p lumbarlabel-api"
 }
 
 $env:LUMBARLABEL_REPO_ROOT = $root

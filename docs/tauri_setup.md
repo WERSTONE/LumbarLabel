@@ -1,12 +1,12 @@
 # LumbarLabel Tauri v2 Desktop Setup
 
 The desktop app lives in `src-tauri/` (Tauri v2, Rust) and loads the React/TS frontend in
-`frontend/` (Vite). It launches a local Rust API sidecar (`rust/crates/lumbarlabel-api`) on
+`frontend/` (Vite). It launches a local Rust API sidecar (`backend/crates/lumbarlabel-api`) on
 `127.0.0.1` using a free per-launch loopback port (preferring `8765`), authenticated with a
 random per-launch token. Release builds bundle native Rust executables (`lumbarlabel-api` and
 `lumbarlabel-mcp` on Linux, `.exe` on Windows), so the installed app needs no separate language
 runtime on the target machine. Development runs fall back to the repository checkout's
-Rust binaries under `rust/target/{debug,release}/lumbarlabel-api(.exe)` when no bundled sidecar is
+Rust binaries under `backend/target/{debug,release}/lumbarlabel-api(.exe)` when no bundled sidecar is
 present.
 
 Supported desktop targets: Windows x64 (NSIS) and Linux x64 (deb/AppImage).
@@ -18,7 +18,7 @@ The release workflow builds both targets on their native GitHub-hosted runners.
 
 | Component | Requirement | Notes |
 | --- | --- | --- |
-| Rust | stable via rustup | `cargo` / `rustc` on `PATH`; builds the `rust/` workspace and `src-tauri/`. |
+| Rust | stable via rustup | `cargo` / `rustc` on `PATH`; builds the `backend/` workspace and `src-tauri/`. |
 | Node.js / npm | Node 20+ | Needed for Vite dev server, `frontend/dist`, and local Tauri CLI. |
 | MSVC Build Tools | VS Build Tools 2022, "Desktop development with C++" + Windows SDK | Required for linking on Windows. |
 | Linux build dependencies | Ubuntu: `libwebkit2gtk-4.1-dev build-essential curl wget file patchelf libfuse2 libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev` | Required for native Linux Tauri builds. |
@@ -32,7 +32,7 @@ cleanup.
 
 ## Key files
 
-- `rust/Cargo.toml`, `rust/crates/lumbarlabel-core`, `rust/crates/lumbarlabel-api`, `rust/crates/lumbarlabel-mcp` — Rust workspace (core geometry/store/agent, HTTP API, stdio MCP server)
+- `backend/Cargo.toml`, `backend/crates/lumbarlabel-core`, `backend/crates/lumbarlabel-api`, `backend/crates/lumbarlabel-mcp` — Rust workspace (core geometry/store/agent, HTTP API, stdio MCP server)
 - `src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json`, `src-tauri/src/{main,lib}.rs`
 - `src-tauri/icons/` — application icons (32/128/256/512 PNG and multi-size ICO)
 - `run-tauri.ps1` / `run-tauri.sh` — Windows/Linux dev launch wrappers (build Rust API + MCP, then start Tauri dev)
@@ -57,9 +57,9 @@ know this launch's token). For every launch it:
    2. Bundled executable `lumbarlabel-api.exe` (Windows) or `lumbarlabel-api` (Linux),
       searched next to the app executable, in `resource_dir`, and in `bin/` / `resources/`
       subfolders of those.
-   3. Dev fallback: repository checkout's `rust/target/debug/lumbarlabel-api(.exe)`, then
-      `rust/target/release/lumbarlabel-api(.exe)`. The repo root comes from `LUMBARLABEL_REPO_ROOT`,
-      exe ancestors, or cwd and must contain `rust/Cargo.toml` plus `src-tauri/` or `frontend/`.
+   3. Dev fallback: repository checkout's `backend/target/debug/lumbarlabel-api(.exe)`, then
+      `backend/target/release/lumbarlabel-api(.exe)`. The repo root comes from `LUMBARLABEL_REPO_ROOT`,
+      exe ancestors, or cwd and must contain `backend/Cargo.toml` plus `src-tauri/` or `frontend/`.
 4. Spawns it with `--host 127.0.0.1 --port <chosen-port> --data-root <root>` and environment
    `LUMBARLABEL_API_TOKEN=<token>`. All sidecars (bundled and dev) use the same Rust CLI and
    environment contract.
@@ -79,7 +79,7 @@ shown immediately and the frontend handles API startup errors.
 | `LUMBARLABEL_API_SIDECAR` | Explicit sidecar executable path (overrides bundled/dev resolution). |
 | `LUMBARLABEL_DATA_ROOT` | Subject data root override. Without it, the app uses the directory selected in Settings (persisted in `~/.lumbarlabel/settings.json`), otherwise `~/Documents/LumbarLabel` on both Windows and Linux. |
 | `LUMBARLABEL_CONFIG_DIR` | Config directory override (default `~/.lumbarlabel`); holds agent config and selected data directory. |
-| `LUMBARLABEL_REPO_ROOT` | Explicit repository root containing `rust/Cargo.toml` and `src-tauri/` or `frontend/` (dev fallback). |
+| `LUMBARLABEL_REPO_ROOT` | Explicit repository root containing `backend/Cargo.toml` and `src-tauri/` or `frontend/` (dev fallback). |
 | `LUMBARLABEL_API_TOKEN` | Generated per launch by Rust and passed to the sidecar (overrides any inherited value for the child). For browser/`run-web` mode, setting it enables backend token auth for direct API clients; the browser frontend has no token input, so do not set it when using `run-web` in a browser (otherwise `/api/*` returns 401), or use the desktop app for token-protected operation. |
 
 Tauri config highlights: `productName`/`identifier` = `LumbarLabel` / `com.lumbarlabel.desktop`,
@@ -120,12 +120,12 @@ cd src-tauri
 The helper scripts run the equivalent of:
 
 ```bash
-cargo build --release --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp
-# copy rust/target/release/lumbarlabel-api(.exe) and lumbarlabel-mcp(.exe) to src-tauri/bin/
+cargo build --release --manifest-path backend/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp
+# copy backend/target/release/lumbarlabel-api(.exe) and lumbarlabel-mcp(.exe) to src-tauri/bin/
 # chmod +x on Linux
 ```
 
-The sidecars are native Rust executables built from the `rust/` workspace; they do not require any
+The sidecars are native Rust executables built from the `backend/` workspace; they do not require any
 additional runtime or packer. Build each target OS/architecture natively; the release workflow
 produces both Windows x64 and Linux x64 assets from the same tag.
 
@@ -164,12 +164,12 @@ release workflow produces both Windows x64 and Linux x64 assets from the same ta
 ```
 
 `run-tauri.ps1` checks npm/cargo, installs `frontend/node_modules` if missing, builds the Rust API
-and MCP binaries (`cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp`),
+and MCP binaries (`cargo build --manifest-path backend/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp`),
 sets `LUMBARLABEL_REPO_ROOT`, `LUMBARLABEL_API_SIDECAR` (to the debug Rust API binary), and the
 optional data root, then runs the local Tauri CLI `dev`. In dev, the debug binary has no bundled
-sidecar next to it, so it uses the debug Rust binary under `rust/target/debug` unless
+sidecar next to it, so it uses the debug Rust binary under `backend/target/debug` unless
 `LUMBARLABEL_API_SIDECAR` points elsewhere. `run-web.ps1` builds the Rust API with Cargo, launches
-`rust/target/debug/lumbarlabel-api(.exe)`, and stops a background API in `-Dev` mode via `finally`.
+`backend/target/debug/lumbarlabel-api(.exe)`, and stops a background API in `-Dev` mode via `finally`.
 
 > 验证状态与测试数量不写入本开发文档；发布前请以仓库测试与构建结果为准。
 
@@ -201,17 +201,17 @@ sidecar next to it, so it uses the debug Rust binary under `rust/target/debug` u
 | `cargo` not recognized / `link.exe not found` | Windows: install Rust stable via rustup + VS Build Tools 2022 C++ workload & Windows SDK; reopen terminal; `rustup default stable-msvc`. Linux: install Rust via rustup and the platform compiler toolchain. |
 | Blank window / WebView2 error | Install Microsoft Edge WebView2 Evergreen Runtime. |
 | `Tauri CLI not found` | `npm --prefix frontend install` (local `@tauri-apps/cli`), or `cargo install tauri-cli --version "^2"`. |
-| `tauri build` fails: sidecar or MCP resource missing | Run `.\scripts\build_rust_binaries.ps1` / `./scripts/build_rust_binaries.sh` (or `cargo build --release --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp` and copy both binaries to `src-tauri/bin`) first; binary resources are git-ignored and platform-specific. |
+| `tauri build` fails: sidecar or MCP resource missing | Run `.\scripts\build_rust_binaries.ps1` / `./scripts/build_rust_binaries.sh` (or `cargo build --release --manifest-path backend/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp` and copy both binaries to `src-tauri/bin`) first; binary resources are git-ignored and platform-specific. |
 | NSIS download fails (`timeout: global`) | Retry `tauri build --bundles nsis`; cache lives in `%LOCALAPPDATA%\tauri` and needs GitHub access. |
 | `failed to spawn API sidecar` | Verify `lumbarlabel-api.exe` (Windows) or `lumbarlabel-api` (Linux) exists next to the main binary / in resources, or set `LUMBARLABEL_API_SIDECAR`; Windows may block an unsigned downloaded exe. |
-| Dev mode: no API sidecar found | Build the Rust binaries with `cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp`; the launcher searches `rust/target/debug/lumbarlabel-api(.exe)` then `rust/target/release/...`, or set `LUMBARLABEL_API_SIDECAR`. |
+| Dev mode: no API sidecar found | Build the Rust binaries with `cargo build --manifest-path backend/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp`; the launcher searches `backend/target/debug/lumbarlabel-api(.exe)` then `backend/target/release/...`, or set `LUMBARLABEL_API_SIDECAR`. |
 | Window opens but frontend says API unavailable | Check stderr lines prefixed `[lumbarlabel][api]` and the logged `selected loopback API port <N>`; `curl http://127.0.0.1:<N>/api/health`; verify sidecar resolution. |
-| API health timeout (25s) | Run `cargo run --manifest-path rust/Cargo.toml -p lumbarlabel-api -- --host 127.0.0.1 --port 8765 --data-root <data-dir> --log-level DEBUG` (or the debug/release binary directly) and read the logs; also check the logged chosen port. |
+| API health timeout (25s) | Run `cargo run --manifest-path backend/Cargo.toml -p lumbarlabel-api -- --host 127.0.0.1 --port 8765 --data-root <data-dir> --log-level DEBUG` (or the debug/release binary directly) and read the logs; also check the logged chosen port. |
 | `401 unauthorized` / frontend can't call API | Desktop: frontend must fetch `get_api_config` and send `X-LumbarLabel-Token` (or `?token=`) on every `/api/*` request except `/api/health`; ensure the sidecar/installer were rebuilt after backend changes. Browser mode (`run-web`) has no client token input: leave `LUMBARLABEL_API_TOKEN` unset for the browser UI. To test a token-protected backend directly, pass `X-LumbarLabel-Token` with curl/scripts. |
 | Port `8765` already in use | Expected if another app/dev server owns it: the launcher probes and picks `8766+` or an ephemeral port, and the frontend uses the returned `api_base`. Nothing to fix; check logs for the chosen port. |
 | Wrong data root in app | The app always launches its own sidecar (no reuse); check `LUMBARLABEL_DATA_ROOT`, the path shown in Settings, and restart. |
 | Vite dev server port mismatch | `devUrl` is fixed at `http://localhost:5173` (`strictPort: true`); `run-web.ps1 -Dev -Port <n>` passes the API port to Vite via `LUMBARLABEL_API_PORT`. Avoid running two dev servers. |
-| `scripts/build_rust_binaries.*` fails: `cargo not found` | Install Rust stable from https://rustup.rs/ and reopen the terminal; run `cargo build --manifest-path rust/Cargo.toml --workspace` to verify the workspace. |
+| `scripts/build_rust_binaries.*` fails: `cargo not found` | Install Rust stable from https://rustup.rs/ and reopen the terminal; run `cargo build --manifest-path backend/Cargo.toml --workspace` to verify the workspace. |
 | PowerShell execution policy blocks scripts | `powershell -ExecutionPolicy Bypass -File .\scripts\build_rust_binaries.ps1` (or `Set-ExecutionPolicy -Scope Process Bypass`). |
 | `tauri.conf.json` icon errors | Ensure `src-tauri/icons/` contains `32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.png`, `icon.ico` (RGBA). |
 | Sidecar lingers / loopback port bound | Windows builds use a kill-on-close Job Object; POSIX builds signal the sidecar process group. For stale processes from older builds use `tasklist | findstr lumbarlabel-api` + `taskkill /PID <pid> /T /F` on Windows, or `pkill -f lumbarlabel-api` on POSIX. |

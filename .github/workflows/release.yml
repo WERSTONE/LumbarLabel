@@ -50,7 +50,7 @@ jobs:
               return str(json.loads(Path(path).read_text(encoding="utf-8"))["version"])
 
           versions = {
-              "rust/Cargo.toml": section_version("rust/Cargo.toml", "workspace.package"),
+              "backend/Cargo.toml": section_version("backend/Cargo.toml", "workspace.package"),
               "frontend/package.json": json_version("frontend/package.json"),
               "src-tauri/tauri.conf.json": json_version("src-tauri/tauri.conf.json"),
               "src-tauri/Cargo.toml": section_version("src-tauri/Cargo.toml", "package"),
@@ -101,7 +101,7 @@ jobs:
         with:
           workspaces: |
             src-tauri -> target
-            rust -> target
+            backend -> target
 
       - name: Install frontend dependencies
         run: npm ci --prefix frontend
@@ -124,22 +124,22 @@ jobs:
             librsvg2-dev
 
       - name: Build Rust API and MCP binaries
-        run: cargo build --release --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp
+        run: cargo build --release --manifest-path backend/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp
 
       - name: Copy Rust binaries to Tauri resources (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path src-tauri/bin | Out-Null
-          Copy-Item rust/target/release/lumbarlabel-api.exe src-tauri/bin/lumbarlabel-api.exe -Force
-          Copy-Item rust/target/release/lumbarlabel-mcp.exe src-tauri/bin/lumbarlabel-mcp.exe -Force
+          Copy-Item backend/target/release/lumbarlabel-api.exe src-tauri/bin/lumbarlabel-api.exe -Force
+          Copy-Item backend/target/release/lumbarlabel-mcp.exe src-tauri/bin/lumbarlabel-mcp.exe -Force
 
       - name: Copy Rust binaries to Tauri resources (Linux)
         if: runner.os == 'Linux'
         run: |
           mkdir -p src-tauri/bin
-          cp rust/target/release/lumbarlabel-api src-tauri/bin/lumbarlabel-api
-          cp rust/target/release/lumbarlabel-mcp src-tauri/bin/lumbarlabel-mcp
+          cp backend/target/release/lumbarlabel-api src-tauri/bin/lumbarlabel-api
+          cp backend/target/release/lumbarlabel-mcp src-tauri/bin/lumbarlabel-mcp
           chmod +x src-tauri/bin/lumbarlabel-api src-tauri/bin/lumbarlabel-mcp
 
       - name: Build app (Windows)

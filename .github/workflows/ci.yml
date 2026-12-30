@@ -18,11 +18,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "rust -> target"
+          workspaces: "backend -> target"
       - name: Cargo check
-        run: cargo check --manifest-path rust/Cargo.toml --workspace
+        run: cargo check --manifest-path backend/Cargo.toml --workspace
       - name: Cargo test
-        run: cargo test --manifest-path rust/Cargo.toml --workspace
+        run: cargo test --manifest-path backend/Cargo.toml --workspace
 
   frontend:
     runs-on: ubuntu-latest

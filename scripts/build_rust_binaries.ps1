@@ -8,14 +8,14 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
 }
 
 Write-Host "[build-rust-binaries] Building release Rust API and MCP binaries..."
-& cargo build --release --manifest-path (Join-Path $root "rust\Cargo.toml") -p lumbarlabel-api -p lumbarlabel-mcp
+& cargo build --release --manifest-path (Join-Path $root "backend\Cargo.toml") -p lumbarlabel-api -p lumbarlabel-mcp
 if ($LASTEXITCODE -ne 0) {
     throw "cargo build failed with exit code $LASTEXITCODE"
 }
 
 $outDir = Join-Path $root "src-tauri\bin"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-$releaseDir = Join-Path $root "rust\target\release"
+$releaseDir = Join-Path $root "backend\target\release"
 foreach ($name in @("lumbarlabel-api", "lumbarlabel-mcp")) {
     $src = Join-Path $releaseDir "$name.exe"
     if (-not (Test-Path $src)) { $src = Join-Path $releaseDir $name }

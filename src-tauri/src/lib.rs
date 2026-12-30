@@ -229,7 +229,7 @@ struct SidecarState {
 enum Sidecar {
     /// Standalone executable (explicit env path or bundled Tauri resource).
     Bundled { exe: PathBuf },
-    /// Development fallback: Rust API binary under `rust/target/{debug,release}`.
+    /// Development fallback: Rust API binary under `backend/target/{debug,release}`.
     Development { exe: PathBuf },
 }
 
@@ -279,11 +279,11 @@ fn api_healthy(port: u16, timeout: Duration) -> bool {
 }
 
 fn is_repo_root(dir: &Path) -> bool {
-    dir.join("rust").join("Cargo.toml").is_file()
+    dir.join("backend").join("Cargo.toml").is_file()
         && (dir.join("src-tauri").is_dir() || dir.join("frontend").is_dir())
 }
 
-/// Locate the repository root containing `rust/Cargo.toml` and `src-tauri` or
+/// Locate the repository root containing `backend/Cargo.toml` and `src-tauri` or
 /// `frontend` (dev fallback only).
 /// Order: LUMBARLABEL_REPO_ROOT, ancestors of the current exe, ancestors of cwd.
 fn resolve_repo_root() -> Option<PathBuf> {
@@ -319,9 +319,9 @@ fn resolve_repo_root() -> Option<PathBuf> {
 }
 
 /// Locate the development Rust API binary in the repository checkout.
-/// Order: `rust/target/debug`, then `rust/target/release`.
+/// Order: `backend/target/debug`, then `backend/target/release`.
 fn resolve_dev_sidecar(repo_root: &Path) -> Option<PathBuf> {
-    let target_dir = repo_root.join("rust").join("target");
+    let target_dir = repo_root.join("backend").join("target");
     for profile in ["debug", "release"] {
         for name in sidecar_file_names() {
             let candidate = target_dir.join(profile).join(name);
@@ -444,8 +444,8 @@ fn find_bundled_sidecar(resource_dir: Option<&Path>) -> Option<PathBuf> {
 /// Sidecar resolution order:
 /// 1. `LUMBARLABEL_API_SIDECAR` explicit executable path;
 /// 2. bundled resource executable next to the app binary / in resource_dir;
-/// 3. dev fallback: Rust API binary in the repo checkout (`rust/target/debug`
-///    preferred, then `rust/target/release`).
+/// 3. dev fallback: Rust API binary in the repo checkout (`backend/target/debug`
+///    preferred, then `backend/target/release`).
 fn resolve_sidecar(resource_dir: Option<&Path>) -> Option<Sidecar> {
     if let Some(value) = env::var_os(SIDECAR_ENV) {
         if !value.is_empty() {
@@ -534,7 +534,7 @@ fn launch_sidecar(
     let data_root = resolve_data_root();
     let Some(sidecar) = resolve_sidecar(resource_dir) else {
         eprintln!(
-            "[lumbarlabel] no API sidecar found (set LUMBARLABEL_API_SIDECAR, bundle lumbarlabel-api, or run `cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-api` in the repo checkout); API not started"
+            "[lumbarlabel] no API sidecar found (set LUMBARLABEL_API_SIDECAR, bundle lumbarlabel-api, or run `cargo build --manifest-path backend/Cargo.toml -p lumbarlabel-api` in the repo checkout); API not started"
         );
         return None;
     };

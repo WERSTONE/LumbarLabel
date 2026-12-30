@@ -11,7 +11,7 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 echo "[build-rust-binaries] Building release Rust API and MCP binaries..."
-cargo build --release --manifest-path "$ROOT/rust/Cargo.toml" -p lumbarlabel-api -p lumbarlabel-mcp || {
+cargo build --release --manifest-path "$ROOT/backend/Cargo.toml" -p lumbarlabel-api -p lumbarlabel-mcp || {
   echo "cargo build failed." >&2
   exit 1
 }
@@ -19,12 +19,12 @@ cargo build --release --manifest-path "$ROOT/rust/Cargo.toml" -p lumbarlabel-api
 OUT_DIR="$ROOT/src-tauri/bin"
 mkdir -p "$OUT_DIR"
 for name in lumbarlabel-api lumbarlabel-mcp; do
-  if [ -f "$ROOT/rust/target/release/$name" ]; then
-    src="$ROOT/rust/target/release/$name"
-  elif [ -f "$ROOT/rust/target/release/$name.exe" ]; then
-    src="$ROOT/rust/target/release/$name.exe"
+  if [ -f "$ROOT/backend/target/release/$name" ]; then
+    src="$ROOT/backend/target/release/$name"
+  elif [ -f "$ROOT/backend/target/release/$name.exe" ]; then
+    src="$ROOT/backend/target/release/$name.exe"
   else
-    echo "Built binary not found for $name under rust/target/release" >&2
+    echo "Built binary not found for $name under backend/target/release" >&2
     exit 1
   fi
   dest="$OUT_DIR/$(basename "$src")"

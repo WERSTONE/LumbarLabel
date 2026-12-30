@@ -29,16 +29,16 @@ if ! command -v cargo >/dev/null 2>&1; then
   exit 1
 fi
 echo "[run-tauri] Building Rust API and MCP binaries (cargo build)..."
-if ! cargo build --manifest-path "$ROOT/rust/Cargo.toml" -p lumbarlabel-api -p lumbarlabel-mcp; then
-  echo "cargo build failed. Run: cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp" >&2
+if ! cargo build --manifest-path "$ROOT/backend/Cargo.toml" -p lumbarlabel-api -p lumbarlabel-mcp; then
+  echo "cargo build failed. Run: cargo build --manifest-path backend/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp" >&2
   exit 1
 fi
-API_EXE="$ROOT/rust/target/debug/lumbarlabel-api"
-if [ ! -x "$API_EXE" ] && [ -x "$ROOT/rust/target/debug/lumbarlabel-api.exe" ]; then
-  API_EXE="$ROOT/rust/target/debug/lumbarlabel-api.exe"
+API_EXE="$ROOT/backend/target/debug/lumbarlabel-api"
+if [ ! -x "$API_EXE" ] && [ -x "$ROOT/backend/target/debug/lumbarlabel-api.exe" ]; then
+  API_EXE="$ROOT/backend/target/debug/lumbarlabel-api.exe"
 fi
 if [ ! -x "$API_EXE" ]; then
-  echo "Rust API binary not found after build under rust/target/debug. Run: cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-api" >&2
+  echo "Rust API binary not found after build under backend/target/debug. Run: cargo build --manifest-path backend/Cargo.toml -p lumbarlabel-api" >&2
   exit 1
 fi
 export LUMBARLABEL_REPO_ROOT="$ROOT"

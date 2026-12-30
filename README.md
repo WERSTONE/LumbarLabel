@@ -57,16 +57,16 @@ LumbarLabel 把模板化椎体标注、人工确认与复核、盲标重复性�
 
 ## 开发与测试
 
-需要 Rust stable 与 Node.js 20+；桌面开发还需要 VS Build Tools 2022（Windows）或 Linux 系统依赖。后端为 Rust workspace（`rust/Cargo.toml`）：
+需要 Rust stable 与 Node.js 20+；桌面开发还需要 VS Build Tools 2022（Windows）或 Linux 系统依赖。后端为 Rust workspace（`backend/Cargo.toml`）：
 
-- `rust/crates/lumbarlabel-core` — 几何、存储、导出、QC、跟踪、AI 助手与 MCP 操作
-- `rust/crates/lumbarlabel-api` — 本地 HTTP API sidecar（`lumbarlabel-api`）
-- `rust/crates/lumbarlabel-mcp` — 独立 MCP stdio server（`lumbarlabel-mcp`）
+- `backend/crates/lumbarlabel-core` — 几何、存储、导出、QC、跟踪、AI 助手与 MCP 操作
+- `backend/crates/lumbarlabel-api` — 本地 HTTP API sidecar（`lumbarlabel-api`）
+- `backend/crates/lumbarlabel-mcp` — 独立 MCP stdio server（`lumbarlabel-mcp`）
 - `src-tauri/` — Tauri v2 桌面外壳，启动并守护本机 API sidecar
 
 ```powershell
 # Windows PowerShell
-cargo test --manifest-path rust/Cargo.toml --workspace
+cargo test --manifest-path backend/Cargo.toml --workspace
 npm --prefix frontend install
 npm --prefix frontend run test
 npm --prefix frontend run build
@@ -77,7 +77,7 @@ npm --prefix frontend run build
 
 ```bash
 # Linux
-cargo test --manifest-path rust/Cargo.toml --workspace
+cargo test --manifest-path backend/Cargo.toml --workspace
 npm --prefix frontend install
 npm --prefix frontend run test
 npm --prefix frontend run build
@@ -86,7 +86,7 @@ npm --prefix frontend run build
 ./run-tauri.sh     # 桌面开发模式（自动构建 Rust API/MCP）
 ```
 
-`run-web` 使用 `rust/target/debug/lumbarlabel-api(.exe)`；`run-tauri` 会先执行 `cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp`，再通过 `LUMBARLABEL_API_SIDECAR` 指向 debug API 二进制启动桌面壳。
+`run-web` 使用 `backend/target/debug/lumbarlabel-api(.exe)`；`run-tauri` 会先执行 `cargo build --manifest-path backend/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp`，再通过 `LUMBARLABEL_API_SIDECAR` 指向 debug API 二进制启动桌面壳。
 
 ### 本地打包
 
@@ -106,7 +106,7 @@ cd src-tauri
 ../frontend/node_modules/.bin/tauri build --bundles deb,appimage
 ```
 
-`build_rust_binaries` 脚本等价于执行 `cargo build --release --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp` 并将产物复制到 `src-tauri/bin`（Linux 同时 `chmod +x`）。
+`build_rust_binaries` 脚本等价于执行 `cargo build --release --manifest-path backend/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp` 并将产物复制到 `src-tauri/bin`（Linux 同时 `chmod +x`）。
 
 ## 文档
 

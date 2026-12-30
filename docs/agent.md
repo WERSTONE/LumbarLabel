@@ -1,6 +1,6 @@
 # LumbarLabel AI 助手（Agent）
 
-AI 助手是可选的、任务型、**只生成草稿**的视觉标注助手。它复用 Rust core（`rust/crates/lumbarlabel-core` 的 `mcp_ops` 模块）的核心能力，在桌面端直接运行，不需要外部 MCP 客户端；外部 MCP 服务器（`lumbarlabel-mcp`）仍保留给高级用户。
+AI 助手是可选的、任务型、**只生成草稿**的视觉标注助手。它复用 Rust core（`backend/crates/lumbarlabel-core` 的 `mcp_ops` 模块）的核心能力，在桌面端直接运行，不需要外部 MCP 客户端；外部 MCP 服务器（`lumbarlabel-mcp`）仍保留给高级用户。
 
 ## 定位与安全边界
 

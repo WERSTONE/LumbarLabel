@@ -3,11 +3,11 @@
 ## Topology
 
 ```text
-frontend/ (React 19 + TS + Vite) --HTTP /api--> rust/crates/lumbarlabel-api/ (Rust HTTP sidecar)
+frontend/ (React 19 + TS + Vite) --HTTP /api--> backend/crates/lumbarlabel-api/ (Rust HTTP sidecar)
                                                      │ reuses core, short-lived Session
                                                      ▼
-rust/crates/lumbarlabel-core/ (geometry, models, store, session, imaging, export, qc, tracking, mcp_ops, agent modules)
-rust/crates/lumbarlabel-mcp/ (standalone stdio MCP server over core)
+backend/crates/lumbarlabel-core/ (geometry, models, store, session, imaging, export, qc, tracking, mcp_ops, agent modules)
+backend/crates/lumbarlabel-mcp/ (standalone stdio MCP server over core)
 src-tauri/ (Tauri v2 shell: serves frontend/dist, spawns/cleans sidecar)
 ```
 
@@ -32,11 +32,11 @@ contract below stays unchanged.
 ## Sidecar CLI and static serving
 
 ```text
-rust/target/release/lumbarlabel-api(.exe) --host 127.0.0.1 --port 8765 --data-root <dir> [--static frontend/dist] [--log-level INFO]
+backend/target/release/lumbarlabel-api(.exe) --host 127.0.0.1 --port 8765 --data-root <dir> [--static frontend/dist] [--log-level INFO]
 ```
 
-For development, build/run `rust/target/debug/lumbarlabel-api(.exe)` (or
-`cargo run --manifest-path rust/Cargo.toml -p lumbarlabel-api -- ...`). With `--static`, the server
+For development, build/run `backend/target/debug/lumbarlabel-api(.exe)` (or
+`cargo run --manifest-path backend/Cargo.toml -p lumbarlabel-api -- ...`). With `--static`, the server
 serves `frontend/dist` and SPA fallback at `/`. Data root lookup for the Rust API and Tauri shell is
 `LUMBARLABEL_DATA_ROOT` first; otherwise the directory selected in Settings (persisted in
 `~/.lumbarlabel/settings.json`); otherwise `~/Documents/LumbarLabel` on both Windows and Linux.

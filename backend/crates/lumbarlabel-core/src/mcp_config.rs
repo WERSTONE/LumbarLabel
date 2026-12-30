@@ -424,11 +424,11 @@ pub fn build_mcp_config_with_options(
                 }
             };
             let dev_candidates = [
-                repo.join("rust")
+                repo.join("backend")
                     .join("target")
                     .join("debug")
                     .join(mcp_binary_name()),
-                repo.join("rust")
+                repo.join("backend")
                     .join("target")
                     .join("release")
                     .join(mcp_binary_name()),
@@ -444,7 +444,7 @@ pub fn build_mcp_config_with_options(
                 None => {
                     let fallback = resolve_path(&dev_candidates[0]);
                     warnings.push(
-                        "未找到 lumbarlabel-mcp 二进制，请运行 cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-mcp".to_string(),
+                        "未找到 lumbarlabel-mcp 二进制，请运行 cargo build --manifest-path backend/Cargo.toml -p lumbarlabel-mcp".to_string(),
                     );
                     (path_string(&fallback), Vec::new(), "dev", base_env)
                 }
@@ -529,10 +529,10 @@ mod tests {
 
     fn make_repo(base: &Path, with_mcp_binary: bool) -> PathBuf {
         let repo = base.join("repo");
-        fs::create_dir_all(repo.join("rust").join("target").join("debug")).unwrap();
+        fs::create_dir_all(repo.join("backend").join("target").join("debug")).unwrap();
         if with_mcp_binary {
             let binary = repo
-                .join("rust")
+                .join("backend")
                 .join("target")
                 .join("debug")
                 .join(sibling_mcp_name());
@@ -544,7 +544,7 @@ mod tests {
     fn dev_mcp_path(repo: &Path) -> PathBuf {
         resolve_path(
             &repo
-                .join("rust")
+                .join("backend")
                 .join("target")
                 .join("debug")
                 .join(sibling_mcp_name()),

@@ -62,18 +62,18 @@ function Ensure-Cargo {
 function Build-RustApi {
     $cargo = Ensure-Cargo
     Write-Host "[run-web] Building Rust API and MCP server (cargo build -p lumbarlabel-api -p lumbarlabel-mcp)..."
-    & $cargo build --manifest-path (Join-Path $root "rust\Cargo.toml") -p lumbarlabel-api -p lumbarlabel-mcp
+    & $cargo build --manifest-path (Join-Path $root "backend\Cargo.toml") -p lumbarlabel-api -p lumbarlabel-mcp
     if ($LASTEXITCODE -ne 0) {
-        throw "cargo build failed with exit code $LASTEXITCODE. Run: cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp"
+        throw "cargo build failed with exit code $LASTEXITCODE. Run: cargo build --manifest-path backend/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp"
     }
     $candidates = @(
-        (Join-Path $root "rust\target\debug\lumbarlabel-api.exe"),
-        (Join-Path $root "rust\target\debug\lumbarlabel-api")
+        (Join-Path $root "backend\target\debug\lumbarlabel-api.exe"),
+        (Join-Path $root "backend\target\debug\lumbarlabel-api")
     )
     foreach ($candidate in $candidates) {
         if (Test-Path $candidate) { return $candidate }
     }
-    throw "Rust API binary not found after build under rust\target\debug."
+    throw "Rust API binary not found after build under backend\target\debug."
 }
 
 function Resolve-DataRoot {

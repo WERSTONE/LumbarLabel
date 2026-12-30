@@ -15,7 +15,7 @@ frontend/.vite/
 src-tauri/target/
 src-tauri/gen/
 src-tauri/bin/
-rust/target/
+backend/target/
 *.tsbuildinfo
 
 # packaging metadata

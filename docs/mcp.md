@@ -9,27 +9,27 @@
 在桌面应用“设置 → MCP 服务”中点击“配置向导”，选择 Claude Desktop / Cursor / VS Code / 通用 JSON：
 
 - 可直接复制或下载对应客户端的 JSON 配置；仅写入 `LUMBARLABEL_DATA_ROOT` 与可选 `LUMBARLABEL_CONFIG_DIR`，不包含任何 API Key 或 token。客户端重启/重新加载后生效。
-- MCP server 为 Rust 独立二进制 `lumbarlabel-mcp(.exe)`，源码位于 `rust/crates/lumbarlabel-mcp`。桌面安装包会携带与 API sidecar 同目录的该程序；从仓库直接运行 debug API 时，也会识别同目录的 `rust/target/debug/lumbarlabel-mcp(.exe)`。若找不到该二进制，请先用 Cargo 构建（见下），或使用 `LUMBARLABEL_MCP_COMMAND`。
+- MCP server 为 Rust 独立二进制 `lumbarlabel-mcp(.exe)`，源码位于 `backend/crates/lumbarlabel-mcp`。桌面安装包会携带与 API sidecar 同目录的该程序；从仓库直接运行 debug API 时，也会识别同目录的 `backend/target/debug/lumbarlabel-mcp(.exe)`。若找不到该二进制，请先用 Cargo 构建（见下），或使用 `LUMBARLABEL_MCP_COMMAND`。
 - 可用环境变量 `LUMBARLABEL_MCP_COMMAND` 显式指定自定义 MCP 启动命令。
 
 ### 开发模式手动启动
 
 ```powershell
-cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-mcp
+cargo build --manifest-path backend/Cargo.toml -p lumbarlabel-mcp
 $env:LUMBARLABEL_DATA_ROOT = "D:\path\to\data"
-.\rust\target\debug\lumbarlabel-mcp.exe --stdio --data-root $env:LUMBARLABEL_DATA_ROOT
+.\backend\target\debug\lumbarlabel-mcp.exe --stdio --data-root $env:LUMBARLABEL_DATA_ROOT
 ```
 
 MCP 二进制支持 `--stdio` 与 `--data-root <PATH>`，并识别 `LUMBARLABEL_DATA_ROOT` / `LUMBARLABEL_CONFIG_DIR` 环境变量。也可以直接运行：
 
 ```bash
-cargo run --manifest-path rust/Cargo.toml -p lumbarlabel-mcp -- --stdio --data-root "$LUMBARLABEL_DATA_ROOT"
+cargo run --manifest-path backend/Cargo.toml -p lumbarlabel-mcp -- --stdio --data-root "$LUMBARLABEL_DATA_ROOT"
 ```
 
 打包独立 MCP server 使用与 API sidecar 相同的 Rust 构建流程：
 
 ```powershell
-cargo build --release --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp
+cargo build --release --manifest-path backend/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp
 .\scripts\build_rust_binaries.ps1   # 构建 release 二进制并复制到 src-tauri/bin/lumbarlabel-mcp(.exe)
 ```
 
@@ -41,7 +41,7 @@ Tauri 资源会随安装包携带 `src-tauri/bin/lumbarlabel-mcp(.exe)`，无需
 {
   "mcpServers": {
     "lumbarlabel": {
-      "command": "D:\\lumberlabel\\rust\\target\\debug\\lumbarlabel-mcp.exe",
+      "command": "D:\\lumberlabel\\backend\\target\\debug\\lumbarlabel-mcp.exe",
       "args": ["--stdio"],
       "env": {
         "LUMBARLABEL_DATA_ROOT": "D:\\lumber\\data\\raw"
