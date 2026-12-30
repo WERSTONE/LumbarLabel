@@ -65,6 +65,76 @@ def _frame_index(image: Path, fallback: int | None = None) -> str:
     return ""
 
 
+def _resolve_scope_frame(series, value: str) -> int:
+    raw = str(value)
+    if not raw:
+        raise ValueError("frame_start/frame_end must not be empty")
+    for index, image in enumerate(series.images):
+        if image.name == raw:
+            return index
+    base = Path(raw).name
+    if base != raw:
+        for index, image in enumerate(series.images):
+            if image.name == base:
+                return index
+    stem = Path(raw).stem
+    matches = [
+        index
+        for index, image in enumerate(series.images)
+        if image.stem == stem
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise ValueError(
+            f"ambiguous frame stem in series {series.name}: {raw!r}"
+        )
+    raise ValueError(f"frame not found in series {series.name}: {raw}")
+
+
+def _scope_series(
+    root: Path,
+    *,
+    series: str | None = None,
+    frame_start: str | None = None,
+    frame_end: str | None = None,
+):
+    """Resolve export scope into ``(series, images, start_idx, end_idx)``."""
+    entries = scan_subject(root)
+    if series is None:
+        if frame_start is not None or frame_end is not None:
+            raise ValueError(
+                "frame_start/frame_end require an explicit series"
+            )
+        return [
+            (entry, list(entry.images), 0, len(entry.images) - 1)
+            for entry in entries
+        ]
+    matched = [entry for entry in entries if entry.name == series]
+    if not matched:
+        available = ", ".join(entry.name for entry in entries) or "none"
+        raise ValueError(
+            f"series not found: {series}; available: {available}"
+        )
+    entry = matched[0]
+    images = list(entry.images)
+    start_index = (
+        _resolve_scope_frame(entry, frame_start)
+        if frame_start is not None
+        else 0
+    )
+    end_index = (
+        _resolve_scope_frame(entry, frame_end)
+        if frame_end is not None
+        else len(images) - 1
+    )
+    if start_index > end_index:
+        raise ValueError(
+            f"frame_start is after frame_end: {frame_start!r} > {frame_end!r}"
+        )
+    return [(entry, images[start_index : end_index + 1], start_index, end_index)]
+
+
 def _filter_frame(frame: FrameAnnotation, confirmed_only: bool) -> FrameAnnotation:
     """Return a frame copy restricted to confirmed records when requested."""
     if not confirmed_only:
@@ -87,13 +157,29 @@ def _filter_frame(frame: FrameAnnotation, confirmed_only: bool) -> FrameAnnotati
     )
 
 
-def _annotated_frames(root: Path, *, confirmed_only: bool = False):
+def _annotated_frames(
+    root: Path,
+    *,
+    confirmed_only: bool = False,
+    series: str | None = None,
+    frame_start: str | None = None,
+    frame_end: str | None = None,
+):
     store = SubjectStore(root)
-    for series in scan_subject(root):
-        for index, image in enumerate(series.images, start=1):
+    scoped = _scope_series(
+        root, series=series, frame_start=frame_start, frame_end=frame_end
+    )
+    for series_entry, images, start_index, _end_index in scoped:
+        for offset, image in enumerate(images):
             frame = _filter_frame(store.load_frame(image, 0, 0), confirmed_only)
             if frame.vertebrae or frame.missing:
-                yield store, series, image, frame, index
+                yield (
+                    store,
+                    series_entry,
+                    image,
+                    frame,
+                    start_index + offset + 1,
+                )
 
 
 def _measurement_row(
@@ -199,10 +285,19 @@ def _missing_row(
 
 
 def export_csv(
-    root: Path, out_dir: Path, *, confirmed_only: bool = False
+    root: Path,
+    out_dir: Path,
+    *,
+    confirmed_only: bool = False,
+    series: str | None = None,
+    frame_start: str | None = None,
+    frame_end: str | None = None,
 ) -> tuple[Path, int]:
     root = Path(root)
     out_dir = Path(out_dir)
+    _scope_series(
+        root, series=series, frame_start=frame_start, frame_end=frame_end
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "annotations.csv"
     subject = _subject_name(root)
@@ -210,8 +305,12 @@ def export_csv(
     with open(path, "w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
         writer.writeheader()
-        for _, series, image, frame, index in _annotated_frames(
-            root, confirmed_only=confirmed_only
+        for _, series_entry, image, frame, index in _annotated_frames(
+            root,
+            confirmed_only=confirmed_only,
+            series=series,
+            frame_start=frame_start,
+            frame_end=frame_end,
         ):
             for vertebra in VERTEBRAE:
                 measurement = frame.vertebrae.get(vertebra)
@@ -219,7 +318,7 @@ def export_csv(
                     writer.writerow(
                         _measurement_row(
                             subject,
-                            series.name,
+                            series_entry.name,
                             image,
                             frame,
                             vertebra,
@@ -234,7 +333,7 @@ def export_csv(
                     writer.writerow(
                         _missing_row(
                             subject,
-                            series.name,
+                            series_entry.name,
                             image,
                             frame,
                             vertebra,
@@ -258,8 +357,26 @@ def _axis_points(measurement: Measurement) -> list[list[float]]:
     ]
 
 
+def _labelme_filename(series_entry, image: Path) -> str:
+    stem_key = image.stem.casefold()
+    stem_count = sum(
+        1
+        for item in series_entry.images
+        if item.stem.casefold() == stem_key
+    )
+    if stem_count > 1:
+        return f"{image.name}.json"
+    return f"{image.stem}.json"
+
+
 def export_labelme(
-    root: Path, out_dir: Path, *, confirmed_only: bool = False
+    root: Path,
+    out_dir: Path,
+    *,
+    confirmed_only: bool = False,
+    series: str | None = None,
+    frame_start: str | None = None,
+    frame_end: str | None = None,
 ) -> tuple[Path, int]:
     """Polygon + direction-axis JSON for viewing/QC.
 
@@ -268,13 +385,20 @@ def export_labelme(
     table CSV is the authoritative export.
     """
     root = Path(root)
+    _scope_series(
+        root, series=series, frame_start=frame_start, frame_end=frame_end
+    )
     labelme_dir = Path(out_dir) / "labelme"
     labelme_dir.mkdir(parents=True, exist_ok=True)
     count = 0
-    for store, series, image, frame, _index in _annotated_frames(
-        root, confirmed_only=confirmed_only
+    for store, series_entry, image, frame, _index in _annotated_frames(
+        root,
+        confirmed_only=confirmed_only,
+        series=series,
+        frame_start=frame_start,
+        frame_end=frame_end,
     ):
-        series_dir = labelme_dir / re.sub(r'[<>:"/\\|?*]', "_", series.name)
+        series_dir = labelme_dir / re.sub(r'[<>:"/\\|?*]', "_", series_entry.name)
         series_dir.mkdir(parents=True, exist_ok=True)
         shapes = []
         flags = {}
@@ -363,7 +487,7 @@ def export_labelme(
                 "measurements": measurements_meta,
             },
         }
-        (series_dir / f"{image.stem}.json").write_text(
+        (series_dir / _labelme_filename(series_entry, image)).write_text(
             json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         count += 1
@@ -395,29 +519,47 @@ BRANCH_U_FIELDS = [
 
 
 def export_branch_csv(
-    root: Path, out_dir: Path, *, confirmed_only: bool = False
+    root: Path,
+    out_dir: Path,
+    *,
+    confirmed_only: bool = False,
+    series: str | None = None,
+    frame_start: str | None = None,
+    frame_end: str | None = None,
 ) -> tuple[Path, Path, int]:
     """Write branch definitions and per-frame u values (no recomputation downstream)."""
     root = Path(root)
     out_dir = Path(out_dir)
+    scoped = _scope_series(
+        root, series=series, frame_start=frame_start, frame_end=frame_end
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
     store = SubjectStore(root)
     metas = store.load_series_meta()
     branch_rows = []
     u_rows = []
-    for series in scan_subject(root):
-        meta = metas.get(series.name)
+    for series_entry, _scoped_images, scope_start, scope_end in scoped:
+        meta = metas.get(series_entry.name)
         if meta is None or not meta.branches:
             continue
         frames = {
             image.stem: _filter_frame(store.load_frame(image, 0, 0), confirmed_only)
-            for image in series.images
+            for image in series_entry.images
         }
-        order = {image.stem: index for index, image in enumerate(series.images)}
+        order = {
+            image.stem: index for index, image in enumerate(series_entry.images)
+        }
         for branch in meta.branches:
             start_index = order.get(branch.start)
             end_index = order.get(branch.end)
             if start_index is None or end_index is None:
+                continue
+            low, high = (
+                (start_index, end_index)
+                if start_index <= end_index
+                else (end_index, start_index)
+            )
+            if low < scope_start or high > scope_end:
                 continue
             if end_index < start_index:
                 start_index, end_index = end_index, start_index
@@ -434,7 +576,7 @@ def export_branch_csv(
                 branch_status = "ok"
             branch_rows.append(
                 {
-                    "series": series.name,
+                    "series": series_entry.name,
                     "action": branch.action,
                     "phase": branch.phase,
                     "start": branch.start,
@@ -445,13 +587,13 @@ def export_branch_csv(
                     "status": branch_status,
                 }
             )
-            for image in series.images[start_index:end_index + 1]:
+            for image in series_entry.images[start_index:end_index + 1]:
                 frame = frames[image.stem]
                 alpha = alpha_for_frame(frame)
                 u = branch_u(alpha, alpha_start, alpha_end)
                 u_rows.append(
                     {
-                        "series": series.name,
+                        "series": series_entry.name,
                         "frame": image.stem,
                         "branch_action": branch.action,
                         "branch_phase": branch.phase,
@@ -481,7 +623,13 @@ def _export_summary_stats(
     confirmed_only: bool,
     branch_path: Path,
     branch_u_path: Path,
+    series: str | None = None,
+    frame_start: str | None = None,
+    frame_end: str | None = None,
 ) -> dict:
+    scoped = _scope_series(
+        root, series=series, frame_start=frame_start, frame_end=frame_end
+    )
     store = SubjectStore(root)
     frame_counts = {
         "total": 0,
@@ -503,8 +651,8 @@ def _export_summary_stats(
         "draft": 0,
         "ai_drafts": 0,
     }
-    for series in scan_subject(root):
-        for image in series.images:
+    for _series_entry, scoped_images, _scope_start, _scope_end in scoped:
+        for image in scoped_images:
             frame_counts["total"] += 1
             frame = _filter_frame(
                 store.load_frame(image, 0, 0), confirmed_only
@@ -556,22 +704,51 @@ def _export_summary_stats(
 
 
 def export_all(
-    root: Path, out_dir: Path, *, confirmed_only: bool = False
+    root: Path,
+    out_dir: Path,
+    *,
+    confirmed_only: bool = False,
+    series: str | None = None,
+    frame_start: str | None = None,
+    frame_end: str | None = None,
 ) -> dict:
     root = Path(root)
     out_dir = Path(out_dir)
-    csv_path, rows = export_csv(root, out_dir, confirmed_only=confirmed_only)
+    _scope_series(
+        root, series=series, frame_start=frame_start, frame_end=frame_end
+    )
+    csv_path, rows = export_csv(
+        root,
+        out_dir,
+        confirmed_only=confirmed_only,
+        series=series,
+        frame_start=frame_start,
+        frame_end=frame_end,
+    )
     labelme_dir, images = export_labelme(
-        root, out_dir, confirmed_only=confirmed_only
+        root,
+        out_dir,
+        confirmed_only=confirmed_only,
+        series=series,
+        frame_start=frame_start,
+        frame_end=frame_end,
     )
     branch_path, u_path, branch_rows = export_branch_csv(
-        root, out_dir, confirmed_only=confirmed_only
+        root,
+        out_dir,
+        confirmed_only=confirmed_only,
+        series=series,
+        frame_start=frame_start,
+        frame_end=frame_end,
     )
     summary = _export_summary_stats(
         root,
         confirmed_only=confirmed_only,
         branch_path=branch_path,
         branch_u_path=u_path,
+        series=series,
+        frame_start=frame_start,
+        frame_end=frame_end,
     )
     summary_path = out_dir / "summary.json"
     summary_path.write_text(

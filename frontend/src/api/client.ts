@@ -22,21 +22,29 @@ import type {
   CarryResponse,
   ConfirmRequest,
   ContextResponse,
+  CurvesResponse,
   DataRootResponse,
   DataRootScanResponse,
   DeleteRequest,
   ExportFormat,
+  ExportHistoryResponse,
+  ExportScope,
   ExportSummary,
   FramesResponse,
   GuidanceResponse,
   HealthResponse,
+  HistoryLogResponse,
   HistoryMutationResponse,
   HistoryResponse,
   ImageRequest,
+  McpClientKind,
+  McpConfigResponse,
   MissingClearRequest,
   MissingRequest,
   QCQuery,
   QCResponse,
+  QCSettingsResponse,
+  QCThresholds,
   RepeatAggregateResponse,
   RepeatCompareRequest,
   RepeatCompareResponse,
@@ -54,6 +62,12 @@ import type {
   TemplateDeleteRequest,
   TemplateImportRequest,
   TemplateImportResponse,
+  TemplateLibraryDeleteResponse,
+  TemplateLibraryImportRequest,
+  TemplateLibraryImportResponse,
+  TemplateLibraryResponse,
+  TemplateLibrarySaveRequest,
+  TemplateLibrarySaveResponse,
   TemplateListResponse,
   TemplateSelectRequest,
   TemplatesResponse,
@@ -63,6 +77,7 @@ import type {
 
 const TOKEN_HEADER = 'X-LumbarLabel-Token';
 const API_CONFIG_TIMEOUT_MS = 3000;
+const REQUEST_TIMEOUT_MS = 20000;
 
 export interface ApiConfigResponse {
   api_base: string;
@@ -317,16 +332,34 @@ function withAuthHeader(init?: RequestInit): RequestInit | undefined {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
   const requestInit = init ? withAuthHeader(init) : withAuthHeader(undefined);
+  const controller =
+    typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer =
+    controller !== null
+      ? window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+      : null;
+  const timedInit = controller
+    ? { ...requestInit, signal: controller.signal }
+    : requestInit;
   let response: Response;
   try {
-    response = await fetch(url, requestInit);
+    response = await fetch(url, timedInit);
   } catch (error) {
+    if (controller?.signal.aborted) {
+      throw new ApiError(
+        0,
+        '请求本地 API 超时，请确认服务是否响应后重试。',
+        `timeout after ${REQUEST_TIMEOUT_MS}ms: ${url}`,
+      );
+    }
     const detail = error instanceof Error ? error.message : String(error);
     throw new ApiError(
       0,
       '无法连接本地 API 服务，请确认服务已启动（127.0.0.1:8765）。',
       detail,
     );
+  } finally {
+    if (timer !== null) window.clearTimeout(timer);
   }
   if (!response.ok) throw await parseError(response);
   if (response.status === 204) return undefined as T;
@@ -439,6 +472,37 @@ export function fetchSubjectTemplates(subject: string): Promise<TemplateListResp
   );
 }
 
+export function fetchTemplateLibrary(): Promise<TemplateLibraryResponse> {
+  return request<TemplateLibraryResponse>('/template-library');
+}
+
+export function saveTemplateLibrary(
+  body: TemplateLibrarySaveRequest,
+): Promise<TemplateLibrarySaveResponse> {
+  return request<TemplateLibrarySaveResponse>(
+    '/template-library/save',
+    jsonInit('POST', body),
+  );
+}
+
+export function importTemplateLibrary(
+  body: TemplateLibraryImportRequest,
+): Promise<TemplateLibraryImportResponse> {
+  return request<TemplateLibraryImportResponse>(
+    '/template-library/import',
+    jsonInit('POST', body),
+  );
+}
+
+export function deleteTemplateLibraryEntry(
+  id: string,
+): Promise<TemplateLibraryDeleteResponse> {
+  return request<TemplateLibraryDeleteResponse>(
+    '/template-library/delete',
+    jsonInit('POST', { id }),
+  );
+}
+
 export function importTemplates(body: TemplateImportRequest): Promise<TemplateImportResponse> {
   return request<TemplateImportResponse>(
     '/templates/import',
@@ -491,6 +555,60 @@ export function fetchQc(params: QCQuery): Promise<QCResponse> {
   return request<QCResponse>(`/qc?${search.toString()}`);
 }
 
+export function fetchCurves(params: {
+  subject: string;
+  series: string;
+  repeat?: string;
+}): Promise<CurvesResponse> {
+  const search = new URLSearchParams({
+    subject: params.subject,
+    series: params.series,
+  });
+  if (params.repeat) search.set('repeat', params.repeat);
+  return request<CurvesResponse>(`/analytics/curves?${search.toString()}`);
+}
+
+export function fetchQcSettings(subject: string): Promise<QCSettingsResponse> {
+  return request<QCSettingsResponse>(
+    `/qc/settings?${new URLSearchParams({ subject }).toString()}`,
+  );
+}
+
+export function updateQcSettings(body: {
+  subject: string;
+  thresholds: Partial<QCThresholds>;
+}): Promise<QCSettingsResponse> {
+  return request<QCSettingsResponse>('/qc/settings', jsonInit('POST', body));
+}
+
+export function ignoreQcIssue(body: {
+  subject: string;
+  series: string;
+  frame: string;
+  vertebra: string;
+  kind: string;
+  note?: string;
+}): Promise<QCSettingsResponse> {
+  return request<QCSettingsResponse>('/qc/ignore', jsonInit('POST', body));
+}
+
+export function clearIgnoredQcIssues(body: { subject: string }): Promise<QCSettingsResponse> {
+  return request<QCSettingsResponse>('/qc/ignore/clear', jsonInit('POST', body));
+}
+
+export function fetchHistoryLog(subject: string): Promise<HistoryLogResponse> {
+  return request<HistoryLogResponse>(
+    `/history/log?${new URLSearchParams({ subject }).toString()}`,
+  );
+}
+
+export function jumpHistory(subject: string, position: number): Promise<HistoryMutationResponse> {
+  return request<HistoryMutationResponse>(
+    '/history/jump',
+    jsonInit('POST', { subject, position }),
+  );
+}
+
 export function fetchReviewQueue(params: ReviewQueueQuery): Promise<ReviewQueueResponse> {
   const search = new URLSearchParams();
   if (params.subject) search.set('subject', params.subject);
@@ -540,9 +658,24 @@ export function fetchGuidanceSuggestion(body: {
   return request<GuidanceResponse>('/guidance/suggest', jsonInit('POST', body));
 }
 
-export function fetchExportSummary(subject: string): Promise<ExportSummary> {
+export function fetchExportSummary(
+  subject: string,
+  scope?: ExportScope,
+): Promise<ExportSummary> {
   const search = new URLSearchParams({ subject });
+  if (scope?.series) search.set('series', scope.series);
+  if (scope?.frame_start) search.set('frame_start', scope.frame_start);
+  if (scope?.frame_end) search.set('frame_end', scope.frame_end);
   return request<ExportSummary>(`/export/summary?${search.toString()}`);
+}
+
+export function fetchExportHistory(
+  subject?: string,
+  limit = 20,
+): Promise<ExportHistoryResponse> {
+  const search = new URLSearchParams({ limit: String(limit) });
+  if (subject) search.set('subject', subject);
+  return request<ExportHistoryResponse>(`/export/history?${search.toString()}`);
 }
 
 export function fetchRepeatAggregate(subject: string): Promise<RepeatAggregateResponse> {
@@ -571,6 +704,7 @@ export function exportUrl(
   subject: string,
   format: ExportFormat,
   confirmedOnly = false,
+  scope?: ExportScope,
 ): string {
   if (format === 'qc_report') {
     return apiUrl('/export/qc-report', { subject });
@@ -579,6 +713,9 @@ export function exportUrl(
     subject,
     format,
     confirmed_only: confirmedOnly ? 1 : undefined,
+    series: scope?.series,
+    frame_start: scope?.frame_start,
+    frame_end: scope?.frame_end,
   });
 }
 
@@ -636,12 +773,16 @@ export async function downloadExport(
   subject: string,
   format: ExportFormat,
   confirmedOnly = false,
+  scope?: ExportScope,
 ): Promise<{ blob: Blob; filename: string }> {
   if (format === 'qc_report') return downloadQcReport(subject);
   const exportParams = {
     subject,
     format,
     confirmed_only: confirmedOnly ? 1 : undefined,
+    series: scope?.series,
+    frame_start: scope?.frame_start,
+    frame_end: scope?.frame_end,
   };
   const headerUrl = buildApiUrl('/export', exportParams, false);
   const fetchExport = async (url: string, init?: RequestInit): Promise<Response> => {
@@ -661,7 +802,7 @@ export async function downloadExport(
     // Some environments/proxies strip custom headers; the API also accepts
     // the token as a query parameter for download links.
     response = await fetchExport(
-      exportUrl(subject, format, confirmedOnly),
+      exportUrl(subject, format, confirmedOnly, scope),
       withAuthHeader(undefined),
     );
   }
@@ -778,6 +919,12 @@ export function retryAgentJob(jobId: string): Promise<AgentJobSnapshot> {
   return request<AgentJobSnapshot>(
     `/agent/jobs/${encodeURIComponent(jobId)}/retry`,
     jsonInit('POST', {}),
+  );
+}
+
+export function fetchMcpConfig(client: McpClientKind): Promise<McpConfigResponse> {
+  return request<McpConfigResponse>(
+    `/mcp/config?${new URLSearchParams({ client }).toString()}`,
   );
 }
 

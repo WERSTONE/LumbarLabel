@@ -187,3 +187,13 @@
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.28);
 }
 
+/* Extra analytics/history actions compete with the centered context at 1024px. */
+@media (max-width: 1100px) {
+  .titlebar-context {
+    display: none;
+  }
+
+  .titlebar-right {
+    gap: 4px;
+  }
+}

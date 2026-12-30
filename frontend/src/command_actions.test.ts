@@ -50,6 +50,9 @@ function handlers(): CommandPaletteHandlers {
     openRepeats: vi.fn(),
     openBackup: vi.fn(),
     openTemplateImport: vi.fn(),
+    openCurves: vi.fn(),
+    openHistory: vi.fn(),
+    openMcpConfig: vi.fn(),
     openSettings: vi.fn(),
     openShortcuts: vi.fn(),
   };

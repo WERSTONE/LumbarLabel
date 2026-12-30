@@ -407,6 +407,15 @@ export default function App() {
         openTemplateImport: () => {
           if (stateRef.current.subject) setDialog({ type: 'templateImport' });
         },
+        openCurves: () => {
+          if (stateRef.current.subject && stateRef.current.series) {
+            setDialog({ type: 'curves' });
+          }
+        },
+        openHistory: () => {
+          if (stateRef.current.subject) setDialog({ type: 'history' });
+        },
+        openMcpConfig: () => setDialog({ type: 'mcpConfig' }),
         openSettings: () => setDialog({ type: 'settings' }),
         openShortcuts: () => setDialog({ type: 'shortcuts' }),
       }),
@@ -631,6 +640,14 @@ export default function App() {
         }}
         onOpenBackup={() => setDialog({ type: 'backup' })}
         backupIssueCount={backupIssueCount}
+        onOpenCurves={() => {
+          if (stateRef.current.subject && stateRef.current.series) {
+            setDialog({ type: 'curves' });
+          }
+        }}
+        onOpenHistory={() => {
+          if (stateRef.current.subject) setDialog({ type: 'history' });
+        }}
         onOpenQc={() => setDialog({ type: 'qc' })}
         onOpenExport={requestExport}
         exportDisabled={Boolean(state.activeRepeat)}

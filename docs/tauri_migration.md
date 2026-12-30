@@ -53,6 +53,10 @@ where applicable.
 | Endpoint | Purpose / key params |
 | --- | --- |
 | `/api/health` | `{ ok, version, data_root, data_root_error }`（数据目录不可访问时 `ok:false` 并给出错误） |
+| `/api/mcp/config?client=claude\|cursor\|vscode\|generic` | Generate copy/pasteable MCP stdio config (`command/args/env/config/config_json/config_paths/mode/warnings`; no keys/secrets) |
+| `/api/analytics/curves?subject=&series=&repeat=` | Read-only per-frame angle/lambda/centroid series, QC issues (effective thresholds/ignores) and thresholds for the curve dashboard |
+| `/api/qc/settings?subject=` | Per-subject QC thresholds and ignored issue list |
+| `/api/template-library` | List shared local template library entries (stored in config dir `template_library.json`) |
 | `/api/settings/scan?path=` | Read-only data-root scan (defaults to current root): never creates directories/`.anno`; returns `exists/is_dir/readable/writable`, subject/series/image counts and up to 50 subject summaries |
 | `/api/backup?subject=` | Read-only annotation health and backup list: `health.issues` reports `invalid_json`/`quarantined` without renaming files; `backups`/`last_backup` from `.anno/backups/*.zip` |
 | `/api/subjects` | Subjects with series summaries and image counts |
@@ -64,14 +68,16 @@ where applicable.
 | `/api/template_atlas?subject=&template_version=&template_source=` | Render template atlas image |
 | `/api/branches?subject=&series=` | Series action branches |
 | `/api/qc?subject=&series=&repeat=&limit=` | QC issues from `scan_subject_qc` (`limit` 1–5000, default 1000; repeat scope scans repeat frames only); response `{subject, count, total, truncated, issues}` |
-| `/api/export/summary?subject=` | Read-only preflight counts for frames/measurements/missing, confirmed vs draft and AI draft counts (primary annotations only) |
+| `/api/export/summary?subject=&series=&frame_start=&frame_end=` | Read-only preflight counts for frames/measurements/missing, confirmed vs draft and AI draft counts (primary annotations only); optional series/frame range scope |
+| `/api/export/history?subject=&limit=` | Recent export history (config dir `export_history.json`; subject optional, limit 1–100) |
 | `/api/review/queue?subject=&repeat=&series=&kind=&limit=&offset=` | Pending draft queue; `subject` omitted = global across subjects (items carry `subject`), `repeat` requires `subject` and scans only that repeat; `kind` is `all` / `ai` / `manual` / `missing` and filters before pagination; `limit` 1–2000 default 500, `offset` >= 0; `counts` reflect the current subject/repeat + series filter; response has `items`, `offset`, `total`, `truncated` |
-| `/api/export?subject=&format=csv\|labelme\|branches\|all&confirmed_only=0\|1` | ZIP download (`Export`/`LabelMe`/branch files); `confirmed_only=1` excludes draft/AI records and skips frames with no confirmed records; `format=all` includes `summary.json`; LabelMe `imagePath` is relative POSIX path; `frame_index` falls back to 1-based series order |
+| `/api/export?subject=&format=csv\|labelme\|branches\|all&confirmed_only=0\|1&series=&frame_start=&frame_end=` | ZIP download (`Export`/`LabelMe`/branch files); optional series/frame range scope; `confirmed_only=1` excludes draft/AI records; `format=all` includes `summary.json`; successful exports append export history; LabelMe uses filename-safe names on duplicate stems |
 | `/api/export/qc-report?subject=` | Self-contained printable HTML QC report (frame/record stats, QC issues, repeatability summary, notes; always all records) |
 | `/api/repeats?subject=&series=&frame=` | Object-wide repeat IDs across all frames of the subject; `series` and `frame` remain required for compatibility but do not limit the list |
 | `/api/repeats/compare?subject=&series=&frame=&repeat=&allow_empty=0\|1` | Frame comparison primary vs repeat; object-level repeat with no file on this frame compares as empty copy; `allow_empty=1` also allows a valid repeat ID with no files yet (baseline comparison) |
 | `/api/repeats/aggregate?subject=` | Subject repeatability aggregate |
 | `/api/history?subject=` | Undo/redo availability and labels for the subject (sidecar session history); undo/redo return 409 if files changed externally since the snapshot |
+| `/api/history/log?subject=` | History timeline entries with timestamps/states and current position |
 | `/api/agent/config` | Read built-in assistant config (never returns API key; `has_api_key`/`key_source` only) |
 | `/api/agent/jobs?subject=&limit=` | List in-memory assistant jobs for a subject |
 | `/api/agent/jobs/<id>?after=` | Poll job status/events/result/preview metadata; includes `step_limit_reached` flag |
@@ -95,6 +101,12 @@ All `POST /api/*` requests must use `Content-Type: application/json`. Requests c
 | `/api/missing` | Save/update `MissingRecord` (full or direction-only; `position`/`direction`, `reason`, `note`, `review_state`; new records default confirmed for compatibility, but replacing/modifying confirmed measurement/missing requires `overwrite_confirmed: true`). |
 | `/api/missing/clear` | Clear missing record and restore measured status where applicable; clearing confirmed missing or confirmed measurement missing fields requires `overwrite_confirmed: true` (body bool). |
 | `/api/templates` | Create/update template variant from `contour` + `arc_indices` (`long_arc`, `sign`) on source image. |
+| `/api/qc/settings` | Update per-subject QC thresholds (`angle_threshold`, `shift_ratio`, `lam_ratio`, `edge_threshold`) |
+| `/api/qc/ignore` / `/api/qc/ignore/clear` | Ignore a single QC issue (series/frame/vertebra/kind, optional note) or clear all ignores |
+| `/api/history/jump` | Jump history to `{subject, position}` (applied-entry count), validating external modification per step |
+| `/api/template-library/save` | Save current subject templates snapshot to shared library (`subject/name/vertebrae?/overwrite?`) |
+| `/api/template-library/import` | Import a library entry into a subject (`subject/entry_id/vertebrae?/overwrite_existing?`), recorded in undo history |
+| `/api/template-library/delete` | Delete a shared library entry by `id` |
 | `/api/templates/import` | Import template variants from `source_subject` into `subject` for selected `vertebrae`; `overwrite_existing` replaces same-source variants by default skip; recorded in undo history |
 | `/api/templates/delete` | Delete template variant by `source_image`. |
 | `/api/templates/select` | Activate template variant for subject (`template_version`, `template_source`). |
@@ -144,6 +156,13 @@ All `POST /api/*` requests must use `Content-Type: application/json`. Requests c
   directory and contain only active annotation JSON; restore requires explicit `overwrite_confirmed: true`,
   creates a safety backup first, and records an undo history entry. Health scans (`/api/backup`,
   `/api/settings/scan`) are strictly read-only and never quarantine/rename files.
+- Read paths (GET endpoints, `Session`, `SubjectStore`) do not create `.anno`/`frames`/`repeats`
+  directories and never rename corrupt JSON; writes create directories lazily and preserve corrupt
+  files as `.corrupt-*` before replacing. Same-stem different-extension images in one series use
+  extension-qualified annotation/repeat filenames; non-colliding images keep the legacy path.
+- Per-subject QC settings and ignores live in `.anno/qc_settings.json`; shared template library
+  lives in the config directory `template_library.json`; export history lives in
+  `export_history.json`. All writes are atomic with unique temp files.
 - Built-in agent jobs reuse `core/mcp_ops` with their own safety wrapper: draft-only writes,
   confirmed protection, never overwrites existing human/non-LLM drafts, read-only tool allowlist
   for `review`, repeat/blind isolation (no `get_qc_issues`/`track_from_previous` in repeat),

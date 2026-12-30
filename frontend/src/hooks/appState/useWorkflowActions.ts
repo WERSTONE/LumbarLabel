@@ -24,6 +24,7 @@ import {
   type BatchPreviewResponse,
   type BranchRecord,
   type ExportFormat,
+  type ExportScope,
   type ExportSummary,
   type QCIssue,
   type QCResponse,
@@ -745,7 +746,11 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
   );
 
   const exportData = useCallback(
-    async (format: ExportFormat, confirmedOnly = false): Promise<string | null> => {
+    async (
+      format: ExportFormat,
+      confirmedOnly = false,
+      scope?: ExportScope,
+    ): Promise<string | null> => {
       if (activeRepeatRef.current) {
         const message = '盲标模式下不可导出主标注，请先退出盲标';
         showToast(message, 'info');
@@ -759,6 +764,7 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
           subjectName,
           format,
           confirmedOnly,
+          scope,
         );
         const url = URL.createObjectURL(blob);
         const anchor = document.createElement('a');
@@ -782,16 +788,19 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
     [beginBusy, endBusy, showToast],
   );
 
-  const runExportSummary = useCallback(async (): Promise<ExportSummary> => {
-    const subjectName = subjectRef.current;
-    if (!subjectName) throw new Error('没有当前对象。');
-    try {
-      return await fetchExportSummary(subjectName);
-    } catch (error) {
-      showToast(`导出前统计失败：${safeErrorMessage(error)}`, 'error');
-      throw error;
-    }
-  }, [showToast]);
+  const runExportSummary = useCallback(
+    async (scope?: ExportScope): Promise<ExportSummary> => {
+      const subjectName = subjectRef.current;
+      if (!subjectName) throw new Error('没有当前对象。');
+      try {
+        return await fetchExportSummary(subjectName, scope);
+      } catch (error) {
+        showToast(`导出前统计失败：${safeErrorMessage(error)}`, 'error');
+        throw error;
+      }
+    },
+    [showToast],
+  );
 
   return {
     refreshRepeatIds,

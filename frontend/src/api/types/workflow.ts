@@ -1,12 +1,14 @@
 import type {
   BranchRecord,
   FrameDetail,
+  FrameStatus,
   HistoryState,
   ReviewState,
 } from './core';
 
 export interface ExportSummary {
   subject: string;
+  scope?: ExportScope;
   frames: {
     total: number;
     confirmed: number;
@@ -84,6 +86,7 @@ export interface QCResponse {
   count: number;
   total?: number;
   truncated?: boolean;
+  ignored_count?: number;
   issues: QCIssue[];
 }
 
@@ -92,6 +95,7 @@ export interface QCQuery {
   series?: string;
   repeat?: string;
   limit?: number;
+  include_ignored?: boolean;
 }
 
 export type ReviewQueueRecordType = 'measurement' | 'missing';
@@ -235,3 +239,91 @@ export interface RepeatAggregateResponse {
 }
 
 export type ExportFormat = 'csv' | 'labelme' | 'branches' | 'all' | 'qc_report';
+
+export interface ExportScope {
+  series?: string;
+  frame_start?: string;
+  frame_end?: string;
+}
+
+export interface ExportHistoryEntry {
+  id: string;
+  subject: string;
+  format: ExportFormat;
+  series?: string | null;
+  frame_start?: string | null;
+  frame_end?: string | null;
+  confirmed_only: boolean;
+  filename: string;
+  created_at: string;
+}
+
+export interface ExportHistoryResponse {
+  entries: ExportHistoryEntry[];
+  total?: number;
+}
+
+export interface QCThresholds {
+  angle_threshold: number;
+  shift_ratio: number;
+  lam_ratio: number;
+  edge_threshold: number;
+}
+
+export interface IgnoredQCIssue {
+  series: string;
+  frame: string;
+  vertebra: string;
+  kind: string;
+  note: string;
+  created_at: string;
+}
+
+export interface QCSettingsResponse {
+  subject: string;
+  thresholds: QCThresholds;
+  ignored: IgnoredQCIssue[];
+}
+
+export interface CurveMeasurementPoint {
+  angle_deg: number;
+  directed_angle_deg?: number | null;
+  lam: number;
+  centroid: [number, number];
+  area_px2: number;
+  review_state: ReviewState;
+  source?: string;
+}
+
+export interface CurveFramePoint {
+  index: number;
+  frame: string;
+  stem: string;
+  status: FrameStatus;
+  recorded: number;
+  missing: string[];
+  measurements: Record<string, CurveMeasurementPoint>;
+}
+
+export interface CurvesResponse {
+  subject: string;
+  series: string;
+  repeat?: string | null;
+  vertebrae: string[];
+  frames: CurveFramePoint[];
+  issues: QCIssue[];
+  thresholds: QCThresholds;
+}
+
+export interface HistoryLogEntry {
+  index: number;
+  label: string;
+  created_at: string;
+  state: 'applied' | 'undone';
+}
+
+export interface HistoryLogResponse extends HistoryState {
+  subject: string;
+  position: number;
+  entries: HistoryLogEntry[];
+}

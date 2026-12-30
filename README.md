@@ -23,16 +23,16 @@ LumbarLabel 把模板化椎体标注、人工确认与复核、盲标重复性�
 
 <table>
 <tr>
-<td width="50%" valign="top"><b>模板化标注</b><br>对象、序列与帧管理；模板创建、多版本、跨对象导入与轮廓变换；批量应用前预览；缺失记录、撤销/重做与快捷键操作。</td>
-<td width="50%" valign="top"><b>复核与质控</b><br>草稿与已确认记录保护；待复核队列；可疑帧检查与质控报告；数据备份/恢复与损坏标注提示；帧状态、搜索与筛选。</td>
+<td width="50%" valign="top"><b>模板化标注</b><br>对象、序列与帧管理；模板创建、多版本、跨对象导入、共享模板库与轮廓变换；批量应用前预览；缺失记录、撤销/重做、操作历史与快捷键操作。</td>
+<td width="50%" valign="top"><b>复核与质控</b><br>草稿与已确认记录保护；待复核队列批量/键盘处理；可疑帧检查与可配置 QC 规则/忽略；角度曲线仪表盘；质控报告；数据备份/恢复与损坏标注提示。</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><b>盲标重复性</b><br>独立盲标副本与主标注隔离；当前帧对比与全对象重复性汇总。</td>
-<td width="50%" valign="top"><b>结果导出</b><br>CSV、LabelMe JSON、动作分支、质控报告 HTML 与全部结果 ZIP；支持仅导出已确认记录。</td>
+<td width="50%" valign="top"><b>结果导出</b><br>CSV、LabelMe JSON、动作分支、质控报告 HTML 与全部结果 ZIP；支持导出范围预设、仅导出已确认记录与导出历史。</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><b>AI 助手</b><br>连接 OpenAI 兼容视觉模型，支持当前椎体、当前帧标注、只读复核与批量跟踪；仅生成草稿。</td>
-<td width="50%" valign="top"><b>MCP</b><br>提供 21 个视觉标注工具，支持标准、bbox、quad、endplate_points 候选与可选盲标作用域。</td>
+<td width="50%" valign="top"><b>MCP</b><br>提供 21 个视觉标注工具，支持候选与盲标作用域；应用内配置向导可生成 Claude Desktop / Cursor / VS Code 配置；支持打包独立 MCP server。</td>
 </tr>
 </table>
 

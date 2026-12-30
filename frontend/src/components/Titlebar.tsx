@@ -22,6 +22,8 @@ interface TitlebarProps {
   onOpenBackup?: () => void;
   backupIssueCount?: number;
   onOpenQc?: () => void;
+  onOpenCurves?: () => void;
+  onOpenHistory?: () => void;
   onOpenExport?: () => void;
   exportDisabled?: boolean;
   exportDisabledReason?: string;
@@ -50,6 +52,8 @@ export function Titlebar({
   onOpenBackup,
   backupIssueCount = 0,
   onOpenQc,
+  onOpenCurves,
+  onOpenHistory,
   onOpenExport,
   exportDisabled = false,
   exportDisabledReason,
@@ -242,6 +246,30 @@ export function Titlebar({
             onClick={onOpenQc}
           >
             <Icon name="qc" size={15} />
+          </button>
+        ) : null}
+        {onOpenCurves ? (
+          <button
+            type="button"
+            className="icon-btn titlebar-help"
+            data-no-drag
+            aria-label="角度曲线仪表盘"
+            title="角度曲线仪表盘"
+            onClick={onOpenCurves}
+          >
+            <Icon name="chart" size={15} />
+          </button>
+        ) : null}
+        {onOpenHistory ? (
+          <button
+            type="button"
+            className="icon-btn titlebar-help"
+            data-no-drag
+            aria-label="操作历史"
+            title="操作历史"
+            onClick={onOpenHistory}
+          >
+            <Icon name="history" size={15} />
           </button>
         ) : null}
         {onOpenBackup ? (

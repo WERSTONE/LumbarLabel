@@ -36,7 +36,9 @@ export type IconName =
   | 'sparkles'
   | 'settings'
   | 'stop'
-  | 'archive';
+  | 'archive'
+  | 'chart'
+  | 'history';
 
 const PATHS: Record<IconName, ReactNode> = {
   search: (
@@ -225,6 +227,18 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M2.2 5.2h11.6v7.6a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1V5.2Z" />
       <path d="M1.8 2.2h12.4v3H1.8zM6.4 8h3.2" />
+    </>
+  ),
+  chart: (
+    <>
+      <path d="M2.2 13.2h11.6M2.2 13.2V2.6" />
+      <path d="M4.2 10.3 6.8 7.2l2.2 1.9 3.4-4.8" />
+    </>
+  ),
+  history: (
+    <>
+      <path d="M3 8a5 5 0 1 0 1.5-3.6L3 6" />
+      <path d="M3 3v3h3M8 4.9v3.2l2.2 1.3" />
     </>
   ),
 };

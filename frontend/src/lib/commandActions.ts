@@ -12,6 +12,9 @@ export interface CommandPaletteHandlers {
   openRepeats: () => void;
   openBackup: () => void;
   openTemplateImport: () => void;
+  openCurves: () => void;
+  openHistory: () => void;
+  openMcpConfig: () => void;
   openSettings: () => void;
   openShortcuts: () => void;
 }
@@ -65,6 +68,20 @@ export function buildCommandActions(
         label: '打开备份与恢复',
         keywords: '备份 恢复 损坏 backup restore',
         run: handlers.openBackup,
+      },
+      {
+        id: 'action-curves',
+        group: '复核与质控',
+        label: '打开角度曲线仪表盘',
+        keywords: '曲线 角度 lambda 图表 chart 异常',
+        run: handlers.openCurves,
+      },
+      {
+        id: 'action-history',
+        group: '复核与质控',
+        label: '打开操作历史',
+        keywords: '历史 撤销 重做 history undo redo',
+        run: handlers.openHistory,
       },
       {
         id: 'action-repeats',
@@ -133,6 +150,13 @@ export function buildCommandActions(
       hint: 'F1',
       keywords: '快捷键 帮助 help shortcuts',
       run: handlers.openShortcuts,
+    },
+    {
+      id: 'open-mcp-config',
+      group: '界面',
+      label: '打开 MCP 配置向导',
+      keywords: 'mcp 配置 向导 claude cursor vscode config',
+      run: handlers.openMcpConfig,
     },
   );
 

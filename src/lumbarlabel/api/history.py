@@ -2,17 +2,19 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import os
 from pathlib import Path
 from typing import Any
 import uuid
 
 from ..core import mcp_ops
+from ..core.models import now_iso
 from ..core.session import Session
 from ..core.store import file_lock, scan_subject
 from .common import (
     ApiError,
+    _body_required_int,
     _body_required_str,
     _parse_repeat,
     _query_value,
@@ -30,6 +32,7 @@ class _HistoryEntry:
     label: str
     before: list[_FileSnapshot]
     after: list[_FileSnapshot]
+    created_at: str = field(default_factory=now_iso)
 
 
 class _HistoryState:
@@ -165,48 +168,125 @@ def _history_get_payload(
     }
 
 
+def _history_apply_step(
+    state: ApiState, root: Path, direction: str
+) -> tuple[_HistoryEntry, dict[str, Any]]:
+    """Apply one undo/redo step; caller must hold ``state.mutation_lock``."""
+    history = state.history_for(root)
+    with state._history_lock:
+        source = history.undo if direction == "undo" else history.redo
+        target = history.redo if direction == "undo" else history.undo
+        if not source:
+            raise ApiError(
+                409,
+                f"nothing to {direction}",
+                f"{direction} stack is empty",
+            )
+        entry = source[-1]
+    # Restore outside the narrow stack read, still under mutation_lock.
+    expected = entry.after if direction == "undo" else entry.before
+    target_snapshots = entry.before if direction == "undo" else entry.after
+    paths = [snapshot.path for snapshot in expected]
+    with ExitStack() as locks:
+        for path in paths:
+            locks.enter_context(file_lock(path))
+        current = _capture_history_files(paths)
+        if not _snapshots_match(expected, current):
+            raise ApiError(
+                409,
+                "标注文件已被外部修改，无法撤销/重做；请先重新载入当前帧",
+                "annotation files changed since this history step; "
+                "history preserved, reload and retry",
+            )
+        _restore_history_files(target_snapshots, locked=True)
+    with state._history_lock:
+        source.pop()
+        target.append(entry)
+        summary = _history_state_payload(history)
+    return entry, summary
+
+
 def _history_step_payload(
     state: ApiState, body: dict[str, Any], direction: str
 ) -> dict[str, Any]:
     subject = _body_required_str(body, "subject")
     with state.mutation_lock:
         root = mcp_ops.resolve_subject(subject, state.data_root)
-        history = state.history_for(root)
-        with state._history_lock:
-            source = history.undo if direction == "undo" else history.redo
-            target = history.redo if direction == "undo" else history.undo
-            if not source:
-                raise ApiError(
-                    409,
-                    f"nothing to {direction}",
-                    f"{direction} stack is empty",
-                )
-            entry = source[-1]
-        # Restore outside the narrow stack read, still under mutation_lock.
-        expected = entry.after if direction == "undo" else entry.before
-        target_snapshots = entry.before if direction == "undo" else entry.after
-        paths = [snapshot.path for snapshot in expected]
-        with ExitStack() as locks:
-            for path in paths:
-                locks.enter_context(file_lock(path))
-            current = _capture_history_files(paths)
-            if not _snapshots_match(expected, current):
-                raise ApiError(
-                    409,
-                    "标注文件已被外部修改，无法撤销/重做；请先重新载入当前帧",
-                    "annotation files changed since this history step; "
-                    "history preserved, reload and retry",
-                )
-            _restore_history_files(target_snapshots, locked=True)
-        with state._history_lock:
-            source.pop()
-            target.append(entry)
-            summary = _history_state_payload(history)
+        entry, summary = _history_apply_step(state, root, direction)
         return {
             "ok": True,
             "subject": root.name,
             "action": entry.label,
             "history": summary,
+        }
+
+
+def _history_log_payload(
+    state: ApiState, query: dict[str, list[str]]
+) -> dict[str, Any]:
+    subject = _query_value(query, "subject", required=True)
+    root = mcp_ops.resolve_subject(subject, state.data_root)
+    history = state.history_for(root)
+    with state._history_lock:
+        undo_entries = list(history.undo)
+        redo_entries = list(history.redo)
+        summary = _history_state_payload(history)
+    entries: list[dict[str, Any]] = []
+    for entry in undo_entries:
+        entries.append(
+            {
+                "index": len(entries),
+                "label": entry.label,
+                "created_at": entry.created_at,
+                "state": "applied",
+            }
+        )
+    for entry in reversed(redo_entries):
+        entries.append(
+            {
+                "index": len(entries),
+                "label": entry.label,
+                "created_at": entry.created_at,
+                "state": "undone",
+            }
+        )
+    return {
+        "subject": root.name,
+        **summary,
+        "position": len(undo_entries),
+        "entries": entries,
+    }
+
+
+def _history_jump_payload(
+    state: ApiState, body: dict[str, Any]
+) -> dict[str, Any]:
+    subject = _body_required_str(body, "subject")
+    position = _body_required_int(body, "position")
+    with state.mutation_lock:
+        root = mcp_ops.resolve_subject(subject, state.data_root)
+        history = state.history_for(root)
+        with state._history_lock:
+            total = len(history.undo) + len(history.redo)
+            current = len(history.undo)
+        if position < 0 or position > total:
+            raise ApiError(
+                400,
+                f"历史位置超出范围：{position}",
+                f"valid range: 0..{total}",
+            )
+        while current != position:
+            direction = "undo" if current > position else "redo"
+            _history_apply_step(state, root, direction)
+            with state._history_lock:
+                current = len(history.undo)
+        summary = _history_summary(state, root)
+        return {
+            "ok": True,
+            "subject": root.name,
+            "action": f"跳到历史位置 {position}",
+            "history": summary,
+            "position": position,
         }
 
 

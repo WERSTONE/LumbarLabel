@@ -212,42 +212,70 @@ class SubjectStore:
         self.fallback = False
         self.load_errors: list[str] = []
         self._corrupt_paths: set[Path] = set()
-        self.anno_dir = self._resolve_anno_dir()
+        # Paths are computed lazily: constructing a store must never create
+        # directories or probe-write inside the subject folder.
+        self.anno_dir = self.root / ".anno"
+        if self.anno_dir.exists() and not self.anno_dir.is_dir():
+            # Keep the explicit failure for a broken annotation location, but
+            # do not create or modify anything here.
+            raise OSError(
+                f"无法在对象目录创建标注目录 {self.anno_dir}: "
+                "存在同名文件而不是目录"
+            )
         self.frames_dir = self.anno_dir / "frames"
-        self.frames_dir.mkdir(parents=True, exist_ok=True)
         self.repeats_dir = self.anno_dir / "repeats"
+        self._collision_cache: dict[Path, set[str]] = {}
 
     # -- storage location ---------------------------------------------------
-    def _resolve_anno_dir(self) -> Path:
-        candidate = self.root / ".anno"
-        probe = candidate / f".write_test-{os.getpid()}-{uuid.uuid4().hex[:8]}"
-        try:
-            (candidate / "frames").mkdir(parents=True, exist_ok=True)
-            probe.write_text("ok", encoding="utf-8")
-            return candidate
-        except OSError as exc:
-            # Annotations must stay inside the object's .anno directory; never
-            # silently redirect them to a temp/local-app-data fallback.
-            raise OSError(
-                f"无法在对象目录创建标注目录 {candidate}: {exc}"
-            ) from exc
-        finally:
-            try:
-                probe.unlink()
-            except OSError:
-                pass
-
-    # -- helpers ------------------------------------------------------------
     def rel(self, path: Path) -> str:
         try:
             return path.resolve().relative_to(self.root).as_posix()
         except ValueError:
             return path.name
 
+    @staticmethod
+    def _safe_component(value: str) -> str:
+        return re.sub(r'[<>:"/\\|?*]', "_", value)
+
+    def _series_name(self, image: Path) -> str:
+        return image.parent.name if image.parent != self.root else "images"
+
+    def _colliding_stems(self, directory: Path) -> set[str]:
+        cached = self._collision_cache.get(directory)
+        if cached is not None:
+            return cached
+        counts: dict[str, int] = {}
+        try:
+            if not directory.is_dir():
+                return set()
+            for child in directory.iterdir():
+                try:
+                    if not child.is_file():
+                        continue
+                except OSError:
+                    continue
+                if child.suffix.lower() not in IMAGE_EXTS:
+                    continue
+                stem_key = child.stem.casefold()
+                counts[stem_key] = counts.get(stem_key, 0) + 1
+        except OSError:
+            return set()
+        colliding = {stem for stem, count in counts.items() if count > 1}
+        self._collision_cache[directory] = colliding
+        return colliding
+
+    def _has_stem_collision(self, image: Path) -> bool:
+        return image.stem.casefold() in self._colliding_stems(image.parent)
+
+    def _annotation_base(self, image: Path) -> str:
+        safe_series = self._safe_component(self._series_name(image))
+        if self._has_stem_collision(image):
+            safe_file = self._safe_component(image.name)
+            return f"{safe_series}__{safe_file}"
+        return f"{safe_series}__{image.stem}"
+
     def frame_path(self, image: Path) -> Path:
-        series = image.parent.name if image.parent != self.root else "images"
-        safe = re.sub(r'[<>:"/\\|?*]', "_", series)
-        return self.frames_dir / f"{safe}__{image.stem}.json"
+        return self.frames_dir / f"{self._annotation_base(image)}.json"
 
     def is_annotated(self, image: Path) -> bool:
         return self.frame_path(image).exists()
@@ -267,22 +295,10 @@ class SubjectStore:
     def _note_load_error(self, path: Path, message: str) -> None:
         self.load_errors.append(f"{path}: {message}")
 
-    def _quarantine(self, path: Path, reason: str) -> None:
-        """Move an unreadable/corrupt file aside without deleting it."""
+    def _mark_corrupt(self, path: Path, reason: str) -> None:
+        """Record an unreadable/corrupt file without modifying it on read."""
         self._note_load_error(path, reason)
-        if not path.exists():
-            return
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-        target = path.with_name(f"{path.name}.corrupt-{stamp}")
-        counter = 1
-        while target.exists():
-            target = path.with_name(f"{path.name}.corrupt-{stamp}-{counter}")
-            counter += 1
-        try:
-            os.replace(path, target)
-        except OSError as exc:
-            self._corrupt_paths.add(path)
-            self._note_load_error(path, f"failed to quarantine corrupt file: {exc}")
+        self._corrupt_paths.add(path)
 
     def _load_json_file(self, path: Path) -> tuple[bool, Any]:
         if not path.exists():
@@ -290,15 +306,15 @@ class SubjectStore:
         try:
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError as exc:
-            self._quarantine(path, f"invalid text encoding: {exc}")
+            self._mark_corrupt(path, f"invalid text encoding: {exc}")
             return False, None
         except OSError as exc:
-            self._note_load_error(path, f"cannot read JSON: {exc}")
+            self._mark_corrupt(path, f"cannot read JSON: {exc}")
             return False, None
         try:
             return True, json.loads(text)
         except json.JSONDecodeError as exc:
-            self._quarantine(path, f"invalid JSON: {exc}")
+            self._mark_corrupt(path, f"invalid JSON: {exc}")
             return False, None
 
     def load_templates(self) -> dict[str, Template]:
@@ -307,11 +323,11 @@ class SubjectStore:
         if not ok:
             return {}
         if not isinstance(data, dict):
-            self._quarantine(path, "invalid structure: root is not an object")
+            self._mark_corrupt(path, "invalid structure: root is not an object")
             return {}
         raw = data.get("templates", {})
         if not isinstance(raw, dict):
-            self._quarantine(path, "invalid structure: templates is not an object")
+            self._mark_corrupt(path, "invalid structure: templates is not an object")
             return {}
         templates = {}
         for vertebra, payload in raw.items():
@@ -328,11 +344,11 @@ class SubjectStore:
         if not ok:
             return {}
         if not isinstance(data, dict):
-            self._quarantine(path, "invalid structure: root is not an object")
+            self._mark_corrupt(path, "invalid structure: root is not an object")
             return {}
         raw = data.get("template_variants", {})
         if not isinstance(raw, dict):
-            self._quarantine(path, "invalid structure: template_variants is not an object")
+            self._mark_corrupt(path, "invalid structure: template_variants is not an object")
             return {}
         variants: dict[str, list[Template]] = {}
         for vertebra, items in raw.items():
@@ -386,11 +402,11 @@ class SubjectStore:
         if not ok:
             return {}
         if not isinstance(data, dict):
-            self._quarantine(path, "invalid structure: root is not an object")
+            self._mark_corrupt(path, "invalid structure: root is not an object")
             return {}
         raw = data.get("series", {})
         if not isinstance(raw, dict):
-            self._quarantine(path, "invalid structure: series is not an object")
+            self._mark_corrupt(path, "invalid structure: series is not an object")
             return {}
         result: dict[str, SeriesMeta] = {}
         for series, payload in raw.items():
@@ -418,12 +434,12 @@ class SubjectStore:
         if not ok:
             return FrameAnnotation(image=self.rel(image), width=int(width), height=int(height))
         if not isinstance(data, dict):
-            self._quarantine(path, "invalid structure: root is not an object")
+            self._mark_corrupt(path, "invalid structure: root is not an object")
             return FrameAnnotation(image=self.rel(image), width=int(width), height=int(height))
         try:
             frame = FrameAnnotation.from_dict(data)
         except (KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
-            self._quarantine(path, f"invalid frame structure: {exc}")
+            self._mark_corrupt(path, f"invalid frame structure: {exc}")
             return FrameAnnotation(image=self.rel(image), width=int(width), height=int(height))
         if frame.width <= 0:
             frame.width = int(width)
@@ -453,9 +469,7 @@ class SubjectStore:
 
     # -- blind repeats ------------------------------------------------------
     def _repeat_prefix(self, image: Path) -> str:
-        series = image.parent.name if image.parent != self.root else "images"
-        safe = re.sub(r'[<>:"/\\|?*]', "_", series)
-        return f"{safe}__{image.stem}__"
+        return f"{self._annotation_base(image)}__"
 
     def repeat_path(self, image: Path, repeat_id: str) -> Path:
         normalized = normalize_repeat_id(repeat_id)
@@ -560,6 +574,18 @@ class SubjectStore:
         with self._file_lock(path):
             self._write_json_locked(path, data)
 
+    def _preserve_corrupt_copy(self, path: Path) -> None:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        target = path.with_name(f"{path.name}.corrupt-{stamp}")
+        counter = 1
+        while target.exists():
+            target = path.with_name(f"{path.name}.corrupt-{stamp}-{counter}")
+            counter += 1
+        try:
+            shutil.copyfile(path, target)
+        except OSError:
+            pass
+
     def _write_json_locked(self, path: Path, data: dict[str, Any]) -> None:
         tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
         try:
@@ -573,10 +599,15 @@ class SubjectStore:
             except OSError:
                 pass
             raise
-        if path.exists() and path not in self._corrupt_paths:
-            try:
-                shutil.copyfile(path, path.with_name(path.name + ".bak"))
-            except OSError:
-                pass
+        if path.exists():
+            if path in self._corrupt_paths:
+                # Preserve unreadable content next to the file, but do not
+                # rotate it into the normal .bak slot.
+                self._preserve_corrupt_copy(path)
+            else:
+                try:
+                    shutil.copyfile(path, path.with_name(path.name + ".bak"))
+                except OSError:
+                    pass
         os.replace(tmp, path)
         self._corrupt_paths.discard(path)

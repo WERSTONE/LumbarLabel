@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react';
-import type { ReviewQueueItem } from '../api/types';
+import { VERTEBRAE, type ReviewQueueItem, type Vertebra } from '../api/types';
 import { confirmFrameMessage, frameDraftEntries, type DialogState } from '../dialogs';
 import type { AgentState } from '../hooks/useAgent';
 import type { AppState, ToastTone } from '../hooks/useAppState';
@@ -9,7 +9,10 @@ import { BatchDialog } from './BatchDialog';
 import { BranchesDialog } from './BranchesDialog';
 import { CommandPalette, type CommandAction } from './CommandPalette';
 import { ConfirmDialog } from './ConfirmDialog';
+import { CurveDashboardDialog } from './CurveDashboardDialog';
 import { ExportDialog } from './ExportDialog';
+import { HistoryDialog } from './HistoryDialog';
+import { McpConfigDialog } from './McpConfigDialog';
 import { MissingDialog } from './MissingDialog';
 import { QcDialog } from './QcDialog';
 import {
@@ -223,7 +226,44 @@ export function AppDialogs({
         onClose={() => setDialog(null)}
         loadIssues={state.runQc}
         onJump={(issue) => void state.jumpToQcIssue(issue)}
+        onOpenCurves={
+          state.series ? () => setDialog({ type: 'curves' }) : undefined
+        }
       />
+    ) : null}
+
+    {dialog?.type === 'curves' && state.subject && state.series ? (
+      <CurveDashboardDialog
+        subject={state.subject}
+        series={state.series}
+        seriesList={state.seriesList}
+        repeat={state.activeRepeat}
+        onClose={() => setDialog(null)}
+        onJump={(series, frame, vertebra) => {
+          setDialog(null);
+          const level = vertebra && VERTEBRAE.includes(vertebra as Vertebra)
+            ? (vertebra as Vertebra)
+            : undefined;
+          void stateRef.current.jumpToAgentResult({
+            series,
+            frame,
+            vertebra: level,
+            repeat: stateRef.current.activeRepeat ?? null,
+          });
+        }}
+      />
+    ) : null}
+
+    {dialog?.type === 'history' && state.subject ? (
+      <HistoryDialog
+        subject={state.subject}
+        onClose={() => setDialog(null)}
+        onJumped={() => void stateRef.current.reloadFrame(true)}
+      />
+    ) : null}
+
+    {dialog?.type === 'mcpConfig' ? (
+      <McpConfigDialog onClose={() => setDialog(null)} />
     ) : null}
 
     {dialog?.type === 'reviewQueue' && state.subject ? (
@@ -362,6 +402,7 @@ export function AppDialogs({
         onSave={agent.saveConfig}
         onTest={agent.testConnection}
         onTestCapabilities={agent.testCapabilities}
+        onOpenMcpConfig={() => setDialog({ type: 'mcpConfig' })}
       />
     ) : null}
     </>

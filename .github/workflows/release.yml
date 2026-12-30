@@ -6,10 +6,76 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  verify-version:
+    name: Verify version consistency
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check tag matches project versions
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import sys
+
+          tag = os.environ.get("TAG", "").strip()
+          expected = tag[1:] if tag.startswith("v") else tag
+          if not expected:
+              print("Missing git tag name", file=sys.stderr)
+              sys.exit(1)
+
+          def section_version(path: str, header: str) -> str:
+              text = Path(path).read_text(encoding="utf-8")
+              match = re.search(
+                  rf"(?ms)^\[{re.escape(header)}\]\s*(.*?)(?=^\[|\Z)",
+                  text,
+              )
+              if not match:
+                  raise SystemExit(f"[{header}] section not found in {path}")
+              version = re.search(
+                  r'(?m)^version\s*=\s*"([^"]+)"', match.group(1)
+              )
+              if not version:
+                  raise SystemExit(f"version not found in {path}")
+              return version.group(1)
+
+          def json_version(path: str) -> str:
+              return str(json.loads(Path(path).read_text(encoding="utf-8"))["version"])
+
+          init_text = Path("src/lumbarlabel/__init__.py").read_text(encoding="utf-8")
+          init_match = re.search(
+              r'__version__\s*=\s*["\']([^"\']+)["\']', init_text
+          )
+          if not init_match:
+              raise SystemExit("__version__ not found in src/lumbarlabel/__init__.py")
+
+          versions = {
+              "pyproject.toml": section_version("pyproject.toml", "project"),
+              "src/lumbarlabel/__init__.py": init_match.group(1),
+              "frontend/package.json": json_version("frontend/package.json"),
+              "src-tauri/tauri.conf.json": json_version("src-tauri/tauri.conf.json"),
+              "src-tauri/Cargo.toml": section_version("src-tauri/Cargo.toml", "package"),
+          }
+          mismatches = {
+              name: value for name, value in versions.items() if value != expected
+          }
+          print(f"tag version: {expected}")
+          for name, value in versions.items():
+              print(f"  {name}: {value}")
+          if mismatches:
+              print(f"Version mismatch: {mismatches}", file=sys.stderr)
+              sys.exit(1)
+          PY
+
   build:
+    needs: verify-version
     name: Build ${{ matrix.artifact }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -74,6 +140,9 @@ jobs:
       - name: Build API sidecar
         run: uv run python scripts/build_sidecar.py
 
+      - name: Build MCP server
+        run: uv run python scripts/build_mcp_server.py
+
       - name: Build app (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -95,8 +164,11 @@ jobs:
 
   release:
     name: Publish draft release
-    needs: build
+    needs: [build, verify-version]
     runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       - name: Download build artifacts
         uses: actions/download-artifact@v4

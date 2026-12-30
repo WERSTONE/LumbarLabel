@@ -165,6 +165,48 @@ export interface TemplateImportResponse {
   templates: Record<string, TemplateVariant[]>;
 }
 
+export interface TemplateLibraryEntry {
+  id: string;
+  name: string;
+  source_subject: string;
+  created_at: string;
+  vertebrae: string[];
+  templates: Record<string, TemplateVariant[]>;
+}
+
+export interface TemplateLibraryResponse {
+  entries: TemplateLibraryEntry[];
+}
+
+export interface TemplateLibrarySaveRequest {
+  subject: string;
+  name: string;
+  vertebrae?: string[];
+  overwrite?: boolean;
+}
+
+export interface TemplateLibrarySaveResponse {
+  ok: boolean;
+  entry: TemplateLibraryEntry;
+}
+
+export interface TemplateLibraryImportRequest {
+  subject: string;
+  entry_id: string;
+  vertebrae?: string[];
+  overwrite_existing?: boolean;
+}
+
+export interface TemplateLibraryImportResponse extends TemplateImportResponse {
+  entry_id?: string;
+  entry_name?: string;
+}
+
+export interface TemplateLibraryDeleteResponse {
+  ok: boolean;
+  entries: TemplateLibraryEntry[];
+}
+
 export interface BatchPreviewRequest {
   subject: string;
   series: string;

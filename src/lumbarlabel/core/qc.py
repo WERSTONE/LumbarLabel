@@ -48,9 +48,11 @@ def scan_subject_qc(
     *,
     series: str | None = None,
     repeat: str | None = None,
+    store: SubjectStore | None = None,
 ) -> list[QCIssue]:
     root = Path(root)
-    store = SubjectStore(root)
+    if store is None:
+        store = SubjectStore(root)
     repeat_id = normalize_repeat_id(repeat, label="repeat")
     issues: list[QCIssue] = []
     for series_entry in scan_subject(root):

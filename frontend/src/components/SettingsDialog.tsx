@@ -32,6 +32,7 @@ interface SettingsDialogProps {
     model?: string;
     api_key?: string;
   }) => Promise<AgentCapabilityTestResult>;
+  onOpenMcpConfig?: () => void;
 }
 
 interface TestState {
@@ -95,6 +96,7 @@ export function SettingsDialog({
   onSave,
   onTest,
   onTestCapabilities,
+  onOpenMcpConfig,
 }: SettingsDialogProps) {
   const [initialized, setInitialized] = useState(false);
   const [enabled, setEnabled] = useState(false);
@@ -649,7 +651,18 @@ export function SettingsDialog({
         </section>
 
         <section className="settings-section" aria-label="MCP 服务">
-          <span className="settings-title">MCP 服务</span>
+          <div className="settings-section-head">
+            <span className="settings-title">MCP 服务</span>
+            {onOpenMcpConfig ? (
+              <button
+                type="button"
+                className="btn btn-xs settings-mcp-wizard-btn"
+                onClick={onOpenMcpConfig}
+              >
+                <Icon name="settings" size={12} /> 配置向导
+              </button>
+            ) : null}
+          </div>
           <div className="settings-data-row">
             <span className="field-label">stdio 命令</span>
             <code tabIndex={0} aria-label="MCP 启动命令">
@@ -664,7 +677,7 @@ export function SettingsDialog({
             </button>
           </div>
           <div className="dialog-hint">
-            MCP 面向外部客户端（Claude Desktop / Cursor 等，开发环境），共 21 个工具；配置方式见 docs/mcp.md。
+            MCP 面向外部客户端（Claude Desktop / Cursor / VS Code 等），共 21 个工具；可复制配置片段使用，详见配置向导或 docs/mcp.md。
           </div>
         </section>
 

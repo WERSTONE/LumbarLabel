@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import secrets
 import shutil
 import signal
 import socket
@@ -41,6 +42,22 @@ def _health_ok(port: int) -> str | None:
     except (OSError, urllib.error.URLError, TimeoutError):
         return None
     return None
+
+
+def _http_status(url: str, headers: dict[str, str] | None = None) -> int | None:
+    request = urllib.request.Request(url, headers=headers or {})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            response.read()
+            return int(response.status)
+    except urllib.error.HTTPError as exc:
+        try:
+            exc.read()
+        except Exception:
+            pass
+        return int(exc.code)
+    except (OSError, urllib.error.URLError, TimeoutError):
+        return None
 
 
 def _kill_tree(proc: subprocess.Popen[bytes]) -> None:
@@ -78,8 +95,16 @@ def verify_sidecar(exe: Path, data_root: str | None) -> None:
     verify_dir = Path(tempfile.mkdtemp(prefix="lumbarlabel-sidecar-verify-"))
     verify_data = verify_dir / "data-root"
     verify_data.mkdir()
+    verify_config = verify_dir / "config"
+    verify_config.mkdir()
     effective_root = data_root or str(verify_data)
     port = _free_port()
+    token = secrets.token_urlsafe(24)
+    child_env = os.environ.copy()
+    for key in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"):
+        child_env.pop(key, None)
+    child_env["LUMBARLABEL_API_TOKEN"] = token
+    child_env["LUMBARLABEL_CONFIG_DIR"] = str(verify_config)
     out_log = verify_dir / "sidecar.out.log"
     err_log = verify_dir / "sidecar.err.log"
     print(
@@ -109,6 +134,7 @@ def verify_sidecar(exe: Path, data_root: str | None) -> None:
                 stdin=subprocess.DEVNULL,
                 stdout=stdout,
                 stderr=stderr,
+                env=child_env,
                 **kwargs,
             )
             deadline = time.monotonic() + 45
@@ -121,6 +147,25 @@ def verify_sidecar(exe: Path, data_root: str | None) -> None:
                 body = _health_ok(port)
                 if body is not None:
                     print(f"[build_sidecar] Health 200 OK: {body}")
+                    subjects_url = f"http://127.0.0.1:{port}/api/subjects"
+                    auth_status = _http_status(
+                        subjects_url, {"X-LumbarLabel-Token": token}
+                    )
+                    if auth_status != 200:
+                        raise RuntimeError(
+                            "Authenticated /api/subjects returned "
+                            f"{auth_status}, expected 200"
+                        )
+                    unauth_status = _http_status(subjects_url)
+                    if unauth_status != 401:
+                        raise RuntimeError(
+                            "Unauthenticated /api/subjects returned "
+                            f"{unauth_status}, expected 401"
+                        )
+                    print(
+                        "[build_sidecar] Token auth verified "
+                        "(200 with token, 401 without)"
+                    )
                     verified = True
                     break
                 time.sleep(0.3)

@@ -71,6 +71,7 @@ from .handlers_agent import (
     _agent_test_payload,
     _agent_track_preflight_payload,
 )
+from .handlers_analytics import _analytics_curves_payload
 from .handlers_backup import (
     _backup_create_payload,
     _backup_restore_payload,
@@ -84,6 +85,7 @@ from .handlers_branches import (
     _save_branch_payload,
     _validate_branch_fields,
 )
+from .handlers_mcp_config import _mcp_config_payload
 from .handlers_measurements import (
     _MISSING_POSITIONS,
     _clear_missing_payload,
@@ -95,7 +97,14 @@ from .handlers_measurements import (
     _save_measurement_payload,
     _select_template_payload,
 )
+from .handlers_qc_settings import (
+    _qc_ignore_clear_payload,
+    _qc_ignore_payload,
+    _qc_settings_get_payload,
+    _qc_settings_update_payload,
+)
 from .handlers_review import (
+    _export_history_payload,
     _export_response,
     _export_summary_payload,
     _qc_payload,
@@ -104,6 +113,12 @@ from .handlers_review import (
     _repeat_compare_payload,
     _repeats_payload,
     _review_queue_payload,
+)
+from .handlers_template_library import (
+    _template_library_delete_payload,
+    _template_library_get_payload,
+    _template_library_import_payload,
+    _template_library_save_payload,
 )
 from .handlers_templates_batch import (
     _batch_apply_payload,
@@ -134,6 +149,8 @@ from .history import (
     _delete_repeat_payload,
     _frame_history_paths,
     _history_get_payload,
+    _history_jump_payload,
+    _history_log_payload,
     _history_state_payload,
     _history_step_payload,
     _history_summary,
@@ -467,6 +484,18 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/backup":
             self._send_json(200, _backup_status_payload(state, query))
             return
+        if path == "/api/mcp/config":
+            self._send_json(200, _mcp_config_payload(state, query))
+            return
+        if path == "/api/analytics/curves":
+            self._send_json(200, _analytics_curves_payload(state, query))
+            return
+        if path == "/api/qc/settings":
+            self._send_json(200, _qc_settings_get_payload(state, query))
+            return
+        if path == "/api/template-library":
+            self._send_json(200, _template_library_get_payload(state, query))
+            return
         if path == "/api/subjects":
             self._send_json(200, _subjects_payload(state))
             return
@@ -509,6 +538,9 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/export/summary":
             self._send_json(200, _export_summary_payload(state, query))
             return
+        if path == "/api/export/history":
+            self._send_json(200, _export_history_payload(state, query))
+            return
         if path == "/api/export/qc-report":
             data, filename = _qc_report_response(state, query)
             self._send_bytes(
@@ -544,6 +576,9 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/history":
             self._send_json(200, _history_get_payload(state, query))
+            return
+        if path == "/api/history/log":
+            self._send_json(200, _history_log_payload(state, query))
             return
         if path == "/api/agent/config":
             self._send_json(200, _agent_config_payload(state))
@@ -590,6 +625,27 @@ class ApiRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/backup/restore":
             self._send_json(200, _backup_restore_payload(state, body))
+            return
+        if path == "/api/qc/settings":
+            self._send_json(200, _qc_settings_update_payload(state, body))
+            return
+        if path == "/api/qc/ignore":
+            self._send_json(200, _qc_ignore_payload(state, body))
+            return
+        if path == "/api/qc/ignore/clear":
+            self._send_json(200, _qc_ignore_clear_payload(state, body))
+            return
+        if path == "/api/history/jump":
+            self._send_json(200, _history_jump_payload(state, body))
+            return
+        if path == "/api/template-library/save":
+            self._send_json(200, _template_library_save_payload(state, body))
+            return
+        if path == "/api/template-library/import":
+            self._send_json(200, _template_library_import_payload(state, body))
+            return
+        if path == "/api/template-library/delete":
+            self._send_json(200, _template_library_delete_payload(state, body))
             return
         if path == "/api/resolve":
             self._send_json(200, _resolve_payload(state, body))

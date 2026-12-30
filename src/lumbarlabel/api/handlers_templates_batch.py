@@ -53,37 +53,202 @@ def _templates_get_payload(
     }
 
 
+def _parse_template_levels(body: dict[str, Any]) -> list[str]:
+    raw_vertebrae = body.get("vertebrae")
+    if raw_vertebrae is None:
+        return list(VERTEBRAE)
+    if not isinstance(raw_vertebrae, list):
+        raise ApiError(
+            400,
+            "field 'vertebrae' must be a list of vertebra names",
+            f"got {type(raw_vertebrae).__name__}",
+        )
+    levels: list[str] = []
+    for index, item in enumerate(raw_vertebrae):
+        if not isinstance(item, str):
+            raise ApiError(
+                400,
+                f"vertebrae[{index}] must be a string",
+                f"got {item!r}",
+            )
+        if item not in VERTEBRAE:
+            raise ApiError(
+                400,
+                f"unknown vertebra: {item!r}",
+                f"available: {', '.join(VERTEBRAE)}",
+            )
+        if item not in levels:
+            levels.append(item)
+    return levels
+
+
+def _import_variants_into_target(
+    state: ApiState,
+    target_root: Path,
+    target_session: Session,
+    levels: list[str],
+    source_provider,
+    *,
+    overwrite_existing: bool,
+    history_label: str,
+) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
+    imported: dict[str, list[dict[str, Any]]] = {}
+    skipped: list[dict[str, Any]] = []
+    history_before = None
+    wrote_any = False
+
+    for level in levels:
+        source_variants, source_active = source_provider(level)
+        source_variants = list(source_variants)
+        if not source_variants and source_active is not None:
+            source_variants = [source_active]
+        source_variants = sorted(
+            source_variants, key=lambda item: int(item.version)
+        )
+        if not source_variants:
+            skipped.append(
+                {
+                    "vertebra": level,
+                    "source_image": "",
+                    "reason": "no_source_template",
+                }
+            )
+            continue
+
+        target_variants_before = target_session.template_variants_for(level)
+        if (
+            not target_variants_before
+            and target_session.template(level) is not None
+        ):
+            active = target_session.template(level)
+            assert active is not None
+            target_variants_before = [active]
+        had_templates = bool(target_variants_before)
+        original_active = target_session.template(level)
+        existing_by_key = {
+            mcp_ops._norm_source(item.source_image): item
+            for item in target_variants_before
+        }
+        imported_entries: list[dict[str, Any]] = []
+        saved_pairs: list[tuple[Template, Template]] = []
+        saved_active: Template | None = None
+        level_wrote = False
+        source_active_key = (
+            mcp_ops._norm_source(source_active.source_image)
+            if source_active is not None
+            else None
+        )
+
+        for src_template in source_variants:
+            src_key = mcp_ops._norm_source(src_template.source_image)
+            existing = existing_by_key.get(src_key)
+            if existing is not None and not overwrite_existing:
+                skipped.append(
+                    {
+                        "vertebra": level,
+                        "source_image": src_template.source_image,
+                        "reason": "source_exists",
+                    }
+                )
+                continue
+            new_template = Template.from_dict(
+                level, src_template.to_dict()
+            )
+            if (
+                existing is not None
+                and existing.source_image != new_template.source_image
+            ):
+                # Let save_template replace the normalized match in place
+                # instead of appending a duplicate variant.
+                existing.source_image = new_template.source_image
+            if history_before is None:
+                history_before = _capture_history_files(
+                    [target_session.store.templates_path]
+                )
+            saved = target_session.save_template(new_template)
+            wrote_any = True
+            level_wrote = True
+            imported_entries.append(
+                {
+                    "version": int(saved.version),
+                    "source_image": saved.source_image,
+                }
+            )
+            saved_pairs.append((src_template, saved))
+            if (
+                source_active is not None
+                and source_active_key == src_key
+                and int(src_template.version) == int(source_active.version)
+            ):
+                saved_active = saved
+            existing_by_key[src_key] = saved
+
+        if imported_entries:
+            imported[level] = imported_entries
+
+        if level_wrote:
+            active_changed = False
+            if not had_templates and source_active is not None:
+                chosen = saved_active
+                if chosen is None:
+                    for src_template, saved in saved_pairs:
+                        if (
+                            mcp_ops._norm_source(src_template.source_image)
+                            == source_active_key
+                        ):
+                            chosen = saved
+                            break
+                if chosen is not None:
+                    target_session.templates[level] = chosen
+                    active_changed = True
+            elif original_active is not None:
+                active_key = mcp_ops._norm_source(
+                    original_active.source_image
+                )
+                desired = None
+                variants = target_session.template_variants_for(level)
+                for item in variants:
+                    if (
+                        item.source_image == original_active.source_image
+                        and mcp_ops._norm_source(item.source_image)
+                        == active_key
+                    ):
+                        desired = item
+                        break
+                if desired is None:
+                    for item in variants:
+                        if (
+                            mcp_ops._norm_source(item.source_image)
+                            == active_key
+                        ):
+                            desired = item
+                            break
+                if (
+                    desired is not None
+                    and target_session.template(level) is not desired
+                ):
+                    target_session.templates[level] = desired
+                    active_changed = True
+            if active_changed:
+                target_session._persist_templates()
+
+    if wrote_any:
+        assert history_before is not None
+        _record_history(
+            state,
+            target_root,
+            history_label,
+            history_before,
+        )
+    return imported, skipped
+
+
 def _import_templates_payload(
     state: ApiState, body: dict[str, Any]
 ) -> dict[str, Any]:
     subject = _body_required_str(body, "subject")
     source_subject = _body_required_str(body, "source_subject")
-    raw_vertebrae = body.get("vertebrae")
-    if raw_vertebrae is None:
-        levels = list(VERTEBRAE)
-    else:
-        if not isinstance(raw_vertebrae, list):
-            raise ApiError(
-                400,
-                "field 'vertebrae' must be a list of vertebra names",
-                f"got {type(raw_vertebrae).__name__}",
-            )
-        levels = []
-        for index, item in enumerate(raw_vertebrae):
-            if not isinstance(item, str):
-                raise ApiError(
-                    400,
-                    f"vertebrae[{index}] must be a string",
-                    f"got {item!r}",
-                )
-            if item not in VERTEBRAE:
-                raise ApiError(
-                    400,
-                    f"unknown vertebra: {item!r}",
-                    f"available: {', '.join(VERTEBRAE)}",
-                )
-            if item not in levels:
-                levels.append(item)
+    levels = _parse_template_levels(body)
     overwrite_existing = _body_bool(
         body, "overwrite_existing", default=False
     )
@@ -101,154 +266,22 @@ def _import_templates_payload(
             )
         source_session = Session(source_root)
         target_session = Session(target_root)
-        imported: dict[str, list[dict[str, Any]]] = {}
-        skipped: list[dict[str, Any]] = []
-        history_before = None
-        wrote_any = False
 
-        for level in levels:
-            source_variants = source_session.template_variants_for(level)
-            source_active = source_session.template(level)
-            if not source_variants and source_active is not None:
-                source_variants = [source_active]
-            source_variants = sorted(
-                source_variants, key=lambda item: int(item.version)
-            )
-            if not source_variants:
-                skipped.append(
-                    {
-                        "vertebra": level,
-                        "source_image": "",
-                        "reason": "no_source_template",
-                    }
-                )
-                continue
-
-            target_variants_before = target_session.template_variants_for(level)
-            if (
-                not target_variants_before
-                and target_session.template(level) is not None
-            ):
-                active = target_session.template(level)
-                assert active is not None
-                target_variants_before = [active]
-            had_templates = bool(target_variants_before)
-            original_active = target_session.template(level)
-            existing_by_key = {
-                mcp_ops._norm_source(item.source_image): item
-                for item in target_variants_before
-            }
-            imported_entries: list[dict[str, Any]] = []
-            saved_pairs: list[tuple[Template, Template]] = []
-            saved_active: Template | None = None
-            level_wrote = False
-            source_active_key = (
-                mcp_ops._norm_source(source_active.source_image)
-                if source_active is not None
-                else None
+        def source_provider(level: str):
+            return (
+                source_session.template_variants_for(level),
+                source_session.template(level),
             )
 
-            for src_template in source_variants:
-                src_key = mcp_ops._norm_source(src_template.source_image)
-                existing = existing_by_key.get(src_key)
-                if existing is not None and not overwrite_existing:
-                    skipped.append(
-                        {
-                            "vertebra": level,
-                            "source_image": src_template.source_image,
-                            "reason": "source_exists",
-                        }
-                    )
-                    continue
-                new_template = Template.from_dict(
-                    level, src_template.to_dict()
-                )
-                if (
-                    existing is not None
-                    and existing.source_image != new_template.source_image
-                ):
-                    # Let save_template replace the normalized match in place
-                    # instead of appending a duplicate variant.
-                    existing.source_image = new_template.source_image
-                if history_before is None:
-                    history_before = _capture_history_files(
-                        [target_session.store.templates_path]
-                    )
-                saved = target_session.save_template(new_template)
-                wrote_any = True
-                level_wrote = True
-                imported_entries.append(
-                    {
-                        "version": int(saved.version),
-                        "source_image": saved.source_image,
-                    }
-                )
-                saved_pairs.append((src_template, saved))
-                if (
-                    source_active is not None
-                    and source_active_key == src_key
-                    and int(src_template.version) == int(source_active.version)
-                ):
-                    saved_active = saved
-                existing_by_key[src_key] = saved
-
-            if imported_entries:
-                imported[level] = imported_entries
-
-            if level_wrote:
-                active_changed = False
-                if not had_templates and source_active is not None:
-                    chosen = saved_active
-                    if chosen is None:
-                        for src_template, saved in saved_pairs:
-                            if (
-                                mcp_ops._norm_source(src_template.source_image)
-                                == source_active_key
-                            ):
-                                chosen = saved
-                                break
-                    if chosen is not None:
-                        target_session.templates[level] = chosen
-                        active_changed = True
-                elif original_active is not None:
-                    active_key = mcp_ops._norm_source(
-                        original_active.source_image
-                    )
-                    desired = None
-                    variants = target_session.template_variants_for(level)
-                    for item in variants:
-                        if (
-                            item.source_image == original_active.source_image
-                            and mcp_ops._norm_source(item.source_image)
-                            == active_key
-                        ):
-                            desired = item
-                            break
-                    if desired is None:
-                        for item in variants:
-                            if (
-                                mcp_ops._norm_source(item.source_image)
-                                == active_key
-                            ):
-                                desired = item
-                                break
-                    if (
-                        desired is not None
-                        and target_session.template(level) is not desired
-                    ):
-                        target_session.templates[level] = desired
-                        active_changed = True
-                if active_changed:
-                    target_session._persist_templates()
-
-        if wrote_any:
-            assert history_before is not None
-            _record_history(
-                state,
-                target_root,
-                f"导入模板（来自 {source_root.name}）",
-                history_before,
-            )
+        imported, skipped = _import_variants_into_target(
+            state,
+            target_root,
+            target_session,
+            levels,
+            source_provider,
+            overwrite_existing=overwrite_existing,
+            history_label=f"导入模板（来自 {source_root.name}）",
+        )
         return {
             "ok": True,
             "subject": target_root.name,
@@ -257,7 +290,6 @@ def _import_templates_payload(
             "skipped": skipped,
             "templates": _templates_payload(target_session),
         }
-
 
 def _batch_preview_payload(
     state: ApiState, body: dict[str, Any]

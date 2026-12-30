@@ -4,13 +4,32 @@
 
 ## 安装与启动
 
+### 应用内配置向导（推荐）
+
+在桌面应用“设置 → MCP 服务”中点击“配置向导”，选择 Claude Desktop / Cursor / VS Code / 通用 JSON：
+
+- 可直接复制或下载对应客户端的 JSON 配置；仅写入 `LUMBARLABEL_DATA_ROOT`、可选 `LUMBARLABEL_CONFIG_DIR` 及开发模式 `PYTHONPATH`，不包含任何 API Key 或 token。客户端重启/重新加载后生效。
+- 若找到与 API sidecar 同目录的打包程序 `lumbarlabel-mcp(.exe)`，向导会使用该打包命令；否则生成开发环境 Python 命令（优先项目 `.venv` 的 Python，`-m lumbarlabel.mcp_server`）。
+- 可用环境变量 `LUMBARLABEL_MCP_COMMAND` 显式指定自定义 MCP 启动命令。
+
+### 开发模式手动启动
+
 ```powershell
 uv sync --dev
 $env:LUMBARLABEL_DATA_ROOT = "D:\path\to\data"
 uv run python -m lumbarlabel.mcp_server
 ```
 
-`mcp` 已包含在 dev 依赖组；不安装 dev 工具（pytest / PyInstaller）时可运行 `uv sync --extra mcp`。客户端配置示例（路径按实际修改）：
+`mcp` 已包含在 dev 依赖组；不安装 dev 工具（pytest / PyInstaller）时可运行 `uv sync --extra mcp`。打包独立 MCP server：
+
+```powershell
+uv run python scripts/build_mcp_server.py
+# 或 scripts/build_mcp_server.ps1 / .sh；输出 src-tauri/bin/lumbarlabel-mcp(.exe)
+```
+
+脚本使用 PyInstaller 构建 `lumbarlabel-mcp` 并通过 MCP `initialize` 握手验证（可用 `--skip-verify` 跳过）；Tauri 资源会随安装包携带该程序。
+
+客户端配置示例（路径按实际修改，也可直接使用应用内配置向导）：
 
 ```json
 {

@@ -120,36 +120,45 @@ def test_multiple_templates_per_vertebra_and_switch(subject):
 
 
 def test_corrupt_json_is_quarantined_and_preserved(subject):
+    # Corrupt JSON is reported on read without renaming/moving the file;
+    # a later write preserves the corrupt copy aside instead of rotating .bak.
     store = SubjectStore(subject)
+    store.templates_path.parent.mkdir(parents=True, exist_ok=True)
     store.templates_path.write_text("{not json", encoding="utf-8")
     templates_bak = store.templates_path.with_name("templates.json.bak")
     templates_bak.write_text('{"previous": "backup"}', encoding="utf-8")
 
     assert store.load_templates() == {}
     assert len(store.load_errors) >= 1
-    corrupt_templates = list(store.templates_path.parent.glob("templates.json.corrupt-*"))
-    assert len(corrupt_templates) == 1
-    assert corrupt_templates[0].read_text(encoding="utf-8") == "{not json"
-    assert not store.templates_path.exists()
+    assert store.templates_path.exists()
+    assert store.templates_path.read_text(encoding="utf-8") == "{not json"
+    assert not list(
+        store.templates_path.parent.glob("templates.json.corrupt-*")
+    )
 
     contour = [[0, 0], [40, 0], [40, 30], [0, 30]]
     template = Template.build("L3", contour, [0, 1], "high_dose/D01-R01.jpg")
     store.save_templates({"L3": template})
     assert store.load_templates()["L3"].area_px2 == pytest.approx(1200.0)
     assert templates_bak.read_text(encoding="utf-8") == '{"previous": "backup"}'
+    corrupt_templates = list(
+        store.templates_path.parent.glob("templates.json.corrupt-*")
+    )
+    assert len(corrupt_templates) == 1
+    assert corrupt_templates[0].read_text(encoding="utf-8") == "{not json"
 
     image = subject / "low_dose" / "D01_f0015.jpg"
     frame_path = store.frame_path(image)
+    frame_path.parent.mkdir(parents=True, exist_ok=True)
     frame_path.write_text("{broken", encoding="utf-8")
     frame_bak = frame_path.with_name(frame_path.name + ".bak")
     frame_bak.write_text('{"previous": "frame backup"}', encoding="utf-8")
     errors_before = len(store.load_errors)
     assert store.load_frame(image).vertebrae == {}
     assert len(store.load_errors) > errors_before
-    corrupt_frames = list(frame_path.parent.glob(frame_path.name + ".corrupt-*"))
-    assert len(corrupt_frames) == 1
-    assert corrupt_frames[0].read_text(encoding="utf-8") == "{broken"
-    assert not frame_path.exists()
+    assert frame_path.exists()
+    assert frame_path.read_text(encoding="utf-8") == "{broken"
+    assert not list(frame_path.parent.glob(frame_path.name + ".corrupt-*"))
 
     store.save_frame(
         image,
@@ -157,15 +166,26 @@ def test_corrupt_json_is_quarantined_and_preserved(subject):
     )
     assert frame_path.exists()
     assert frame_bak.read_text(encoding="utf-8") == '{"previous": "frame backup"}'
+    corrupt_frames = list(
+        frame_path.parent.glob(frame_path.name + ".corrupt-*")
+    )
+    assert len(corrupt_frames) == 1
+    assert corrupt_frames[0].read_text(encoding="utf-8") == "{broken"
 
-    # Structurally invalid JSON is quarantined the same way.
+    # Structurally invalid JSON is reported on read and left in place.
     store.templates_path.write_text('{"templates": []}', encoding="utf-8")
+    errors_before = len(store.load_errors)
     assert store.load_templates() == {}
-    assert not store.templates_path.exists()
-    frame_path.write_text("[1, 2, 3]", encoding="utf-8")
-    assert store.load_frame(image).vertebrae == {}
-    assert not frame_path.exists()
+    assert len(store.load_errors) > errors_before
+    assert store.templates_path.exists()
+    assert store.templates_path.read_text(encoding="utf-8") == '{"templates": []}'
 
+    frame_path.write_text("[1, 2, 3]", encoding="utf-8")
+    errors_before = len(store.load_errors)
+    assert store.load_frame(image).vertebrae == {}
+    assert len(store.load_errors) > errors_before
+    assert frame_path.exists()
+    assert frame_path.read_text(encoding="utf-8") == "[1, 2, 3]"
 
 def test_empty_frame_removes_json(subject):
     session = Session(subject)

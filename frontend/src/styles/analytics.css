@@ -1,0 +1,701 @@
+/* ------------------------------------------------------------------ */
+/* Analytics: curve dashboard, operation history, QC settings           */
+/* ------------------------------------------------------------------ */
+
+/* Curve toolbar + legend */
+.curve-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.dropdown.curve-series-filter {
+  width: 136px;
+  flex: none;
+}
+
+.curve-metric-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid var(--border-soft);
+}
+
+.curve-metric-toggle .btn {
+  height: 22px;
+  padding: 0 9px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.curve-metric-toggle .btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: transparent;
+  color: var(--text);
+}
+
+.curve-metric-toggle .btn.is-active {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: var(--text);
+}
+
+.curve-toolbar-summary {
+  white-space: nowrap;
+}
+
+.curve-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--border-soft);
+}
+
+.curve-legend-levels,
+.curve-legend-notes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.curve-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.curve-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.curve-legend-dot-draft {
+  background: #1c1c1e;
+  border: 1.5px dashed currentColor;
+  width: 9px;
+  height: 9px;
+}
+
+.curve-legend-qc {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  transform: rotate(45deg);
+  border: 1.5px solid var(--red);
+  background: rgba(255, 69, 58, 0.16);
+  border-radius: 1px;
+}
+
+.curve-threshold-note {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.curve-error {
+  margin-bottom: 8px;
+}
+
+/* Chart */
+.curve-chart-card {
+  border-radius: 11px;
+  border: 1px solid var(--border-soft);
+  background: linear-gradient(180deg, rgba(17, 18, 20, 0.78), rgba(13, 14, 16, 0.6));
+  padding: 8px 10px 6px;
+}
+
+.curve-chart-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.curve-chart {
+  display: block;
+  width: 100%;
+  min-width: 620px;
+  height: auto;
+  user-select: none;
+}
+
+.curve-chart text {
+  font-family: var(--font-sans);
+}
+
+.curve-grid-line {
+  stroke: rgba(255, 255, 255, 0.075);
+  stroke-width: 1;
+}
+
+.curve-grid-line.is-zero {
+  stroke: rgba(255, 255, 255, 0.22);
+  stroke-dasharray: 3 3;
+}
+
+.curve-axis-line {
+  stroke: rgba(255, 255, 255, 0.16);
+  stroke-width: 1;
+}
+
+.curve-axis-tick {
+  stroke: rgba(255, 255, 255, 0.16);
+  stroke-width: 1;
+}
+
+.curve-axis-label {
+  fill: var(--faint);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.curve-line {
+  pointer-events: none;
+  opacity: 0.92;
+}
+
+.curve-point {
+  cursor: pointer;
+  transition: r 0.12s ease;
+}
+
+.curve-point:hover {
+  r: 5.2;
+}
+
+.curve-point-draft {
+  opacity: 0.95;
+}
+
+.curve-qc-marker {
+  cursor: pointer;
+  transition: fill 0.12s ease;
+}
+
+.curve-qc-marker:hover {
+  fill: rgba(255, 69, 58, 0.34);
+}
+
+.curve-hover-info {
+  min-height: 18px;
+  padding: 4px 2px 0;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.curve-empty-hint {
+  font-size: 11px;
+  color: var(--faint);
+}
+
+/* Lower summary + QC issues */
+.curve-dashboard-lower {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.curve-summary-card,
+.curve-qc-section {
+  min-width: 0;
+  border-radius: 11px;
+  border: 1px solid var(--border-soft);
+  background: rgba(255, 255, 255, 0.03);
+  padding: 10px 11px;
+}
+
+.curve-section-title {
+  margin: 0 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.curve-section-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.curve-stats {
+  display: flex;
+  gap: 18px;
+  margin-bottom: 10px;
+}
+
+.curve-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.curve-stat-label {
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.curve-stat-value {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.curve-ranges {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.curve-range-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.curve-range-level {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.curve-range-values {
+  white-space: nowrap;
+}
+
+.curve-range-count {
+  color: var(--faint);
+}
+
+.curve-qc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 146px;
+  overflow-y: auto;
+  margin: 0 -4px;
+  padding: 0 4px;
+}
+
+.curve-qc-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 26px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.curve-qc-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--border-soft);
+  color: var(--text);
+}
+
+.curve-qc-item-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.curve-qc-frame {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: #d1d1d6;
+}
+
+.curve-qc-level {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.curve-qc-sep {
+  color: var(--faint);
+}
+
+.curve-qc-kind {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.curve-qc-value {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.curve-qc-empty {
+  font-size: 11.5px;
+  color: var(--faint);
+  padding: 6px 2px;
+}
+
+/* History dialog */
+.history-summary {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--border-soft);
+}
+
+.history-summary-main {
+  min-width: 0;
+}
+
+.history-summary-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.history-summary-hint {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.history-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.history-notice,
+.qc-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(48, 209, 88, 0.1);
+  border: 1px solid rgba(48, 209, 88, 0.24);
+  color: #9ae6a8;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.history-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.history-origin {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.history-origin.is-current {
+  color: var(--muted);
+}
+
+.history-origin-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--faint);
+  flex: none;
+}
+
+.history-origin.is-current .history-origin-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.history-entry {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border-soft);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.history-entry.is-current {
+  border-color: rgba(10, 132, 255, 0.42);
+  background: rgba(10, 132, 255, 0.1);
+}
+
+.history-entry.is-undone {
+  opacity: 0.72;
+}
+
+.history-entry-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.history-entry.is-current .history-entry-index {
+  background: rgba(10, 132, 255, 0.25);
+  color: #d9ecff;
+}
+
+.history-entry-main {
+  min-width: 0;
+}
+
+.history-entry-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-entry.is-undone .history-entry-label {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: rgba(255, 255, 255, 0.28);
+}
+
+.history-entry-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.history-state {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.history-state-applied {
+  background: rgba(48, 209, 88, 0.13);
+  color: #8ee99f;
+}
+
+.history-state-undone {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--faint);
+}
+
+.history-current-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(10, 132, 255, 0.2);
+  color: #cfe8ff;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.history-restore-btn {
+  flex: none;
+}
+
+/* QC settings panel + row actions */
+.qc-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.qc-row-actions .btn {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 10.5px;
+}
+
+.qc-ignored-count {
+  flex: none;
+}
+
+.qc-action-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.qc-settings-panel {
+  margin-bottom: 10px;
+  padding: 10px 11px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--border-soft);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.qc-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 9px;
+}
+
+.qc-settings-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.qc-settings-ignored {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.qc-settings-loading {
+  padding: 14px 8px;
+}
+
+.qc-settings-empty {
+  padding: 12px 8px;
+}
+
+.qc-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.qc-settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.qc-settings-field .field-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.qc-settings-field .text-input {
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.qc-settings-field .text-input:disabled {
+  opacity: 0.55;
+}
+
+.qc-settings-panel .dialog-error,
+.qc-settings-panel .qc-notice {
+  margin-top: 9px;
+  margin-bottom: 0;
+}
+
+.qc-settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+@media (max-width: 760px) {
+  .qc-settings-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .curve-dashboard-lower {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .curve-point,
+  .curve-qc-marker,
+  .curve-qc-item {
+    transition: none;
+  }
+}

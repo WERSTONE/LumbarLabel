@@ -70,7 +70,7 @@ describe('fetchTrackPreflight', () => {
     expect(result).toEqual(PREFLIGHT);
     expect(fetchMock.mock.calls[0]).toEqual([
       '/api/agent/track_preflight?subject=0001&series=%E9%AB%98%E5%89%82%E9%87%8FX%E7%BA%BF&frame=R01.jpg&frame_count=5',
-      undefined,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ]);
 
     await fetchTrackPreflight({
@@ -80,7 +80,7 @@ describe('fetchTrackPreflight', () => {
     });
     expect(fetchMock.mock.calls[1]).toEqual([
       '/api/agent/track_preflight?subject=0001&series=%E9%AB%98%E5%89%82%E9%87%8FX%E7%BA%BF&frame=R01.jpg',
-      undefined,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ]);
   });
 });
@@ -99,10 +99,13 @@ describe('testAgentCapabilities', () => {
 
     expect(result).toEqual(CAPABILITY);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith('/api/agent/test_capabilities', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(overrides),
-    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/agent/test_capabilities',
+      expect.objectContaining({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(overrides),
+      }),
+    );
   });
 });

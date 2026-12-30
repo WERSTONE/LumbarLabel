@@ -12,6 +12,7 @@ import {
 import { Dropdown } from './Dropdown';
 import { Icon } from './Icons';
 import { Modal } from './Modal';
+import { TemplateLibraryPanel } from './TemplateLibraryPanel';
 
 interface TemplateImportDialogProps {
   subject: string;
@@ -42,6 +43,8 @@ export function TemplateImportDialog({
   const [overwrite, setOverwrite] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mode, setMode] = useState<'subjects' | 'library'>('subjects');
+  const [libraryBusy, setLibraryBusy] = useState(false);
   const overwriteId = useId();
 
   useEffect(() => {
@@ -115,8 +118,41 @@ export function TemplateImportDialog({
   };
 
   return (
-    <Modal title={`导入模板 · ${subject}`} onClose={onClose} width={500} closeDisabled={busy}>
-      {sources.length === 0 ? (
+    <Modal
+      title={`导入模板 · ${subject}`}
+      onClose={onClose}
+      width={500}
+      closeDisabled={busy || libraryBusy}
+    >
+      <div className="template-mode-switch" role="group" aria-label="模板来源">
+        <button
+          type="button"
+          className={`template-mode-btn ${mode === 'subjects' ? 'is-active' : ''}`}
+          aria-pressed={mode === 'subjects'}
+          disabled={busy || libraryBusy}
+          onClick={() => setMode('subjects')}
+        >
+          其他对象
+        </button>
+        <button
+          type="button"
+          className={`template-mode-btn ${mode === 'library' ? 'is-active' : ''}`}
+          aria-pressed={mode === 'library'}
+          disabled={busy || libraryBusy}
+          onClick={() => setMode('library')}
+        >
+          共享模板库
+        </button>
+      </div>
+      {mode === 'library' ? (
+        <TemplateLibraryPanel
+          subject={subject}
+          existingTemplates={existingTemplates}
+          onClose={onClose}
+          onImported={onImported}
+          onBusyChange={setLibraryBusy}
+        />
+      ) : sources.length === 0 ? (
         <>
           <div className="dialog-empty template-import-empty">
             <Icon name="template" size={22} />

@@ -33,6 +33,8 @@ sidecar with `std::process::Command` and a Windows Job Object for cleanup.
 
 - `src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json`, `src-tauri/src/{main,lib}.rs`
 - `src-tauri/icons/` — application icons (32/128/256/512 PNG and multi-size ICO)
+- `run-tauri.ps1` / `run-tauri.sh` — Windows/Linux dev launch wrappers
+- `scripts/build_mcp_server.py` / `.ps1` / `.sh` — PyInstaller build for the standalone `lumbarlabel-mcp` MCP server (bundled alongside the API sidecar resource)
 - `scripts/build_sidecar.py` — cross-platform PyInstaller sidecar build/verification (Windows outputs `.exe`, Unix outputs `lumbarlabel-api`)
 - `scripts/build_sidecar.ps1` / `scripts/build_sidecar.sh` — platform wrappers
 - `run-web.ps1` / `run-tauri.ps1` (Windows PowerShell) and `run-web.sh` / `run-tauri.sh` (Linux)
@@ -84,9 +86,8 @@ shown immediately and the frontend handles API startup errors.
 
 Tauri config highlights: `productName`/`identifier` = `LumbarLabel` / `com.lumbarlabel.desktop`,
 version `0.1.1`; window `main` 1440x920 (min 1024x640, `decorations: false`, custom titlebar);
-`frontendDist: ../frontend/dist`; `devUrl: http://localhost:5173`; bundle resource copies
-`bin/lumbarlabel-api.exe` (Windows) or `bin/lumbarlabel-api` (Linux) into the installed
-app resources. Capabilities grant only `main` window controls
+`frontendDist: ../frontend/dist`; `devUrl: http://localhost:5173`; bundle resources copy
+`bin/lumbarlabel-api.exe` / `bin/lumbarlabel-mcp.exe` (Windows) or `bin/lumbarlabel-api` / `bin/lumbarlabel-mcp` (Linux) into the installed app resources. Capabilities grant only `main` window controls
 (minimize/maximize/unmaximize/toggle-maximize/close/start-dragging), the native directory picker
 (`dialog:allow-open`), plus `core:default`; the app
 command `get_api_config` is a custom `invoke_handler` command and needs no extra capability. No
@@ -120,9 +121,11 @@ cd src-tauri
 The sidecar build uses PyInstaller `--onefile` with `--paths src`, collecting `lumbarlabel.api`
 and `lumbarlabel.core`, hidden imports for `PIL.Image*`, and excluding heavy/unused modules.
 Unless verification is skipped, it launches the sidecar on a free loopback port with a temp data
-root, polls `/api/health` for HTTP 200, then kills the process tree (Windows `taskkill`; POSIX
-process group) and removes the temp directory. PyInstaller cannot cross-compile: build the
-sidecar on each target OS/architecture.
+root and per-launch token, checks unauthenticated `/api/health`, authenticated `/api/subjects`
+with `X-LumbarLabel-Token`, and `401` without the token, then kills the process tree (Windows
+`taskkill`; POSIX process group) and removes the temp directory. `scripts/build_mcp_server.py`
+builds the standalone MCP server (`lumbarlabel-mcp`) and verifies an MCP `initialize` handshake.
+PyInstaller cannot cross-compile: build sidecars on each target OS/architecture.
 
 Artifacts:
 

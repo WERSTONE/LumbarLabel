@@ -5,7 +5,8 @@
       "nsis"
     ],
     "resources": {
-      "bin/lumbarlabel-api.exe": "lumbarlabel-api.exe"
+      "bin/lumbarlabel-api.exe": "lumbarlabel-api.exe",
+      "bin/lumbarlabel-mcp.exe": "lumbarlabel-mcp.exe"
     }
   }
 }

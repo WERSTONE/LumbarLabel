@@ -119,7 +119,10 @@ describe('API requests', () => {
     const fetchMock = vi.fn(async () => mockResponse({ subjects: [] }));
     vi.stubGlobal('fetch', fetchMock);
     await expect(fetchSubjects()).resolves.toEqual({ subjects: [] });
-    expect(fetchMock).toHaveBeenCalledWith('/api/subjects', undefined);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/subjects',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
 
     fetchMock.mockResolvedValueOnce(mockResponse({ ok: true }));
     const saveBody = {
@@ -467,7 +470,10 @@ describe('phase 3 API config bootstrap and auth', () => {
     const fetchMock = vi.fn(async () => mockResponse({ subjects: [] }));
     vi.stubGlobal('fetch', fetchMock);
     await fetchSubjects();
-    expect(fetchMock).toHaveBeenCalledWith('/api/subjects', undefined);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/subjects',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(apiUrl('/image', { subject: 'a' })).toBe('/api/image?subject=a');
     expect(apiUrl('context', { subject: 's' })).toBe('/api/context?subject=s');
   });
@@ -575,7 +581,10 @@ describe('phase 3 API config bootstrap and auth', () => {
     const fetchMock = vi.fn(async () => mockResponse({ subjects: [] }));
     vi.stubGlobal('fetch', fetchMock);
     await fetchSubjects();
-    expect(fetchMock).toHaveBeenCalledWith('http://127.0.0.1:8765/api/subjects', undefined);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:8765/api/subjects',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
   });
 
   it('times out get_api_config instead of hanging boot', async () => {

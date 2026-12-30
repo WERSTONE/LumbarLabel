@@ -220,3 +220,130 @@ def test_backup_routes_and_agent_retry_route(api):
 
     retry = client.post("/api/agent/jobs/does-not-exist/retry", {})
     assert retry.status == 404
+
+
+def test_round3_analytics_qc_history_export_routes(api):
+    client = api["client"]
+
+    curves = client.get(
+        "/api/analytics/curves", {"subject": "0001", "series": "high"}
+    )
+    assert curves.status == 200
+    curve_payload = curves.json()
+    assert curve_payload["series"] == "high"
+    assert len(curve_payload["frames"]) == 3
+    assert len(curve_payload["vertebrae"]) == 6
+
+    qc_settings = client.get("/api/qc/settings", {"subject": "0001"})
+    assert qc_settings.status == 200
+    thresholds = qc_settings.json()["thresholds"]
+    assert thresholds["angle_threshold"] == 25.0
+    updated = client.post(
+        "/api/qc/settings",
+        {"subject": "0001", "thresholds": {"angle_threshold": 18.5}},
+    )
+    assert updated.status == 200
+    assert updated.json()["thresholds"]["angle_threshold"] == 18.5
+    ignored = client.post(
+        "/api/qc/ignore",
+        {
+            "subject": "0001",
+            "series": "high",
+            "frame": "f1.jpg",
+            "vertebra": "L1",
+            "kind": "low_edge_score",
+        },
+    )
+    assert ignored.status == 200
+    assert len(ignored.json()["ignored"]) == 1
+    cleared = client.post("/api/qc/ignore/clear", {"subject": "0001"})
+    assert cleared.status == 200
+    assert cleared.json()["ignored"] == []
+
+    saved = client.post(
+        "/api/measurements/save",
+        {
+            **BASE,
+            "vertebra": "L1",
+            "transform": {"cx": 60.0, "cy": 50.0, "lam": 0.8, "phi_deg": 0.0},
+            "review_state": "confirmed",
+        },
+    )
+    assert saved.status == 200, saved.body
+    log = client.get("/api/history/log", {"subject": "0001"})
+    assert log.status == 200
+    log_payload = log.json()
+    assert log_payload["position"] == 1
+    assert log_payload["entries"][-1]["state"] == "applied"
+    jumped = client.post("/api/history/jump", {"subject": "0001", "position": 0})
+    assert jumped.status == 200
+    assert jumped.json()["history"]["undo_count"] == 0
+    log_after = client.get("/api/history/log", {"subject": "0001"}).json()
+    assert log_after["position"] == 0
+    assert log_after["entries"][-1]["state"] == "undone"
+
+    summary = client.get(
+        "/api/export/summary",
+        {
+            "subject": "0001",
+            "series": "high",
+            "frame_start": "f1.jpg",
+            "frame_end": "f2.jpg",
+        },
+    )
+    assert summary.status == 200
+    assert summary.json()["frames"]["total"] == 2
+    exported = client.get(
+        "/api/export",
+        {
+            "subject": "0001",
+            "format": "csv",
+            "series": "high",
+            "frame_start": "f1.jpg",
+            "frame_end": "f1.jpg",
+        },
+    )
+    assert exported.status == 200
+    assert exported.content_type == "application/zip"
+    history = client.get("/api/export/history", {"subject": "0001"})
+    assert history.status == 200
+    entries = history.json()["entries"]
+    assert entries and entries[0]["format"] == "csv"
+    assert entries[0]["frame_start"] == "f1.jpg"
+
+    mcp = client.get("/api/mcp/config", {"client": "cursor"})
+    assert mcp.status == 200
+    mcp_payload = mcp.json()
+    assert mcp_payload["client"] == "cursor"
+    assert "mcpServers" in mcp_payload["config"]
+    assert client.get("/api/mcp/config", {"client": "bad"}).status == 400
+
+
+def test_round3_template_library_routes(api):
+    client = api["client"]
+    listed = client.get("/api/template-library")
+    assert listed.status == 200
+    assert listed.json()["entries"] == []
+    saved = client.post(
+        "/api/template-library/save",
+        {"subject": "0001", "name": "共享 L1", "vertebrae": ["L1"]},
+    )
+    assert saved.status == 200, saved.body
+    entry = saved.json()["entry"]
+    assert entry["name"] == "共享 L1"
+    assert entry["vertebrae"] == ["L1"]
+    listed = client.get("/api/template-library").json()
+    assert len(listed["entries"]) == 1
+    imported = client.post(
+        "/api/template-library/import",
+        {"subject": "0002", "entry_id": entry["id"]},
+    )
+    assert imported.status == 200, imported.body
+    imported_payload = imported.json()
+    assert imported_payload["imported"]["L1"]
+    assert imported_payload["templates"]["L1"]
+    deleted = client.post(
+        "/api/template-library/delete", {"id": entry["id"]}
+    )
+    assert deleted.status == 200
+    assert deleted.json()["entries"] == []

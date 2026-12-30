@@ -6,7 +6,8 @@
       "appimage"
     ],
     "resources": {
-      "bin/lumbarlabel-api": "lumbarlabel-api"
+      "bin/lumbarlabel-api": "lumbarlabel-api",
+      "bin/lumbarlabel-mcp": "lumbarlabel-mcp"
     }
   }
 }

@@ -13,7 +13,7 @@ import zipfile
 from PIL import Image
 
 from ..core import export as core_export
-from ..core import mcp_ops
+from ..core import export_history, mcp_ops, qc_settings
 from ..core.models import FrameAnnotation, VERTEBRAE, frame_status
 from ..core.qc import scan_subject_qc
 from ..core.repeatability import aggregate_repeatability, compare_frames
@@ -26,6 +26,15 @@ from .common import (
     _query_int,
     _query_value,
 )
+
+def _export_scope_from_query(
+    query: dict[str, list[str]],
+) -> tuple[str | None, str | None, str | None]:
+    series = _query_value(query, "series", required=False, default=None)
+    frame_start = _query_value(query, "frame_start", required=False, default=None)
+    frame_end = _query_value(query, "frame_end", required=False, default=None)
+    return series, frame_start, frame_end
+
 
 def _qc_payload(
     state: ApiState, query: dict[str, list[str]]
@@ -47,16 +56,27 @@ def _qc_payload(
         )
     limit = int(limit)
     root = mcp_ops.resolve_subject(subject, state.data_root)
-    issues = scan_subject_qc(root, series=series, repeat=repeat)
+    settings = qc_settings.get_settings(root)
+    all_issues = scan_subject_qc(
+        root,
+        series=series,
+        repeat=repeat,
+        **qc_settings.threshold_kwargs(settings["thresholds"]),
+    )
+    issues = qc_settings.filter_issues(all_issues, settings["ignored"])
+    ignored_count = len(all_issues) - len(issues)
     total = len(issues)
     page = issues[:limit]
-    return {
+    payload = {
         "subject": root.name,
         "count": total,
         "total": total,
         "truncated": total > len(page),
         "issues": [issue.to_dict() for issue in page],
     }
+    if ignored_count:
+        payload["ignored_count"] = ignored_count
+    return payload
 
 
 def _review_queue_item_records(
@@ -252,7 +272,16 @@ def _review_queue_payload(
     }
 
 
-def _export_summary_for_root(root: Path) -> dict[str, Any]:
+def _export_summary_for_root(
+    root: Path,
+    *,
+    series: str | None = None,
+    frame_start: str | None = None,
+    frame_end: str | None = None,
+) -> dict[str, Any]:
+    scoped = core_export._scope_series(
+        root, series=series, frame_start=frame_start, frame_end=frame_end
+    )
     session = Session(root)
     frame_counts = {
         "total": 0,
@@ -275,8 +304,8 @@ def _export_summary_for_root(root: Path) -> dict[str, Any]:
         "draft": 0,
         "ai_drafts": 0,
     }
-    for series in scan_subject(root):
-        for image in series.images:
+    for _series_entry, scoped_images, _scope_start, _scope_end in scoped:
+        for image in scoped_images:
             frame_counts["total"] += 1
             if not session.store.is_annotated(image):
                 frame_counts["none"] += 1
@@ -328,8 +357,28 @@ def _export_summary_payload(
     state: ApiState, query: dict[str, list[str]]
 ) -> dict[str, Any]:
     subject = _query_value(query, "subject", required=True)
+    series, frame_start, frame_end = _export_scope_from_query(query)
     root = mcp_ops.resolve_subject(subject, state.data_root)
-    return _export_summary_for_root(root)
+    try:
+        payload = _export_summary_for_root(
+            root, series=series, frame_start=frame_start, frame_end=frame_end
+        )
+    except ValueError as exc:
+        raise ApiError(400, "导出范围无效", str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise ApiError(404, "导出目标不存在", str(exc)) from exc
+    scope = {
+        key: value
+        for key, value in (
+            ("series", series),
+            ("frame_start", frame_start),
+            ("frame_end", frame_end),
+        )
+        if value is not None
+    }
+    if scope:
+        payload["scope"] = scope
+    return payload
 
 
 def _collect_report_notes(root: Path) -> list[dict[str, str]]:
@@ -387,7 +436,12 @@ def _qc_report_response(
     subject = _query_value(query, "subject", required=True)
     root = mcp_ops.resolve_subject(subject, state.data_root)
     summary = _export_summary_for_root(root)
-    issues = scan_subject_qc(root)
+    settings = qc_settings.get_settings(root)
+    all_issues = scan_subject_qc(
+        root, **qc_settings.threshold_kwargs(settings["thresholds"])
+    )
+    issues = qc_settings.filter_issues(all_issues, settings["ignored"])
+    ignored_count = len(all_issues) - len(issues)
     repeatability = aggregate_repeatability(root)
     notes = _collect_report_notes(root)
     generated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -483,6 +537,11 @@ def _qc_report_response(
             f"<tbody>{note_rows}</tbody></table></section>"
         )
 
+    ignored_note = (
+        f"<p class=\"muted\">已按保存的 QC 规则忽略 {ignored_count} 条。</p>"
+        if ignored_count > 0
+        else ""
+    )
     title = f"LumbarLabel 质控报告 · {root.name}"
     html_text = f"""<!doctype html>
 <html lang="zh-CN">
@@ -553,7 +612,7 @@ tbody tr:nth-child(even) {{ background: #f8fafc; }}
 <section class="card">
 <h2>QC 可疑记录</h2>
 <p>共 {len(issues)} 条可疑记录。</p>
-<div class="badges">按类型：{kind_items}</div>
+{ignored_note}<div class="badges">按类型：{kind_items}</div>
 {qc_table}
 </section>
 <section class="card">
@@ -569,7 +628,17 @@ tbody tr:nth-child(even) {{ background: #f8fafc; }}
 </body>
 </html>
 """
-    return html_text.encode("utf-8"), f"{root.name}_qc_report.html"
+    filename = f"{root.name}_qc_report.html"
+    try:
+        export_history.append_entry(
+            subject=root.name,
+            format="qc_report",
+            filename=filename,
+            confirmed_only=False,
+        )
+    except Exception:
+        pass
+    return html_text.encode("utf-8"), filename
 
 
 def _export_response(
@@ -588,27 +657,53 @@ def _export_response(
     confirmed_only = bool(
         _query_bool(query, "confirmed_only", default=False)
     )
+    series, frame_start, frame_end = _export_scope_from_query(query)
     root = mcp_ops.resolve_subject(subject, state.data_root)
     temp_parent = Path(tempfile.mkdtemp(prefix="lumbarlabel_export_"))
     try:
         out_dir = temp_parent / "export"
         out_dir.mkdir(parents=True, exist_ok=True)
-        if format_name == "csv":
-            core_export.export_csv(
-                root, out_dir, confirmed_only=confirmed_only
-            )
-        elif format_name == "labelme":
-            core_export.export_labelme(
-                root, out_dir, confirmed_only=confirmed_only
-            )
-        elif format_name == "branches":
-            core_export.export_branch_csv(
-                root, out_dir, confirmed_only=confirmed_only
-            )
-        else:
-            core_export.export_all(
-                root, out_dir, confirmed_only=confirmed_only
-            )
+        try:
+            if format_name == "csv":
+                core_export.export_csv(
+                    root,
+                    out_dir,
+                    confirmed_only=confirmed_only,
+                    series=series,
+                    frame_start=frame_start,
+                    frame_end=frame_end,
+                )
+            elif format_name == "labelme":
+                core_export.export_labelme(
+                    root,
+                    out_dir,
+                    confirmed_only=confirmed_only,
+                    series=series,
+                    frame_start=frame_start,
+                    frame_end=frame_end,
+                )
+            elif format_name == "branches":
+                core_export.export_branch_csv(
+                    root,
+                    out_dir,
+                    confirmed_only=confirmed_only,
+                    series=series,
+                    frame_start=frame_start,
+                    frame_end=frame_end,
+                )
+            else:
+                core_export.export_all(
+                    root,
+                    out_dir,
+                    confirmed_only=confirmed_only,
+                    series=series,
+                    frame_start=frame_start,
+                    frame_end=frame_end,
+                )
+        except ValueError as exc:
+            raise ApiError(400, "导出范围无效", str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise ApiError(404, "导出目标不存在", str(exc)) from exc
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             for path in sorted(out_dir.rglob("*")):
@@ -616,9 +711,45 @@ def _export_response(
                     archive.write(
                         path, path.relative_to(out_dir).as_posix()
                     )
-        return buffer.getvalue(), f"{root.name}_export.zip"
+        filename = f"{root.name}_export.zip"
+        try:
+            export_history.append_entry(
+                subject=root.name,
+                format=format_name,
+                filename=filename,
+                confirmed_only=confirmed_only,
+                series=series,
+                frame_start=frame_start,
+                frame_end=frame_end,
+            )
+        except Exception:
+            pass
+        return buffer.getvalue(), filename
     finally:
         shutil.rmtree(temp_parent, ignore_errors=True)
+
+
+def _export_history_payload(
+    state: ApiState, query: dict[str, list[str]]
+) -> dict[str, Any]:
+    subject = _query_value(query, "subject", required=False, default=None)
+    limit = _query_int(query, "limit", default=20)
+    if limit is None:
+        limit = 20
+    if int(limit) < 1 or int(limit) > 100:
+        raise ApiError(
+            400,
+            "query parameter 'limit' must be between 1 and 100",
+            f"got limit={limit}",
+        )
+    limit = int(limit)
+    entries = export_history.list_entries(subject=subject, limit=limit)
+    total = len(
+        export_history.list_entries(
+            subject=subject, limit=export_history.MAX_ENTRIES
+        )
+    )
+    return {"entries": entries, "total": total}
 
 
 def _repeats_payload(

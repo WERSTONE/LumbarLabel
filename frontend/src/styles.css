@@ -22,4 +22,6 @@
 @import "./styles/polish.css";
 @import "./styles/agent.css";
 @import "./styles/settings.css";
+@import "./styles/analytics.css";
+@import "./styles/mcp-config.css";
 @import "./styles/feedback.css";

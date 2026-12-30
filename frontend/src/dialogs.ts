@@ -27,6 +27,9 @@ export type DialogState =
   | { type: 'command' }
   | { type: 'backup' }
   | { type: 'templateImport' }
+  | { type: 'curves' }
+  | { type: 'history' }
+  | { type: 'mcpConfig' }
   | null;
 
 export function frameDraftEntries(
