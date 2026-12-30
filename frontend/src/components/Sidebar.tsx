@@ -243,14 +243,12 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
                   type="button"
                   className={`series-row ${active ? 'is-active' : ''}`}
                   aria-pressed={active}
-                  aria-label={`${item.name}${label ? ` · ${label}` : ''} · ${item.count} 帧`}
                   title={`${item.name}${label ? ` · ${label}` : ''} · ${item.count} 帧`}
                   onClick={() => onSelectSeries(item.name)}
                 >
-                  <span
-                    className={`series-dot kind-${(item.kind ?? '').toLowerCase()}`}
-                    aria-hidden="true"
-                  />
+                  <span className={`series-kind kind-${(item.kind ?? '').toLowerCase()}`}>
+                    {label || '序列'}
+                  </span>
                   <span className="series-name">{item.name}</span>
                   <span className="series-count">{item.count}</span>
                 </button>
@@ -298,27 +296,25 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
               </button>
             ) : null}
           </div>
-          <div className="filter-segmented" role="group" aria-label="帧筛选">
-            <button
-              type="button"
-              className={`filter-toggle ${onlyIncomplete ? 'is-active' : ''}`}
-              aria-pressed={onlyIncomplete}
-              title="只显示未完成帧（隐藏已确认）"
-              onClick={() => setOnlyIncomplete((value) => !value)}
-            >
-              未完成
-            </button>
-            <button
-              type="button"
-              className={`filter-toggle filter-ai ${onlyAiDrafts ? 'is-active' : ''}`}
-              aria-pressed={onlyAiDrafts}
-              title={`只显示含未确认 AI 草稿的帧（${aiFrames}）`}
-              aria-label={`只显示含未确认 AI 草稿的帧（${aiFrames} 帧）`}
-              onClick={() => setOnlyAiDrafts((value) => !value)}
-            >
-              AI
-            </button>
-          </div>
+          <button
+            type="button"
+            className={`filter-toggle ${onlyIncomplete ? 'is-active' : ''}`}
+            aria-pressed={onlyIncomplete}
+            title="只显示未完成帧（隐藏已确认）"
+            onClick={() => setOnlyIncomplete((value) => !value)}
+          >
+            未完成
+          </button>
+          <button
+            type="button"
+            className={`filter-toggle filter-ai ${onlyAiDrafts ? 'is-active' : ''}`}
+            aria-pressed={onlyAiDrafts}
+            title={`只显示含未确认 AI 草稿的帧（${aiFrames}）`}
+            aria-label={`只显示含未确认 AI 草稿的帧（${aiFrames} 帧）`}
+            onClick={() => setOnlyAiDrafts((value) => !value)}
+          >
+            AI
+          </button>
         </div>
 
         <div

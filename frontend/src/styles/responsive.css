@@ -3,8 +3,63 @@
 /* ------------------------------------------------------------------ */
 @media (max-width: 1279px) {
   :root {
-    --sidebar-w: 224px;
-    --inspector-w: 304px;
+    --sidebar-w: 222px;
+    --inspector-w: 318px;
+  }
+
+  .btn .btn-label {
+    display: none;
+  }
+
+  .btn .btn-label + kbd {
+    display: none;
+  }
+
+  .toolbar .btn:not(.btn-11) {
+    width: 28px;
+    padding: 0;
+  }
+
+  .toolbar .btn .btn-label,
+  .toolbar .btn kbd {
+    display: none;
+  }
+
+  /* Keep key annotation actions labelled even when secondary labels collapse. */
+  .toolbar .btn:not(.icon-btn):not(.btn-11),
+  .toolbar .toolbar-place-btn,
+  .toolbar .toolbar-fit-btn,
+  .toolbar .actions-group .btn:not(.icon-btn):not(.btn-11) {
+    width: auto;
+    padding: 0 9px;
+    gap: 5px;
+  }
+
+  .toolbar .btn:not(.icon-btn):not(.btn-11) .btn-label,
+  .toolbar .toolbar-place-btn .btn-label,
+  .toolbar .toolbar-fit-btn .btn-label,
+  .toolbar .actions-group .btn:not(.icon-btn):not(.btn-11) .btn-label {
+    display: inline;
+  }
+
+  .dropdown.toolbar-dropdown {
+    width: 112px;
+  }
+
+  .dropdown.toolbar-dropdown.image-mode-dropdown {
+    width: 98px;
+  }
+}
+
+@media (max-width: 1220px) {
+  .toolbar {
+    height: auto;
+    min-height: var(--toolbar-h);
+    flex-wrap: wrap;
+    overflow: visible;
+    row-gap: 4px;
+    gap: 5px;
+    padding: 5px 8px;
   }
 
   .toolbar-spacer {
@@ -15,31 +70,23 @@
     margin-left: auto;
   }
 
-  .toolbar .btn:not(.icon-btn):not(.btn-11) {
-    width: auto;
-    padding: 0 var(--space-2);
-    gap: var(--space-1);
-  }
-
-  .toolbar .btn .btn-label,
-  .toolbar .btn .btn-label + kbd {
-    display: inline;
+  .tool-divider {
+    margin: 0 1px;
   }
 }
 
 @media (max-width: 1100px) {
   :root {
     --sidebar-w: 208px;
-    --inspector-w: 288px;
+    --inspector-w: 306px;
   }
 
-  .toolbar {
-    padding: var(--space-2) var(--space-3);
-    row-gap: var(--space-2);
+  .search-field {
+    padding: 0 6px;
   }
 
-  .toolbar .btn .btn-label {
-    display: inline;
+  .filter-toggle {
+    padding: 0 6px;
   }
 
   .film-series {
@@ -49,20 +96,20 @@
 
 @media (max-height: 760px) {
   .inspector-scroll {
-    padding-bottom: var(--space-3);
+    padding-bottom: 12px;
   }
 }
 
 @media (max-height: 700px) {
   .inspector-scroll {
-    gap: var(--space-1);
-    padding-top: var(--space-1);
-    padding-bottom: var(--space-2);
+    gap: 4px;
+    padding-top: 5px;
+    padding-bottom: 10px;
   }
 
   .card {
-    padding: var(--space-2) var(--space-3);
-    gap: var(--space-1);
+    padding: 6px 9px 7px;
+    gap: 3px;
   }
 
   .template-preview-empty {
@@ -70,19 +117,19 @@
   }
 
   .inspector-actions {
-    padding: var(--space-1) var(--space-2);
-    gap: var(--space-1);
+    padding: 5px 8px 6px;
+    gap: 4px;
   }
 }
 
 @media (max-height: 720px) {
   .filmstrip {
-    padding: var(--space-1) var(--space-3);
+    padding: 5px 10px 4px;
   }
 
   .film-cell {
-    padding: 0;
-    gap: 0;
+    padding: 2px;
+    gap: 1px;
   }
 
   .film-thumb {
@@ -90,15 +137,15 @@
   }
 
   .film-caption {
-    font-size: var(--text-xs);
+    font-size: 11px;
   }
 
   .canvas-panel {
-    padding: var(--space-1);
+    padding: 6px;
   }
 
   .sidebar-section {
-    padding-top: var(--space-2);
-    padding-bottom: var(--space-2);
+    padding-top: 7px;
+    padding-bottom: 7px;
   }
 }

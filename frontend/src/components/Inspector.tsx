@@ -20,7 +20,6 @@ import {
   type TemplateChoice,
   type TemplateDraft,
 } from '../state';
-import { ActionMenu, type ActionMenuItem } from './ActionMenu';
 import { Dropdown } from './Dropdown';
 import { Icon } from './Icons';
 
@@ -294,40 +293,6 @@ export function Inspector({
     !canSaveDraft && saveDraftDisabledReason
       ? saveDraftDisabledReason
       : '保存草稿（不确认）';
-  const blindTemplateTitle = '盲标模式下不可修改共享模板，请先退出盲标';
-  const templateMenuItems: ActionMenuItem[] = [
-    {
-      id: 'new-template',
-      label: '新建模板',
-      icon: 'polygon',
-      ariaLabel: '新建模板',
-      title: templatesLocked ? blindTemplateTitle : '新建模板（当前椎体）',
-      disabled: locked || Boolean(candidate) || templatesLocked,
-      onSelect: onNewTemplate,
-    },
-    {
-      id: 'edit-template',
-      label: '编辑当前模板',
-      icon: 'edit',
-      ariaLabel: '编辑当前模板',
-      title: templatesLocked
-        ? blindTemplateTitle
-        : '编辑当前模板轮廓与上终板（来源帧不同会自动跳转并提示）',
-      disabled: !activeTemplate || locked || Boolean(candidate) || templatesLocked,
-      onSelect: onEditTemplate,
-    },
-    {
-      id: 'delete-template',
-      label: '删除当前模板',
-      icon: 'trash',
-      ariaLabel: '删除当前模板',
-      title: templatesLocked ? blindTemplateTitle : '删除当前模板',
-      disabled: !activeTemplate || locked || Boolean(candidate) || templatesLocked,
-      danger: true,
-      separatorBefore: true,
-      onSelect: onDeleteTemplate,
-    },
-  ];
 
   const readout = (() => {
     if (candidate) {
@@ -368,12 +333,10 @@ export function Inspector({
     <aside className="inspector" aria-label="读数与属性检查器">
       <div className="inspector-scroll">
         <section className="card template-card" aria-label="当前模板">
-          <div className="card-head template-head">
-            <div className="template-head-left">
-              <h3 className="card-title">{templateDraft ? '模板编辑' : '当前模板'}</h3>
-              <span className="chip chip-muted">{vertebra}</span>
-            </div>
+          <div className="card-head">
+            <h3 className="card-title">{templateDraft ? '模板编辑' : '当前模板'}</h3>
             <div className="card-head-right">
+              <span className="chip chip-muted">{vertebra}</span>
               {templateDraft ? (
                 <span
                   className={`chip ${
@@ -391,15 +354,90 @@ export function Inspector({
                       : '可保存'}
                 </span>
               ) : (
-                <ActionMenu
-                  ariaLabel="模板操作"
-                  title="模板操作"
-                  icon="more"
-                  triggerClassName="template-more-btn"
-                  align="end"
-                  menuWidth={188}
-                  items={templateMenuItems}
-                />
+                <>
+                  {onImportTemplate ? (
+                    <button
+                      type="button"
+                      className="btn btn-xs template-action-btn template-import-btn"
+                      disabled={templateActionDisabled}
+                      title={templateActionTitle('从其他对象导入模板')}
+                      onClick={onImportTemplate}
+                    >
+                      <Icon name="download" size={13} />
+                      <span>导入</span>
+                    </button>
+                  ) : null}
+                  {onOpenTemplateLibrary ? (
+                    <button
+                      type="button"
+                      className="btn btn-xs template-action-btn template-library-btn"
+                      disabled={templateActionDisabled}
+                      title={templateActionTitle('打开共享模板库')}
+                      onClick={onOpenTemplateLibrary}
+                    >
+                      <Icon name="folder" size={13} />
+                      <span>模板库</span>
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="btn-icon-plain"
+                    disabled={locked || Boolean(candidate) || templatesLocked}
+                    title={
+                      templatesLocked
+                        ? '盲标模式下不可修改共享模板，请先退出盲标'
+                        : '新建模板（当前椎体）'
+                    }
+                    aria-label="新建模板"
+                    onClick={onNewTemplate}
+                  >
+                    <Icon name="polygon" size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon-plain"
+                    disabled={!activeTemplate || locked || Boolean(candidate) || templatesLocked}
+                    title={
+                      templatesLocked
+                        ? '盲标模式下不可修改共享模板，请先退出盲标'
+                        : '编辑当前模板轮廓与上终板（来源帧不同会自动跳转并提示）'
+                    }
+                    aria-label="编辑当前模板"
+                    onClick={onEditTemplate}
+                  >
+                    <Icon name="edit" size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon-plain btn-icon-danger"
+                    disabled={!activeTemplate || locked || Boolean(candidate) || templatesLocked}
+                    title={
+                      templatesLocked
+                        ? '盲标模式下不可修改共享模板，请先退出盲标'
+                        : '删除当前模板'
+                    }
+                    aria-label="删除当前模板"
+                    onClick={onDeleteTemplate}
+                  >
+                    <Icon name="trash" size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-accent-soft template-place-btn"
+                    disabled={!canPlaceTemplate || locked}
+                    title={
+                      canPlaceTemplate
+                        ? '在当前椎体放置模板（T）'
+                        : activeTemplate
+                          ? '请先确认或取消当前操作'
+                          : '当前椎体还没有模板'
+                    }
+                    onClick={onPlaceTemplate}
+                  >
+                    <Icon name="template" size={14} />
+                    <span>放置</span>
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -514,48 +552,6 @@ export function Inspector({
             </>
           ) : (
             <>
-              <div className="template-action-row">
-                <button
-                  type="button"
-                  className="btn btn-xs btn-accent-soft template-place-btn"
-                  disabled={!canPlaceTemplate || locked}
-                  title={
-                    canPlaceTemplate
-                      ? '在当前椎体放置模板（T）'
-                      : activeTemplate
-                        ? '请先确认或取消当前操作'
-                        : '当前椎体还没有模板'
-                  }
-                  onClick={onPlaceTemplate}
-                >
-                  <Icon name="template" size={14} />
-                  <span>放置</span>
-                </button>
-                {onImportTemplate ? (
-                  <button
-                    type="button"
-                    className="btn btn-xs template-action-btn template-import-btn"
-                    disabled={templateActionDisabled}
-                    title={templateActionTitle('从其他对象导入模板')}
-                    onClick={onImportTemplate}
-                  >
-                    <Icon name="download" size={14} />
-                    <span>导入</span>
-                  </button>
-                ) : null}
-                {onOpenTemplateLibrary ? (
-                  <button
-                    type="button"
-                    className="btn btn-xs template-action-btn template-library-btn"
-                    disabled={templateActionDisabled}
-                    title={templateActionTitle('打开共享模板库')}
-                    onClick={onOpenTemplateLibrary}
-                  >
-                    <Icon name="folder" size={14} />
-                    <span>模板库</span>
-                  </button>
-                ) : null}
-              </div>
               {variants.length > 1 ? (
                 <div className="variant-row">
                   <span className="field-label">模板版本</span>
@@ -629,52 +625,48 @@ export function Inspector({
               ) : null}
             </div>
           </div>
-          {readout ? (
-            <>
-              <div className="readout-main">
-                <span
-                  className="lambda-value"
-                  title="λ = 目标线性尺寸 / 模板线性尺寸"
-                >
-                  ×{readout.lam.toFixed(3)}
-                </span>
-                <span className="lambda-percent">
-                  {(readout.lam * 100).toFixed(1)}%
+          <div className="readout-main">
+            <span className={`lambda-value ${readout ? '' : 'is-empty'}`} title="λ = 目标线性尺寸 / 模板线性尺寸">
+              {readout ? `×${readout.lam.toFixed(3)}` : '—'}
+            </span>
+            <span className="lambda-percent">
+              {readout ? `${(readout.lam * 100).toFixed(1)}%` : ''}
+            </span>
+          </div>
+          <div className="readout-grid">
+            <div className="readout-cell">
+              <span className="metric-label">角度 θ</span>
+              <span className="metric-value">
+                {readout
+                  ? readout.directionMissing
+                    ? '方向缺失'
+                    : `${fmtSigned(readout.angle, 1)}°`
+                  : '—'}
+              </span>
+            </div>
+            <div className="readout-cell">
+              <span className="metric-label">面积</span>
+              <span className="metric-value">{readout ? formatArea(readout.area) : '—'}</span>
+            </div>
+            {selectedMeasurement && !candidate ? (
+              <div className="readout-cell">
+                <span className="metric-label">边缘贴合</span>
+                <span className="metric-value">
+                  {selectedMeasurement.edge_score != null
+                    ? selectedMeasurement.edge_score.toFixed(2)
+                    : '—'}
                 </span>
               </div>
-              <div className="readout-grid">
-                <div className="readout-cell">
-                  <span className="metric-label">角度 θ</span>
-                  <span className="metric-value">
-                    {readout.directionMissing
-                      ? '方向缺失'
-                      : `${fmtSigned(readout.angle, 1)}°`}
-                  </span>
-                </div>
-                <div className="readout-cell">
-                  <span className="metric-label">面积</span>
-                  <span className="metric-value">{formatArea(readout.area)}</span>
-                </div>
-                {selectedMeasurement && !candidate ? (
-                  <div className="readout-cell">
-                    <span className="metric-label">边缘贴合</span>
-                    <span className="metric-value">
-                      {selectedMeasurement.edge_score != null
-                        ? selectedMeasurement.edge_score.toFixed(2)
-                        : '—'}
-                    </span>
-                  </div>
-                ) : null}
-              </div>
-            </>
-          ) : (
+            ) : null}
+          </div>
+          {!readout ? (
             <div
               className="readout-empty"
               title="点击画布轮廓或下方表格行查看读数"
             >
               未选择标注
             </div>
-          )}
+          ) : null}
           {guidance && candidate ? (
             <div className="guidance-row" role="status" aria-live="polite">
               <span className="guidance-title">贴合建议</span>
@@ -685,7 +677,7 @@ export function Inspector({
               </span>
               <button
                 type="button"
-                className="btn btn-xs btn-accent-soft guidance-apply-btn"
+                className="btn btn-xs btn-accent-soft"
                 disabled={locked}
                 title="应用贴合建议（A），不会自动保存"
                 onClick={onApplyGuidance}
@@ -694,7 +686,7 @@ export function Inspector({
               </button>
               <button
                 type="button"
-                className="btn-icon-plain guidance-dismiss-btn"
+                className="btn-icon-plain"
                 aria-label="忽略贴合建议"
                 title="忽略贴合建议"
                 onClick={onDismissGuidance}
@@ -712,7 +704,7 @@ export function Inspector({
               {canConfirmFrame ? (
                 <button
                   type="button"
-                  className="btn btn-xs frame-confirm-btn"
+                  className="btn btn-xs"
                   disabled={locked}
                   title="确认本帧所有草稿（未记录的椎体保持未记录）"
                   onClick={onConfirmFrame}
