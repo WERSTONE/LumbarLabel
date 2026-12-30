@@ -144,6 +144,7 @@ export function Filmstrip({
   onSelectFrame,
   onManageBranches,
 }: FilmstripProps) {
+  const sectionRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
   const [scrollLeft, setScrollLeft] = useState(0);
@@ -255,6 +256,38 @@ export function Filmstrip({
     };
   }, [collapsed]);
 
+  // Map vertical wheel (and trackpad horizontal swipe) onto the strip's
+  // horizontal scroll without touching its virtualization or positioning.
+  useEffect(() => {
+    if (collapsed || frames.length === 0) return;
+    const section = sectionRef.current;
+    if (!section) return;
+    const handleWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) return;
+      const container = scrollRef.current;
+      if (!container || container.scrollWidth <= container.clientWidth) return;
+      const absX = Math.abs(event.deltaX);
+      const absY = Math.abs(event.deltaY);
+      if (absX === 0 && absY === 0) return;
+      const unit =
+        event.deltaMode === 1
+          ? 16
+          : event.deltaMode === 2
+            ? container.clientWidth
+            : 1;
+      const rawDelta = absX > absY ? event.deltaX : event.deltaY;
+      const delta = rawDelta * unit;
+      event.preventDefault();
+      const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+      const next = Math.min(maxScroll, Math.max(0, container.scrollLeft + delta));
+      if (next === container.scrollLeft) return;
+      container.scrollLeft = next;
+      setScrollLeft(next);
+    };
+    section.addEventListener('wheel', handleWheel, { passive: false });
+    return () => section.removeEventListener('wheel', handleWheel);
+  }, [collapsed, frames.length]);
+
   // Keep the current frame in view. Compute the target position from the
   // frame index so it works even when that cell is not currently mounted.
   useEffect(() => {
@@ -328,6 +361,7 @@ export function Filmstrip({
 
   return (
     <section
+      ref={sectionRef}
       className={`filmstrip ${collapsed ? 'is-collapsed' : ''}`}
       aria-label="帧序列"
     >

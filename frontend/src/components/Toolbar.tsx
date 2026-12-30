@@ -1,3 +1,10 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent as ReactFocusEvent,
+} from 'react';
 import { VERTEBRAE, type Vertebra } from '../api/types';
 import { modifierLabel } from '../env';
 import {
@@ -122,6 +129,113 @@ export function Toolbar({
       ? saveDraftDisabledReason
       : '保存草稿（不确认）';
 
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [scrollState, setScrollState] = useState({ left: false, right: false });
+
+  const updateScrollState = useCallback(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    const maxScroll = node.scrollWidth - node.clientWidth;
+    const overflow = maxScroll > 1;
+    const left = overflow && node.scrollLeft > 1;
+    const right = overflow && node.scrollLeft < maxScroll - 1;
+    setScrollState((prev) =>
+      prev.left === left && prev.right === right ? prev : { left, right },
+    );
+  }, []);
+
+  useEffect(() => {
+    updateScrollState();
+    const node = scrollRef.current;
+    if (!node) return;
+    const track = trackRef.current;
+    node.addEventListener('scroll', updateScrollState, { passive: true });
+    window.addEventListener('resize', updateScrollState);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(updateScrollState);
+      observer.observe(node);
+      if (track) observer.observe(track);
+    }
+    return () => {
+      node.removeEventListener('scroll', updateScrollState);
+      window.removeEventListener('resize', updateScrollState);
+      observer?.disconnect();
+    };
+  }, [
+    updateScrollState,
+    templateDraft,
+    candidateActive,
+    hasFrame,
+    hasTemplate,
+    templatesLocked,
+    zoom,
+  ]);
+
+  useEffect(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) return;
+      const maxScroll = node.scrollWidth - node.clientWidth;
+      if (maxScroll <= 1) return;
+      const unit =
+        event.deltaMode === 1
+          ? 16
+          : event.deltaMode === 2
+            ? node.clientWidth || window.innerWidth || 1
+            : 1;
+      const deltaX = event.deltaX * unit;
+      const deltaY = event.deltaY * unit;
+      const delta = Math.abs(deltaX) >= Math.abs(deltaY) ? deltaX : deltaY;
+      if (delta === 0) return;
+      event.preventDefault();
+      node.scrollLeft = Math.min(
+        maxScroll,
+        Math.max(0, node.scrollLeft + delta),
+      );
+      updateScrollState();
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    return () => node.removeEventListener('wheel', onWheel);
+  }, [updateScrollState]);
+
+  const scrollByStep = useCallback(
+    (direction: -1 | 1) => {
+      const node = scrollRef.current;
+      if (!node) return;
+      const delta = direction * 160;
+      const maxScroll = Math.max(0, node.scrollWidth - node.clientWidth);
+      const reducedMotion =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!reducedMotion && typeof node.scrollBy === 'function') {
+        try {
+          node.scrollBy({ left: delta, behavior: 'smooth' });
+          updateScrollState();
+          return;
+        } catch {
+          // Fall through to direct scrollLeft update.
+        }
+      }
+      node.scrollLeft = Math.min(
+        maxScroll,
+        Math.max(0, node.scrollLeft + delta),
+      );
+      updateScrollState();
+    },
+    [updateScrollState],
+  );
+
+  const handleScrollFocus = (event: ReactFocusEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement | null;
+    if (!target || target === event.currentTarget) return;
+    if (typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  };
+
   return (
     <div className="toolbar" role="toolbar" aria-label="标注工具栏">
       <div className="toolbar-zone toolbar-left-zone" role="group" aria-label="椎体选择">
@@ -155,6 +269,14 @@ export function Toolbar({
       </div>
 
       <div className="toolbar-zone toolbar-center-zone" role="group" aria-label="工具">
+      <div
+        ref={scrollRef}
+        className="toolbar-center-scroll"
+        role="region"
+        aria-label="工具滚动区"
+        onFocus={handleScrollFocus}
+      >
+      <div ref={trackRef} className="toolbar-center-track">
       <div className="tool-group template-group" role="group" aria-label="模板操作">
         {templateDraft ? (
           <>
@@ -341,6 +463,42 @@ export function Toolbar({
           1:1
         </button>
       </div>
+      </div>
+      </div>
+      {scrollState.left ? (
+        <>
+          <span
+            className="toolbar-scroll-fade toolbar-scroll-fade-left"
+            aria-hidden="true"
+          />
+          <button
+            type="button"
+            className="toolbar-scroll-btn toolbar-scroll-btn-left"
+            aria-label="向左滚动工具栏"
+            title="向左滚动"
+            onClick={() => scrollByStep(-1)}
+          >
+            <Icon name="chevronDown" size={14} />
+          </button>
+        </>
+      ) : null}
+      {scrollState.right ? (
+        <>
+          <span
+            className="toolbar-scroll-fade toolbar-scroll-fade-right"
+            aria-hidden="true"
+          />
+          <button
+            type="button"
+            className="toolbar-scroll-btn toolbar-scroll-btn-right"
+            aria-label="向右滚动工具栏"
+            title="向右滚动"
+            onClick={() => scrollByStep(1)}
+          >
+            <Icon name="chevronDown" size={14} />
+          </button>
+        </>
+      ) : null}
       </div>
 
       <div className="toolbar-zone toolbar-right-zone" role="group" aria-label="提交动作">

@@ -3,8 +3,9 @@
 /* ------------------------------------------------------------------ */
 .toolbar {
   height: var(--toolbar-h);
+  min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   column-gap: 12px;
   padding: 0 12px;
@@ -12,13 +13,7 @@
   backdrop-filter: saturate(180%) blur(24px);
   -webkit-backdrop-filter: saturate(180%) blur(24px);
   border-bottom: 1px solid var(--border-soft);
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-}
-
-.toolbar::-webkit-scrollbar {
-  display: none;
+  overflow: hidden;
 }
 
 .toolbar-zone {
@@ -30,17 +25,130 @@
 .toolbar-left-zone {
   justify-self: start;
   justify-content: flex-start;
+  flex: none;
+  min-width: max-content;
 }
 
 .toolbar-center-zone {
-  justify-self: center;
-  justify-content: center;
-  gap: 8px;
+  position: relative;
+  justify-self: stretch;
+  justify-content: flex-start;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
 }
 
 .toolbar-right-zone {
   justify-self: end;
   justify-content: flex-end;
+  flex: none;
+  min-width: max-content;
+}
+
+.toolbar-center-scroll {
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  overscroll-behavior: contain;
+  scroll-padding-inline: 12px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.toolbar-center-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.toolbar-center-track {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  margin-inline: auto;
+  padding-inline: 26px;
+}
+
+.toolbar-scroll-fade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 28px;
+  pointer-events: none;
+}
+
+.toolbar-scroll-fade-left {
+  left: 0;
+  background: linear-gradient(
+    to right,
+    rgba(27, 27, 30, 0.94),
+    rgba(27, 27, 30, 0)
+  );
+}
+
+.toolbar-scroll-fade-right {
+  right: 0;
+  background: linear-gradient(
+    to left,
+    rgba(27, 27, 30, 0.94),
+    rgba(27, 27, 30, 0)
+  );
+}
+
+.toolbar-scroll-btn {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(44, 44, 47, 0.94);
+  color: var(--text);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.toolbar-scroll-btn:hover {
+  background: var(--hover);
+  border-color: var(--border-strong);
+}
+
+.toolbar-scroll-btn:active {
+  transform: translateY(-50%) scale(0.96);
+}
+
+.toolbar-scroll-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.toolbar-scroll-btn svg {
+  display: block;
+}
+
+.toolbar-scroll-btn-left {
+  left: 1px;
+}
+
+.toolbar-scroll-btn-right {
+  right: 1px;
+}
+
+.toolbar-scroll-btn-left svg {
+  transform: rotate(90deg);
+}
+
+.toolbar-scroll-btn-right svg {
+  transform: rotate(-90deg);
 }
 
 .tool-group {
@@ -367,75 +475,25 @@
   font-size: 11.5px;
 }
 
-/* Narrow layout: row 1 = vertebrae + commit actions, row 2 = centered tools. */
+/* Compact only non-critical center labels on narrower desktops; stay single-row. */
 @media (max-width: 1279px) {
-  .toolbar.toolbar {
-    height: auto;
-    min-height: 0;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      "left right"
-      "center center";
-    align-items: center;
-    column-gap: 8px;
-    row-gap: 4px;
-    padding: 4px 8px;
-    overflow: visible;
-  }
-
-  .toolbar .toolbar-left-zone {
-    grid-area: left;
-    justify-self: start;
-  }
-
-  .toolbar .toolbar-center-zone {
-    grid-area: center;
-    justify-self: center;
-    justify-content: center;
-    width: 100%;
-    min-width: 0;
-  }
-
-  .toolbar .toolbar-right-zone {
-    grid-area: right;
-    justify-self: end;
-  }
-
-  .toolbar .btn:not(.btn-11) {
-    width: 28px;
-    padding: 0;
-  }
-
-  .toolbar .btn .btn-label,
-  .toolbar .btn kbd {
-    display: none;
-  }
-
-  .toolbar .btn:not(.icon-btn):not(.btn-11),
-  .toolbar .toolbar-place-btn,
-  .toolbar .toolbar-fit-btn,
-  .toolbar .actions-group .btn:not(.icon-btn):not(.btn-11) {
-    width: auto;
-    padding: 0 9px;
-    gap: 5px;
-  }
-
-  .toolbar .btn:not(.icon-btn):not(.btn-11) .btn-label,
-  .toolbar .toolbar-place-btn .btn-label,
-  .toolbar .toolbar-fit-btn .btn-label,
-  .toolbar .actions-group .btn:not(.icon-btn):not(.btn-11) .btn-label {
-    display: inline;
-  }
-}
-
-@media (max-width: 1220px) {
-  .toolbar .tool-mode-chip {
+  .toolbar .toolbar-center-zone .tool-mode-chip {
     width: 30px;
     padding: 0;
     justify-content: center;
   }
 
-  .toolbar .tool-mode-chip .btn-label {
+  .toolbar .toolbar-center-zone .tool-mode-chip .btn-label {
+    display: none;
+  }
+
+  .toolbar .toolbar-center-zone .btn:not(.btn-11):not(.toolbar-place-btn):not(.toolbar-fit-btn) {
+    width: 28px;
+    padding: 0;
+  }
+
+  .toolbar .toolbar-center-zone .btn:not(.btn-11):not(.toolbar-place-btn):not(.toolbar-fit-btn) .btn-label,
+  .toolbar .toolbar-center-zone .btn kbd {
     display: none;
   }
 }
@@ -443,12 +501,17 @@
 @media (prefers-reduced-motion: reduce) {
   .seg-btn,
   .btn,
-  .toolbar .dropdown-trigger {
+  .toolbar .dropdown-trigger,
+  .toolbar-scroll-btn {
     transition: none;
   }
 
   .btn:active:not(:disabled) {
     transform: none;
+  }
+
+  .toolbar-scroll-btn:active {
+    transform: translateY(-50%);
   }
 }
 
@@ -458,11 +521,20 @@
     -webkit-backdrop-filter: none;
     background: var(--panel-solid);
   }
+
+  .toolbar-scroll-fade-left {
+    background: linear-gradient(to right, var(--panel-solid), rgba(28, 28, 30, 0));
+  }
+
+  .toolbar-scroll-fade-right {
+    background: linear-gradient(to left, var(--panel-solid), rgba(28, 28, 30, 0));
+  }
 }
 
 @media (prefers-contrast: more) {
   .btn,
   .seg-btn,
+  .toolbar-scroll-btn,
   .dropdown.toolbar-dropdown .dropdown-trigger {
     border-color: rgba(255, 255, 255, 0.32);
   }

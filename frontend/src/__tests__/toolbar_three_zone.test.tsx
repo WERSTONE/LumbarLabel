@@ -105,6 +105,15 @@ describe('Toolbar three-zone layout', () => {
     expect(left.querySelectorAll('.vertebra-group .seg-btn')).toHaveLength(6);
     expect(left.querySelector('[aria-label="活动椎体"]')).not.toBeNull();
 
+    const scroll = center.querySelector<HTMLElement>('.toolbar-center-scroll');
+    expect(scroll).not.toBeNull();
+    expect(scroll?.getAttribute('role')).toBe('region');
+    expect(scroll?.getAttribute('aria-label')).toBeTruthy();
+    expect(scroll?.querySelector('.toolbar-center-track')).not.toBeNull();
+    expect(center.querySelectorAll('.toolbar-center-scroll .tool-divider')).toHaveLength(2);
+    expect(center.querySelector('button[aria-label="向左滚动工具栏"]')).toBeNull();
+    expect(center.querySelector('button[aria-label="向右滚动工具栏"]')).toBeNull();
+
     expect(center.querySelector('[aria-label="模板操作"]')).not.toBeNull();
     expect(center.querySelector('[aria-label="视图"]')).not.toBeNull();
     expect(center.querySelector('[aria-label="缩放"]')).not.toBeNull();
