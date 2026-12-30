@@ -1,4 +1,13 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import {
   fetchReviewQueue,
   getApiBase,
@@ -23,6 +32,7 @@ import { Sidebar, type SidebarHandle } from './components/Sidebar';
 import { Titlebar } from './components/Titlebar';
 import { Toast } from './components/Toast';
 import { Toolbar } from './components/Toolbar';
+import { WorkbenchEdgeHandle } from './components/WorkbenchEdgeHandle';
 import { frameDraftEntries, type DialogState } from './dialogs';
 import { dedupeAgentWarnings, effectiveAgentStatus } from './lib/agentRun';
 import { preloadAgentPanel, scheduleIdlePreload } from './lib/dialogPreload';
@@ -32,6 +42,8 @@ import { useAppShortcuts } from './hooks/useAppShortcuts';
 import { useAppState } from './hooks/useAppState';
 import { useBackupStatus } from './hooks/useBackupStatus';
 import { useRecentDataRoots } from './hooks/useRecentDataRoots';
+import { useWorkbenchPanels } from './hooks/useWorkbenchPanels';
+import { WORKBENCH_IDS, WORKBENCH_LIMITS } from './lib/workbenchLayout';
 
 const AgentPanel = lazy(() =>
   import('./components/AgentPanel').then((module) => ({
@@ -58,6 +70,24 @@ function AgentPanelFallback() {
 
 export default function App() {
   const state = useAppState();
+  const panels = useWorkbenchPanels();
+  const showFilmstrip = Boolean(
+    state.subject && state.series && state.frames.length > 0,
+  );
+  const shellStyle = useMemo<CSSProperties>(() => {
+    const style: Record<string, string> = {};
+    if (panels.sidebarWidth !== null) style['--sidebar-w'] = `${panels.sidebarWidth}px`;
+    if (panels.inspectorWidth !== null) style['--inspector-w'] = `${panels.inspectorWidth}px`;
+    if (showFilmstrip && panels.filmstripHeight !== null) {
+      style['--filmstrip-h'] = `${panels.filmstripHeight}px`;
+    }
+    return style as CSSProperties;
+  }, [
+    panels.sidebarWidth,
+    panels.inspectorWidth,
+    panels.filmstripHeight,
+    showFilmstrip,
+  ]);
   const { recentRoots, recordRecentRoot } = useRecentDataRoots(state.dataRoot, state.phase);
   const { backupIssueCount, refreshBackupStatus, applyBackupStatus } =
     useBackupStatus(state.subject);
@@ -66,24 +96,6 @@ export default function App() {
   const [zoom, setZoom] = useState(1);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [reviewTotal, setReviewTotal] = useState(0);
-  const [filmstripCollapsed, setFilmstripCollapsed] = useState(() => {
-    try {
-      return window.localStorage.getItem('lumbarlabel.filmstripCollapsed') === '1';
-    } catch {
-      return false;
-    }
-  });
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        'lumbarlabel.filmstripCollapsed',
-        filmstripCollapsed ? '1' : '0',
-      );
-    } catch {
-      // Storage can be unavailable in restricted webviews; collapse still works.
-    }
-  }, [filmstripCollapsed]);
 
   useEffect(() => {
     if (state.phase !== 'ready') return;
@@ -675,7 +687,10 @@ export default function App() {
 
   return (
     <>
-    <div className="app-shell">
+    <div
+      className={`app-shell${showFilmstrip && panels.filmstripCollapsed ? ' is-filmstrip-collapsed' : ''}`}
+      style={shellStyle}
+    >
       <Titlebar
         contextText={contextText}
         status={frameStatus}
@@ -758,22 +773,57 @@ export default function App() {
         repeatId={state.activeRepeat}
       />
 
-      <div className="workspace">
-        <Sidebar
-          ref={sidebarRef}
-          subjects={state.subjects}
-          subject={state.subject}
-          onSelectSubject={handleSelectSubject}
-          seriesList={state.seriesList}
-          series={state.series}
-          onSelectSeries={handleSelectSeries}
-          frames={state.frames}
-          currentFrame={state.frame}
-          onSelectFrame={state.selectFrame}
-          loadingSubjects={state.loadingSubjects}
-          loadingFrames={state.framesLoading}
-          framesError={state.framesError}
-          onRetryFrames={state.retryFrames}
+      <div
+        className={`workspace${panels.sidebarCollapsed ? ' is-sidebar-collapsed' : ''}${
+          panels.inspectorCollapsed ? ' is-inspector-collapsed' : ''
+        }`}
+      >
+        <div
+          id={WORKBENCH_IDS.sidebar}
+          className="workbench-pane workbench-pane-sidebar"
+          inert={panels.sidebarCollapsed || undefined}
+          aria-hidden={panels.sidebarCollapsed || undefined}
+        >
+          <Sidebar
+            ref={sidebarRef}
+            subjects={state.subjects}
+            subject={state.subject}
+            onSelectSubject={handleSelectSubject}
+            seriesList={state.seriesList}
+            series={state.series}
+            onSelectSeries={handleSelectSeries}
+            frames={state.frames}
+            currentFrame={state.frame}
+            onSelectFrame={state.selectFrame}
+            loadingSubjects={state.loadingSubjects}
+            loadingFrames={state.framesLoading}
+            framesError={state.framesError}
+            onRetryFrames={state.retryFrames}
+          />
+        </div>
+
+        <WorkbenchEdgeHandle
+          id={WORKBENCH_IDS.sidebarHandle}
+          edge="left"
+          panel="sidebar"
+          controlsId={WORKBENCH_IDS.sidebar}
+          collapsed={panels.sidebarCollapsed}
+          size={panels.sidebarSize}
+          customSize={panels.sidebarWidth}
+          min={WORKBENCH_LIMITS.sidebar.min}
+          max={WORKBENCH_LIMITS.sidebar.max}
+          label="调整左侧栏宽度，点击收起或展开"
+          tooltip={
+            panels.sidebarCollapsed
+              ? '点击或向内拖拽展开左侧栏'
+              : '拖拽调整左侧栏宽度，点击收起'
+          }
+          onPreviewSize={(size, sizeOptions) => panels.setPanelSize('sidebar', size, sizeOptions)}
+          onCommitSize={(size) => panels.setPanelSize('sidebar', size)}
+          onSetCustomSize={(size) =>
+            panels.setPanelSize('sidebar', size, { allowCollapseRange: true })
+          }
+          onSetCollapsed={(collapsed) => panels.setPanelCollapsed('sidebar', collapsed)}
         />
 
         <main className="canvas-panel">
@@ -814,7 +864,38 @@ export default function App() {
           />
         </main>
 
-        <div className="inspector-shell">
+        <WorkbenchEdgeHandle
+          id={WORKBENCH_IDS.inspectorHandle}
+          edge="right"
+          panel="inspector"
+          controlsId={WORKBENCH_IDS.inspector}
+          collapsed={panels.inspectorCollapsed}
+          size={panels.inspectorSize}
+          customSize={panels.inspectorWidth}
+          min={WORKBENCH_LIMITS.inspector.min}
+          max={WORKBENCH_LIMITS.inspector.max}
+          label="调整检查器宽度，点击收起或展开"
+          tooltip={
+            panels.inspectorCollapsed
+              ? '点击或向内拖拽展开检查器'
+              : '拖拽调整检查器宽度，点击收起'
+          }
+          onPreviewSize={(size, sizeOptions) =>
+            panels.setPanelSize('inspector', size, sizeOptions)
+          }
+          onCommitSize={(size) => panels.setPanelSize('inspector', size)}
+          onSetCustomSize={(size) =>
+            panels.setPanelSize('inspector', size, { allowCollapseRange: true })
+          }
+          onSetCollapsed={(collapsed) => panels.setPanelCollapsed('inspector', collapsed)}
+        />
+
+        <div
+          id={WORKBENCH_IDS.inspector}
+          className="inspector-shell workbench-pane workbench-pane-inspector"
+          inert={panels.inspectorCollapsed || undefined}
+          aria-hidden={panels.inspectorCollapsed || undefined}
+        >
           <div className="inspector-tabs" role="tablist" aria-label="检查器视图">
             <button
               type="button"
@@ -935,20 +1016,55 @@ export default function App() {
       </div>
 
       {state.subject && state.series && state.frames.length > 0 ? (
-        <Filmstrip
-          key={`${state.subject}\u0000${state.series}\u0000${state.activeRepeat ?? ''}`}
-          subject={state.subject}
-          series={state.series}
-          frames={state.frames}
-          currentFrame={state.frame}
-          context={state.context}
-          branches={state.branches}
-          activeRepeat={state.activeRepeat}
-          collapsed={filmstripCollapsed}
-          onToggleCollapsed={() => setFilmstripCollapsed((value) => !value)}
-          onSelectFrame={state.selectFrame}
-          onManageBranches={requestBranches}
-        />
+        <div
+          className={`filmstrip-region${panels.filmstripCollapsed ? ' is-collapsed' : ''}`}
+        >
+          <WorkbenchEdgeHandle
+            id={WORKBENCH_IDS.filmstripHandle}
+            edge="bottom"
+            panel="filmstrip"
+            controlsId={WORKBENCH_IDS.filmstrip}
+            collapsed={panels.filmstripCollapsed}
+            size={panels.filmstripSize}
+            customSize={panels.filmstripHeight}
+            min={WORKBENCH_LIMITS.filmstrip.min}
+            max={WORKBENCH_LIMITS.filmstrip.max}
+            label="调整帧序列高度，点击收起或展开"
+            tooltip={
+              panels.filmstripCollapsed
+                ? '点击或向内拖拽展开帧序列'
+                : '拖拽调整帧序列高度，点击收起'
+            }
+            onPreviewSize={(size, sizeOptions) =>
+              panels.setPanelSize('filmstrip', size, sizeOptions)
+            }
+            onCommitSize={(size) => panels.setPanelSize('filmstrip', size)}
+            onSetCustomSize={(size) =>
+              panels.setPanelSize('filmstrip', size, { allowCollapseRange: true })
+            }
+            onSetCollapsed={(collapsed) => panels.setPanelCollapsed('filmstrip', collapsed)}
+          />
+          <div
+            id={WORKBENCH_IDS.filmstrip}
+            className="workbench-pane workbench-pane-filmstrip"
+            inert={panels.filmstripCollapsed || undefined}
+            aria-hidden={panels.filmstripCollapsed || undefined}
+          >
+            <Filmstrip
+              key={`${state.subject}\u0000${state.series}\u0000${state.activeRepeat ?? ''}`}
+              subject={state.subject}
+              series={state.series}
+              frames={state.frames}
+              currentFrame={state.frame}
+              context={state.context}
+              branches={state.branches}
+              activeRepeat={state.activeRepeat}
+              collapsed={panels.filmstripCollapsed}
+              onSelectFrame={state.selectFrame}
+              onManageBranches={requestBranches}
+            />
+          </div>
+        </div>
       ) : null}
     </div>
     {overlays}

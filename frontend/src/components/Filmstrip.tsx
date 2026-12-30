@@ -141,7 +141,6 @@ export function Filmstrip({
   branches: branchesProp,
   activeRepeat,
   collapsed = false,
-  onToggleCollapsed,
   onSelectFrame,
   onManageBranches,
 }: FilmstripProps) {
@@ -381,18 +380,6 @@ export function Filmstrip({
           >
             <Icon name="branch" size={13} />
             <span>分支</span>
-          </button>
-        ) : null}
-        {onToggleCollapsed ? (
-          <button
-            type="button"
-            className="film-collapse-btn"
-            aria-expanded={!collapsed}
-            aria-label={collapsed ? '展开帧序列' : '收起帧序列'}
-            title={collapsed ? '展开帧序列' : '收起帧序列（给画布更多空间）'}
-            onClick={onToggleCollapsed}
-          >
-            <Icon name="chevronDown" size={13} />
           </button>
         ) : null}
         <span

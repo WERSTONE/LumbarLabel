@@ -3,10 +3,11 @@
 /* ------------------------------------------------------------------ */
 .toolbar {
   height: var(--toolbar-h);
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  gap: 4px;
-  padding: 0 8px;
+  column-gap: 12px;
+  padding: 0 12px;
   background: rgba(27, 27, 30, 0.86);
   backdrop-filter: saturate(180%) blur(24px);
   -webkit-backdrop-filter: saturate(180%) blur(24px);
@@ -20,24 +21,41 @@
   display: none;
 }
 
+.toolbar-zone {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.toolbar-left-zone {
+  justify-self: start;
+  justify-content: flex-start;
+}
+
+.toolbar-center-zone {
+  justify-self: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.toolbar-right-zone {
+  justify-self: end;
+  justify-content: flex-end;
+}
+
 .tool-group {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   flex: none;
 }
 
-.toolbar-spacer {
-  flex: 1 1 8px;
-  min-width: 4px;
-}
-
-.tool-divider {
+.toolbar .tool-divider {
   width: 1px;
   height: 18px;
   background: rgba(255, 255, 255, 0.1);
   flex: none;
-  margin: 0 3px;
+  margin: 0;
 }
 
 .vertebra-group {
@@ -52,7 +70,7 @@
   position: relative;
   height: 24px;
   min-width: 34px;
-  padding: 0 6px;
+  padding: 0 5px;
   letter-spacing: 0.01em;
   border-radius: 6px;
   border: 1px solid transparent;
@@ -63,7 +81,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 }
@@ -281,9 +299,15 @@
   padding: 0 8px;
 }
 
-.toolbar .btn.toolbar-place-btn {
+.toolbar .btn.toolbar-place-btn,
+.toolbar .btn.toolbar-fit-btn {
   padding: 0 9px;
   gap: 5px;
+}
+
+.toolbar .btn.toolbar-arc-btn {
+  padding: 0 8px;
+  gap: 4px;
 }
 
 .toolbar .btn.toolbar-place-btn:not(:disabled) {
@@ -299,10 +323,13 @@
 
 .toolbar .tool-mode-chip {
   height: 28px;
+  padding: 0 6px;
+  gap: 4px;
 }
 
-.toolbar .actions-group {
+.toolbar .toolbar-zone .actions-group {
   gap: 4px;
+  margin-left: 0;
 }
 
 .toolbar .btn:focus-visible,
@@ -313,11 +340,11 @@
 }
 
 .zoom-group {
-  gap: 2px;
+  gap: 4px;
 }
 
 .zoom-readout {
-  min-width: 42px;
+  min-width: 34px;
   text-align: center;
   font-size: 11.5px;
   color: var(--muted);
@@ -325,18 +352,92 @@
 }
 
 .dropdown.toolbar-dropdown {
-  width: 112px;
+  width: 108px;
 }
 
 .dropdown.toolbar-dropdown.image-mode-dropdown {
-  width: 102px;
+  width: 98px;
 }
 
 .dropdown.toolbar-dropdown .dropdown-trigger {
   height: 28px;
   border-radius: var(--radius-control);
-  padding: 0 6px 0 8px;
+  padding: 0 5px 0 7px;
+  gap: 4px;
   font-size: 11.5px;
+}
+
+/* Narrow layout: row 1 = vertebrae + commit actions, row 2 = centered tools. */
+@media (max-width: 1279px) {
+  .toolbar.toolbar {
+    height: auto;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "left right"
+      "center center";
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 4px;
+    padding: 4px 8px;
+    overflow: visible;
+  }
+
+  .toolbar .toolbar-left-zone {
+    grid-area: left;
+    justify-self: start;
+  }
+
+  .toolbar .toolbar-center-zone {
+    grid-area: center;
+    justify-self: center;
+    justify-content: center;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .toolbar .toolbar-right-zone {
+    grid-area: right;
+    justify-self: end;
+  }
+
+  .toolbar .btn:not(.btn-11) {
+    width: 28px;
+    padding: 0;
+  }
+
+  .toolbar .btn .btn-label,
+  .toolbar .btn kbd {
+    display: none;
+  }
+
+  .toolbar .btn:not(.icon-btn):not(.btn-11),
+  .toolbar .toolbar-place-btn,
+  .toolbar .toolbar-fit-btn,
+  .toolbar .actions-group .btn:not(.icon-btn):not(.btn-11) {
+    width: auto;
+    padding: 0 9px;
+    gap: 5px;
+  }
+
+  .toolbar .btn:not(.icon-btn):not(.btn-11) .btn-label,
+  .toolbar .toolbar-place-btn .btn-label,
+  .toolbar .toolbar-fit-btn .btn-label,
+  .toolbar .actions-group .btn:not(.icon-btn):not(.btn-11) .btn-label {
+    display: inline;
+  }
+}
+
+@media (max-width: 1220px) {
+  .toolbar .tool-mode-chip {
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .toolbar .tool-mode-chip .btn-label {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

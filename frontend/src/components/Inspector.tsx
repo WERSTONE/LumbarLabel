@@ -20,6 +20,7 @@ import {
   type TemplateChoice,
   type TemplateDraft,
 } from '../state';
+import { ActionMenu } from './ActionMenu';
 import { Dropdown } from './Dropdown';
 import { Icon } from './Icons';
 
@@ -281,14 +282,47 @@ export function Inspector({
   const selectedMismatch = isTemplateMismatch(selectedMeasurement, selectedTemplate);
   const locked = Boolean(busy);
   const templatesLocked = Boolean(repeatId);
+  const templateLockedReason = '盲标模式下不可修改共享模板，请先退出盲标';
   const templateActionDisabled =
     templatesLocked || locked || Boolean(candidate) || Boolean(templateDraft);
   const templateActionTitle = (actionLabel: string) =>
     templatesLocked
-      ? '盲标模式下不可修改共享模板，请先退出盲标'
+      ? templateLockedReason
       : locked || candidate || templateDraft
         ? `请先完成或取消当前操作，再${actionLabel}`
         : actionLabel;
+  const templateMenuItems = [
+    {
+      id: 'new-template',
+      label: '新建模板',
+      icon: 'polygon' as const,
+      ariaLabel: '新建模板',
+      title: templatesLocked ? templateLockedReason : '新建模板（当前椎体）',
+      disabled: locked || Boolean(candidate) || templatesLocked,
+      onSelect: onNewTemplate,
+    },
+    {
+      id: 'edit-template',
+      label: '编辑当前模板',
+      icon: 'edit' as const,
+      ariaLabel: '编辑当前模板',
+      title: templatesLocked
+        ? templateLockedReason
+        : '编辑当前模板轮廓与上终板（来源帧不同会自动跳转并提示）',
+      disabled: !activeTemplate || locked || Boolean(candidate) || templatesLocked,
+      onSelect: onEditTemplate,
+    },
+    {
+      id: 'delete-template',
+      label: '删除当前模板',
+      icon: 'trash' as const,
+      ariaLabel: '删除当前模板',
+      title: templatesLocked ? templateLockedReason : '删除当前模板',
+      disabled: !activeTemplate || locked || Boolean(candidate) || templatesLocked,
+      danger: true,
+      onSelect: onDeleteTemplate,
+    },
+  ];
   const saveDraftTitle =
     !canSaveDraft && saveDraftDisabledReason
       ? saveDraftDisabledReason
@@ -334,27 +368,33 @@ export function Inspector({
       <div className="inspector-scroll">
         <section className="card template-card" aria-label="当前模板">
           <div className="card-head">
-            <h3 className="card-title">{templateDraft ? '模板编辑' : '当前模板'}</h3>
-            <div className="card-head-right">
-              <span className="chip chip-muted">{vertebra}</span>
-              {templateDraft ? (
-                <span
-                  className={`chip ${
-                    templateDraft.stage === 'ready'
-                      ? 'chip-green'
+            {templateDraft ? (
+              <>
+                <h3 className="card-title">模板编辑</h3>
+                <div className="card-head-right">
+                  <span className="chip chip-muted">{vertebra}</span>
+                  <span
+                    className={`chip ${
+                      templateDraft.stage === 'ready'
+                        ? 'chip-green'
+                        : templateDraft.stage === 'endplate'
+                          ? 'chip-yellow'
+                          : 'chip-accent'
+                    }`}
+                  >
+                    {templateDraft.stage === 'contour'
+                      ? '绘轮廓'
                       : templateDraft.stage === 'endplate'
-                        ? 'chip-yellow'
-                        : 'chip-accent'
-                  }`}
-                >
-                  {templateDraft.stage === 'contour'
-                    ? '绘轮廓'
-                    : templateDraft.stage === 'endplate'
-                      ? '选终板'
-                      : '可保存'}
-                </span>
-              ) : (
-                <>
+                        ? '选终板'
+                        : '可保存'}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="template-head-left">
+                  <h3 className="card-title">当前模板</h3>
+                  <span className="chip chip-muted">{vertebra}</span>
                   {onImportTemplate ? (
                     <button
                       type="button"
@@ -363,7 +403,7 @@ export function Inspector({
                       title={templateActionTitle('从其他对象导入模板')}
                       onClick={onImportTemplate}
                     >
-                      <Icon name="download" size={13} />
+                      <Icon name="download" size={11} />
                       <span>导入</span>
                     </button>
                   ) : null}
@@ -375,71 +415,38 @@ export function Inspector({
                       title={templateActionTitle('打开共享模板库')}
                       onClick={onOpenTemplateLibrary}
                     >
-                      <Icon name="folder" size={13} />
+                      <Icon name="folder" size={11} />
                       <span>模板库</span>
                     </button>
                   ) : null}
-                  <button
-                    type="button"
-                    className="btn-icon-plain"
-                    disabled={locked || Boolean(candidate) || templatesLocked}
-                    title={
-                      templatesLocked
-                        ? '盲标模式下不可修改共享模板，请先退出盲标'
-                        : '新建模板（当前椎体）'
-                    }
-                    aria-label="新建模板"
-                    onClick={onNewTemplate}
-                  >
-                    <Icon name="polygon" size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-icon-plain"
-                    disabled={!activeTemplate || locked || Boolean(candidate) || templatesLocked}
-                    title={
-                      templatesLocked
-                        ? '盲标模式下不可修改共享模板，请先退出盲标'
-                        : '编辑当前模板轮廓与上终板（来源帧不同会自动跳转并提示）'
-                    }
-                    aria-label="编辑当前模板"
-                    onClick={onEditTemplate}
-                  >
-                    <Icon name="edit" size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-icon-plain btn-icon-danger"
-                    disabled={!activeTemplate || locked || Boolean(candidate) || templatesLocked}
-                    title={
-                      templatesLocked
-                        ? '盲标模式下不可修改共享模板，请先退出盲标'
-                        : '删除当前模板'
-                    }
-                    aria-label="删除当前模板"
-                    onClick={onDeleteTemplate}
-                  >
-                    <Icon name="trash" size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-accent-soft template-place-btn"
-                    disabled={!canPlaceTemplate || locked}
-                    title={
-                      canPlaceTemplate
-                        ? '在当前椎体放置模板（T）'
-                        : activeTemplate
-                          ? '请先确认或取消当前操作'
-                          : '当前椎体还没有模板'
-                    }
-                    onClick={onPlaceTemplate}
-                  >
-                    <Icon name="template" size={14} />
-                    <span>放置</span>
-                  </button>
-                </>
-              )}
-            </div>
+                  <ActionMenu
+                    ariaLabel="模板操作"
+                    title="模板操作"
+                    icon="more"
+                    triggerClassName="template-more-btn"
+                    align="end"
+                    menuWidth={196}
+                    items={templateMenuItems}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-accent-soft template-place-btn"
+                  disabled={!canPlaceTemplate || locked}
+                  title={
+                    canPlaceTemplate
+                      ? '在当前椎体放置模板（T）'
+                      : activeTemplate
+                        ? '请先确认或取消当前操作'
+                        : '当前椎体还没有模板'
+                  }
+                  onClick={onPlaceTemplate}
+                >
+                  <Icon name="template" size={11} />
+                  <span>放置</span>
+                </button>
+              </>
+            )}
           </div>
 
           {templateDraft ? (

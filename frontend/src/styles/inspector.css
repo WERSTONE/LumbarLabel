@@ -438,40 +438,96 @@
 }
 
 .template-card .card-head {
-  flex-wrap: wrap;
-  row-gap: 4px;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.template-card .card-head .card-title {
+  flex: none;
+  letter-spacing: 0.015em;
+}
+
+.template-card .card-head .chip {
+  height: 24px;
+  padding: 0 4px;
+  font-size: 10.5px;
+  line-height: 1;
 }
 
 .template-card .card-head-right {
-  flex-wrap: wrap;
+  flex: none;
+  flex-wrap: nowrap;
   justify-content: flex-end;
-  row-gap: 3px;
+  gap: 3px;
+  row-gap: 0;
+  min-width: 0;
 }
 
-.template-card .btn-icon-plain {
-  width: 22px;
-  height: 22px;
+.template-head-left {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
 }
 
-.template-action-btn {
-  height: 22px;
-  padding: 0 6px;
-  gap: 4px;
+.template-head-left > * {
+  flex: none;
+}
+
+.template-card .card-head .template-action-btn {
+  height: 24px;
+  padding: 0 4px;
+  gap: 3px;
+  border: 0;
   border-radius: 6px;
   font-size: 10.5px;
   background: transparent;
-  border-color: transparent;
   color: #b9b9bf;
 }
 
-.template-action-btn:hover:not(:disabled) {
+.template-card .card-head .template-action-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.075);
-  border-color: var(--border-soft);
   color: var(--text);
 }
 
-.template-action-btn svg {
+.template-card .card-head .template-action-btn svg {
   flex: none;
+  width: 11px;
+  height: 11px;
+}
+
+.template-card .card-head .template-more-btn {
+  height: 24px;
+  padding: 0 4px;
+  gap: 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #b9b9bf;
+  font-size: 10.5px;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.template-card .card-head .template-more-btn:hover:not(:disabled),
+.template-card .card-head .template-more-btn[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.075);
+  color: var(--text);
+}
+
+.template-card .card-head .template-more-btn > svg:not(.action-menu-trigger-chevron) {
+  width: 13px;
+  height: 13px;
+}
+
+.template-card .card-head .template-more-btn .action-menu-trigger-chevron {
+  display: none;
+}
+
+.template-card .card-head .btn:hover:not(:disabled),
+.template-card .card-head .btn:active:not(:disabled) {
+  transform: none;
 }
 
 .variant-row {
@@ -499,12 +555,18 @@
   border-radius: 7px;
 }
 
-.template-place-btn {
-  height: 22px;
-  padding: 0 7px;
-  gap: 4px;
+.template-card .card-head .template-place-btn {
+  flex: none;
+  height: 24px;
+  padding: 0 4px;
+  gap: 3px;
   font-size: 10.5px;
   border-radius: 6px;
+}
+
+.template-card .card-head .template-place-btn svg {
+  width: 11px;
+  height: 11px;
 }
 
 .template-preview {

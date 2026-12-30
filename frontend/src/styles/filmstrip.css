@@ -351,28 +351,6 @@
   color: var(--text);
 }
 
-.filmstrip .film-collapse-btn {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  color: var(--muted);
-}
-
-.filmstrip .film-collapse-btn:hover {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: var(--border-soft);
-  color: var(--text);
-}
-
-.filmstrip .film-collapse-btn svg {
-  transition: transform 0.16s ease;
-}
-
-.filmstrip.is-collapsed .film-collapse-btn svg {
-  transform: rotate(180deg);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .film-placeholder::after {
     animation: none;
@@ -384,8 +362,7 @@
   .film-progress > span,
   .branch-chip,
   .branch-bar,
-  .filmstrip .film-manage-btn,
-  .filmstrip .film-collapse-btn svg {
+  .filmstrip .film-manage-btn {
     transition: none;
   }
 }

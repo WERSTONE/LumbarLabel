@@ -1,0 +1,336 @@
+/* ------------------------------------------------------------------ */
+/* Workbench panes, collapsed layout and edge handles                  */
+/* ------------------------------------------------------------------ */
+.app-shell.is-filmstrip-collapsed {
+  grid-template-rows: var(--titlebar-h) auto minmax(0, 1fr) 0;
+}
+
+.workspace.is-sidebar-collapsed {
+  grid-template-columns: 0 minmax(0, 1fr) var(--inspector-w);
+}
+
+.workspace.is-inspector-collapsed {
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr) 0;
+}
+
+.workspace.is-sidebar-collapsed.is-inspector-collapsed {
+  grid-template-columns: 0 minmax(0, 1fr) 0;
+}
+
+.workbench-pane {
+  min-width: 0;
+  min-height: 0;
+}
+
+.workbench-pane-sidebar,
+.workbench-pane-inspector {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.workbench-pane-sidebar > .sidebar {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.workspace.is-sidebar-collapsed .workbench-pane-sidebar,
+.workspace.is-inspector-collapsed .workbench-pane-inspector,
+.filmstrip-region.is-collapsed .workbench-pane-filmstrip {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.workspace.is-sidebar-collapsed .workbench-pane-sidebar,
+.workspace.is-inspector-collapsed .workbench-pane-inspector {
+  width: 0;
+  border: 0;
+}
+
+.filmstrip-region {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.workbench-pane-filmstrip {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.workbench-pane-filmstrip > .filmstrip {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* ------------------------------------------------------------------ */
+/* Edge handles / splitters                                            */
+/* ------------------------------------------------------------------ */
+.edge-handle {
+  position: absolute;
+  z-index: 30;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  outline: none;
+}
+
+.edge-handle[data-edge='left'],
+.edge-handle[data-edge='right'] {
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  cursor: col-resize;
+}
+
+.edge-handle[data-edge='left'] {
+  left: calc(var(--sidebar-w) - 5px);
+}
+
+.edge-handle[data-edge='right'] {
+  right: calc(var(--inspector-w) - 5px);
+}
+
+.workspace.is-sidebar-collapsed .edge-handle[data-edge='left'] {
+  left: 0;
+}
+
+.workspace.is-inspector-collapsed .edge-handle[data-edge='right'] {
+  right: 0;
+}
+
+.edge-handle[data-edge='bottom'] {
+  left: 0;
+  right: 0;
+  top: 0;
+  width: auto;
+  height: 10px;
+  transform: translateY(-50%);
+  cursor: row-resize;
+}
+
+.filmstrip-region.is-collapsed .edge-handle[data-edge='bottom'] {
+  top: auto;
+  bottom: 0;
+  transform: none;
+}
+
+.edge-handle-glow {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.edge-handle[data-edge='left'] .edge-handle-glow,
+.edge-handle[data-edge='right'] .edge-handle-glow {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(10, 132, 255, 0.5) 10%,
+    rgba(10, 132, 255, 0.9) 50%,
+    rgba(10, 132, 255, 0.5) 90%,
+    transparent 100%
+  );
+  box-shadow: 0 0 10px rgba(10, 132, 255, 0.35);
+}
+
+.edge-handle[data-edge='bottom'] .edge-handle-glow {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  transform: translateY(-50%);
+  background: linear-gradient(
+    to right,
+    transparent 0%,
+    rgba(10, 132, 255, 0.5) 8%,
+    rgba(10, 132, 255, 0.9) 50%,
+    rgba(10, 132, 255, 0.5) 92%,
+    transparent 100%
+  );
+  box-shadow: 0 0 10px rgba(10, 132, 255, 0.35);
+}
+
+.edge-handle.is-hinted .edge-handle-glow,
+.edge-handle.is-dragging .edge-handle-glow,
+.edge-handle:focus-visible .edge-handle-glow {
+  opacity: 1;
+}
+
+.edge-handle.is-hinted:not(.is-dragging) .edge-handle-glow {
+  animation: edge-handle-pulse 1.8s ease-in-out infinite;
+}
+
+.edge-handle.is-dragging .edge-handle-glow {
+  animation: none;
+  opacity: 1;
+}
+
+@keyframes edge-handle-pulse {
+  0%,
+  100% {
+    opacity: 0.62;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.edge-handle-grip {
+  --grip-x: -50%;
+  --grip-y: -50%;
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid rgba(10, 132, 255, 0.42);
+  background: rgba(24, 24, 27, 0.92);
+  color: #d6ecff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(var(--grip-x), var(--grip-y)) scale(0.92);
+  transition: opacity 160ms ease, transform 160ms ease, border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.edge-handle[data-edge='left'] .edge-handle-grip,
+.edge-handle[data-edge='right'] .edge-handle-grip {
+  top: 50%;
+  left: 50%;
+}
+
+.edge-handle[data-edge='bottom'] .edge-handle-grip {
+  top: 50%;
+  left: 50%;
+  width: 42px;
+  height: 18px;
+}
+
+.workspace.is-sidebar-collapsed .edge-handle[data-edge='left'] .edge-handle-grip {
+  left: 2px;
+  --grip-x: 0%;
+  --grip-y: -50%;
+}
+
+.workspace.is-inspector-collapsed .edge-handle[data-edge='right'] .edge-handle-grip {
+  left: auto;
+  right: 2px;
+  --grip-x: 0%;
+  --grip-y: -50%;
+}
+
+.filmstrip-region.is-collapsed .edge-handle[data-edge='bottom'] .edge-handle-grip {
+  top: auto;
+  bottom: 2px;
+  --grip-x: -50%;
+  --grip-y: 0%;
+}
+
+.edge-handle.is-hinted .edge-handle-grip,
+.edge-handle.is-dragging .edge-handle-grip,
+.edge-handle:focus-visible .edge-handle-grip {
+  opacity: 1;
+  transform: translate(var(--grip-x), var(--grip-y)) scale(1);
+}
+
+.edge-handle:focus-visible .edge-handle-grip {
+  color: #fff;
+  border-color: rgba(10, 132, 255, 0.95);
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px rgba(10, 132, 255, 0.85),
+    0 0 14px rgba(10, 132, 255, 0.35);
+}
+
+.edge-grip-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.edge-grip-dots i {
+  display: block;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.82;
+}
+
+.edge-handle-tooltip {
+  position: absolute;
+  z-index: 2;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(28, 28, 30, 0.96);
+  color: var(--text);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  font-size: 11.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.edge-handle[data-edge='left'] .edge-handle-tooltip {
+  left: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.edge-handle[data-edge='right'] .edge-handle-tooltip {
+  right: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.edge-handle[data-edge='bottom'] .edge-handle-tooltip {
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+}
+
+.edge-handle.is-hinted .edge-handle-tooltip,
+.edge-handle.is-dragging .edge-handle-tooltip,
+.edge-handle:focus-visible .edge-handle-tooltip {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .edge-handle-glow {
+    transition: none;
+  }
+
+  .edge-handle.is-hinted .edge-handle-glow {
+    animation: none;
+    opacity: 1;
+  }
+
+  .edge-handle-grip,
+  .edge-handle-tooltip {
+    transition: none;
+  }
+}

@@ -471,7 +471,7 @@ describe('Sidebar skeleton and compact empty states', () => {
 describe('Toolbar and Inspector polish invariants', () => {
   it('gives every toolbar button an accessible name and title', () => {
     const { unmount } = render(<Toolbar {...toolbarProps()} />);
-    expect(document.querySelectorAll('.tool-divider')).toHaveLength(3);
+    expect(document.querySelectorAll('.tool-divider')).toHaveLength(2);
     const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('.toolbar button'));
     expect(buttons.length).toBeGreaterThan(0);
     for (const button of buttons) {

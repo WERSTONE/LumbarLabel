@@ -6,7 +6,7 @@
   height: 100dvh;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: var(--titlebar-h) auto minmax(0, 1fr) auto;
+  grid-template-rows: var(--titlebar-h) auto minmax(0, 1fr) var(--filmstrip-h, auto);
   width: 100vw;
   max-width: 100vw;
   background: var(--bg);
@@ -29,6 +29,7 @@
 }
 
 .workspace {
+  position: relative;
   min-height: 0;
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--inspector-w);

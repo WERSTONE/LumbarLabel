@@ -124,7 +124,8 @@ export function Toolbar({
 
   return (
     <div className="toolbar" role="toolbar" aria-label="标注工具栏">
-      <div className="tool-group vertebra-group" role="group" aria-label="活动椎体">
+      <div className="toolbar-zone toolbar-left-zone" role="group" aria-label="椎体选择">
+        <div className="tool-group vertebra-group" role="group" aria-label="活动椎体">
         {VERTEBRAE.map((level, index) => {
           const isActive = level === vertebra;
           const hasTpl = templateSet.has(level);
@@ -150,11 +151,11 @@ export function Toolbar({
             </button>
           );
         })}
+        </div>
       </div>
 
-      <span className="tool-divider" aria-hidden="true" />
-
-      <div className="tool-group" role="group" aria-label="模板操作">
+      <div className="toolbar-zone toolbar-center-zone" role="group" aria-label="工具">
+      <div className="tool-group template-group" role="group" aria-label="模板操作">
         {templateDraft ? (
           <>
             <span className="tool-mode-chip" title="模板编辑中">
@@ -164,7 +165,7 @@ export function Toolbar({
             {canToggleArcLong ? (
               <button
                 type="button"
-                className="btn"
+                className="btn toolbar-arc-btn"
                 disabled={locked}
                 title={`切换上终板长短弧（当前：${templateDraft.arcLong ? '长弧' : '短弧'}，Tab / X）`}
                 onClick={onToggleArcLong}
@@ -340,9 +341,9 @@ export function Toolbar({
           1:1
         </button>
       </div>
+      </div>
 
-      <div className="toolbar-spacer" />
-
+      <div className="toolbar-zone toolbar-right-zone" role="group" aria-label="提交动作">
       {templateDraft ? (
         <div className="tool-group actions-group" role="group" aria-label="模板保存">
           <button
@@ -410,6 +411,7 @@ export function Toolbar({
           </button>
         </div>
       )}
+      </div>
     </div>
   );
 }
