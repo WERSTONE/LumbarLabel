@@ -69,7 +69,7 @@ function mcpResponse(client: McpClientKind): McpConfigResponse {
   const config = {
     mcpServers: {
       lumbarlabel: {
-        command: 'python',
+        command: 'lumbarlabel-mcp',
         args: ['--stdio'],
         env: { LUMBARLABEL_DATA: 'D:/data' },
       },
@@ -78,7 +78,7 @@ function mcpResponse(client: McpClientKind): McpConfigResponse {
   return {
     client,
     client_label: labels[client],
-    command: 'python',
+    command: 'lumbarlabel-mcp',
     args: ['--stdio'],
     env: { LUMBARLABEL_DATA: 'D:/data' },
     config,
@@ -345,7 +345,7 @@ describe('McpConfigDialog', () => {
       expect(requests[0]).toContain('/api/mcp/config?client=claude');
       expect(document.body.textContent).toContain('MCP 配置向导');
       expect(document.body.textContent).toContain('已打包 · lumbarlabel-mcp');
-      expect(document.body.textContent).toContain('python --stdio');
+      expect(document.body.textContent).toContain('lumbarlabel-mcp --stdio');
       expect(document.body.textContent).toContain('LUMBARLABEL_DATA=D:/data');
       expect(document.body.textContent).toContain('"mcpServers"');
       expect(document.body.textContent).toContain('claude_desktop_config.json');
@@ -366,7 +366,7 @@ describe('McpConfigDialog', () => {
       click(findButton('Cursor'));
       await flush(3);
       expect(requests.some((entry) => entry.includes('/api/mcp/config?client=cursor'))).toBe(true);
-      expect(document.body.textContent).toContain('开发环境 · Python 命令');
+      expect(document.body.textContent).toContain('开发环境 · lumbarlabel-mcp');
       expect(document.body.textContent).toContain('未检测到已打包的 lumbarlabel-mcp');
 
       click(findButton('关闭'));

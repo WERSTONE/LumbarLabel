@@ -407,7 +407,7 @@ describe('SettingsDialog MCP command and wizard', () => {
     await flush(3);
     expect(document.body.textContent).toContain('示例命令（仅源码根目录可用）');
     expect(document.querySelector('code[aria-label="MCP 启动命令"]')?.textContent).toBe(
-      'python -m lumbarlabel.mcp_server',
+      'cargo run --manifest-path backend/Cargo.toml -p lumbarlabel-mcp -- --stdio',
     );
     const wizard = findButtonContaining('配置向导');
     expect(wizard).not.toBeNull();

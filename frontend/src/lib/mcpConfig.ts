@@ -15,7 +15,7 @@ export function mcpConfigFilename(client: McpClientKind): string {
 }
 
 export function formatMcpMode(mode: McpConfigResponse['mode']): string {
-  return mode === 'bundled' ? '已打包 · lumbarlabel-mcp' : '开发环境 · Python 命令';
+  return mode === 'bundled' ? '已打包 · lumbarlabel-mcp' : '开发环境 · lumbarlabel-mcp';
 }
 
 function quoteArg(value: string): string {

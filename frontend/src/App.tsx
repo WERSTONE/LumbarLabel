@@ -561,10 +561,10 @@ export default function App() {
                   </div>
                 ) : (
                   <div>
-                    请在项目根目录启动 Python API：
+                    请在项目根目录启动本地 Rust API（或运行 run-web 脚本）：
                     <code className="code-block">
-                      python -m lumbarlabel.api --host 127.0.0.1 --port 8765 --data-root
-                      &lt;数据目录&gt;
+                      cargo run --manifest-path backend/Cargo.toml -p lumbarlabel-api --
+                      --host 127.0.0.1 --port 8765 --data-root &lt;数据目录&gt;
                     </code>
                   </div>
                 )}

@@ -117,7 +117,8 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-const MCP_FALLBACK_COMMAND = 'python -m lumbarlabel.mcp_server';
+const MCP_FALLBACK_COMMAND =
+  'cargo run --manifest-path backend/Cargo.toml -p lumbarlabel-mcp -- --stdio';
 
 export function SettingsDialog({
   dataRoot: dataRootProp,

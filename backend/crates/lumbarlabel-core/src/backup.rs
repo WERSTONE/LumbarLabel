@@ -5,9 +5,9 @@
 //! reads files directly and never creates directories or quarantines/renames
 //! any file.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
@@ -20,6 +20,10 @@ use uuid::Uuid;
 use crate::paths::resolve_path;
 
 pub const MAX_HEALTH_ISSUES: usize = 100;
+const MAX_BACKUP_ENTRIES: usize = 50_000;
+const MAX_BACKUP_ENTRY_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_BACKUP_TOTAL_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_BACKUP_CENTRAL_DIR_BYTES: u64 = 32 * 1024 * 1024;
 
 fn anno_dir(root: &Path) -> PathBuf {
     root.join(".anno")
@@ -466,14 +470,150 @@ fn validate_archive_entry(filename: &str) -> Result<Vec<String>, String> {
     Err(format!("备份包含不支持的条目：{filename:?}"))
 }
 
+fn read_le_u16(bytes: &[u8], offset: usize) -> Option<u16> {
+    let slice = bytes.get(offset..offset + 2)?;
+    Some(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
+fn read_le_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    let slice = bytes.get(offset..offset + 4)?;
+    Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+/// Validate the raw ZIP central directory before handing the archive to the
+/// `zip` crate. `zip::ZipArchive` stores entries in a name-keyed map and
+/// silently drops duplicate names; scanning raw entries lets us reject
+/// duplicates, ZIP64/multi-disk archives, and oversized bombs before reading
+/// any payload.
+fn validate_zip_central_directory(file: &mut fs::File) -> Result<usize, String> {
+    let corrupt = |detail: &str| format!("备份压缩包已损坏或无法读取：{detail}");
+    let file_len = file
+        .metadata()
+        .map_err(|err| format!("备份压缩包已损坏或无法读取：{err}"))?
+        .len();
+    if file_len < 22 {
+        return Err(corrupt("missing end of central directory"));
+    }
+    let tail_len = file_len.min(22 + 65535) as usize;
+    let tail_start = file_len - tail_len as u64;
+    file.seek(SeekFrom::Start(tail_start))
+        .map_err(|err| format!("备份压缩包已损坏或无法读取：{err}"))?;
+    let mut tail = vec![0u8; tail_len];
+    file.read_exact(&mut tail)
+        .map_err(|err| format!("备份压缩包已损坏或无法读取：{err}"))?;
+    let mut eocd_pos = None;
+    for pos in (0..=tail_len.saturating_sub(22)).rev() {
+        if tail[pos..pos + 4] == [0x50, 0x4b, 0x05, 0x06] {
+            let comment_len = read_le_u16(&tail, pos + 20).unwrap_or(0) as usize;
+            if pos + 22 + comment_len == tail_len {
+                eocd_pos = Some(pos);
+                break;
+            }
+        }
+    }
+    let Some(pos) = eocd_pos else {
+        return Err(corrupt("missing end of central directory"));
+    };
+    let disk = read_le_u16(&tail, pos + 4).unwrap_or(0xffff);
+    let cd_disk = read_le_u16(&tail, pos + 6).unwrap_or(0xffff);
+    let entries_on_disk = read_le_u16(&tail, pos + 8).unwrap_or(0);
+    let entries_total_raw = read_le_u16(&tail, pos + 10).unwrap_or(0);
+    let cd_size = read_le_u32(&tail, pos + 12).unwrap_or(0) as u64;
+    let cd_offset = read_le_u32(&tail, pos + 16).unwrap_or(0) as u64;
+    if entries_total_raw == 0xffff || cd_size == 0xffff_ffff || cd_offset == 0xffff_ffff {
+        return Err("备份压缩包格式不受支持：ZIP64".to_string());
+    }
+    if disk != 0 || cd_disk != 0 || entries_on_disk != entries_total_raw {
+        return Err("备份压缩包格式不受支持：多卷压缩包".to_string());
+    }
+    let entries_total = entries_total_raw as usize;
+    if entries_total > MAX_BACKUP_ENTRIES {
+        return Err(format!(
+            "备份包含过多条目：{entries_total}（上限 {MAX_BACKUP_ENTRIES}）"
+        ));
+    }
+    if cd_offset
+        .checked_add(cd_size)
+        .map_or(true, |end| end > file_len)
+    {
+        return Err(corrupt("central directory out of range"));
+    }
+    if cd_size > MAX_BACKUP_CENTRAL_DIR_BYTES {
+        return Err("备份压缩包中央目录过大".to_string());
+    }
+    file.seek(SeekFrom::Start(cd_offset))
+        .map_err(|err| format!("备份压缩包已损坏或无法读取：{err}"))?;
+    let mut central = vec![0u8; cd_size as usize];
+    file.read_exact(&mut central)
+        .map_err(|err| format!("备份压缩包已损坏或无法读取：{err}"))?;
+    let mut seen: HashSet<Vec<u8>> = HashSet::new();
+    let mut total_uncompressed = 0u64;
+    let mut offset = 0usize;
+    for _ in 0..entries_total {
+        if offset + 46 > central.len() || central[offset..offset + 4] != [0x50, 0x4b, 0x01, 0x02] {
+            return Err(corrupt("invalid central directory entry"));
+        }
+        let compressed = read_le_u32(&central, offset + 20).unwrap_or(0) as u64;
+        let uncompressed = read_le_u32(&central, offset + 24).unwrap_or(0) as u64;
+        let name_len = read_le_u16(&central, offset + 28).unwrap_or(0) as usize;
+        let extra_len = read_le_u16(&central, offset + 30).unwrap_or(0) as usize;
+        let comment_len = read_le_u16(&central, offset + 32).unwrap_or(0) as usize;
+        if compressed == 0xffff_ffff || uncompressed == 0xffff_ffff {
+            return Err("备份压缩包格式不受支持：ZIP64".to_string());
+        }
+        let entry_end = offset
+            .checked_add(46)
+            .and_then(|value| value.checked_add(name_len))
+            .and_then(|value| value.checked_add(extra_len))
+            .and_then(|value| value.checked_add(comment_len))
+            .ok_or_else(|| corrupt("central directory entry overflow"))?;
+        if entry_end > central.len() {
+            return Err(corrupt("truncated central directory entry"));
+        }
+        let name_bytes = central[offset + 46..offset + 46 + name_len].to_vec();
+        let name = String::from_utf8_lossy(&name_bytes).into_owned();
+        if !seen.insert(name_bytes) {
+            return Err(format!("备份包含重复条目：{name:?}"));
+        }
+        if !name.ends_with('/') {
+            if uncompressed > MAX_BACKUP_ENTRY_BYTES {
+                return Err(format!(
+                    "备份条目过大：{name}（上限 {MAX_BACKUP_ENTRY_BYTES} 字节）"
+                ));
+            }
+            total_uncompressed = total_uncompressed.saturating_add(uncompressed);
+            if total_uncompressed > MAX_BACKUP_TOTAL_BYTES {
+                return Err(format!(
+                    "备份解压后总大小超过限制（上限 {MAX_BACKUP_TOTAL_BYTES} 字节）"
+                ));
+            }
+        }
+        offset = entry_end;
+    }
+    if offset != central.len() {
+        return Err(corrupt("unexpected trailing central directory data"));
+    }
+    Ok(entries_total)
+}
+
 fn read_backup_entries(backup_path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
-    let file = fs::File::open(backup_path).map_err(|err| {
+    let mut file = fs::File::open(backup_path).map_err(|err| {
         format!("备份压缩包已损坏或无法读取：{err}")
     })?;
+    let expected_entries = validate_zip_central_directory(&mut file)?;
+    file.seek(SeekFrom::Start(0))
+        .map_err(|err| format!("备份压缩包已损坏或无法读取：{err}"))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|err| {
         format!("备份压缩包已损坏或无法读取：{err}")
     })?;
+    if archive.len() != expected_entries {
+        return Err(format!(
+            "备份包含重复条目或无法读取全部条目：期望 {expected_entries}，实际 {}",
+            archive.len()
+        ));
+    }
     let mut entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut total_uncompressed = 0u64;
     for index in 0..archive.len() {
         let mut file = archive.by_index(index).map_err(|err| {
             format!("备份压缩包已损坏或无法读取：{err}")
@@ -486,10 +626,29 @@ fn read_backup_entries(backup_path: &Path) -> Result<BTreeMap<String, Vec<u8>>, 
         if entries.contains_key(&raw_name) {
             return Err(format!("备份包含重复条目：{raw_name:?}"));
         }
+        if file.size() > MAX_BACKUP_ENTRY_BYTES {
+            return Err(format!(
+                "备份条目过大：{raw_name}（上限 {MAX_BACKUP_ENTRY_BYTES} 字节）"
+            ));
+        }
         let mut data = Vec::new();
-        file.read_to_end(&mut data).map_err(|err| {
-            format!("备份压缩包已损坏或无法读取：{err}")
-        })?;
+        {
+            let mut limited = (&mut file).take(MAX_BACKUP_ENTRY_BYTES + 1);
+            limited.read_to_end(&mut data).map_err(|err| {
+                format!("备份压缩包已损坏或无法读取：{err}")
+            })?;
+        }
+        if data.len() as u64 > MAX_BACKUP_ENTRY_BYTES {
+            return Err(format!(
+                "备份条目过大：{raw_name}（上限 {MAX_BACKUP_ENTRY_BYTES} 字节）"
+            ));
+        }
+        total_uncompressed = total_uncompressed.saturating_add(data.len() as u64);
+        if total_uncompressed > MAX_BACKUP_TOTAL_BYTES {
+            return Err(format!(
+                "备份解压后总大小超过限制（上限 {MAX_BACKUP_TOTAL_BYTES} 字节）"
+            ));
+        }
         entries.insert(raw_name, data);
     }
     Ok(entries)
@@ -1001,4 +1160,109 @@ mod tests {
         assert!(validate_archive_entry("frames/.hidden.json").is_err());
         assert!(validate_archive_entry("a/../b.json").is_err());
     }
+    #[test]
+    fn duplicate_entries_and_oversized_zip_are_rejected() {
+        let temp = tempdir().unwrap();
+        let (root, _image) = build_subject(&temp.path().join("data"));
+        let backups = root.join(".anno").join("backups");
+        fs::create_dir_all(&backups).unwrap();
+        let frame_file = root.join(".anno").join("frames").join("f1.json");
+        let frame_before = fs::read(&frame_file).unwrap_or_default();
+
+        // Duplicate central-directory names: ZipWriter may allow appending the
+        // same name twice; if not, construct the archive bytes directly.
+        let duplicate_path = backups.join("backup-20250101-000000-dup001.zip");
+        {
+            let file = fs::File::create(&duplicate_path).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default();
+            writer.start_file("frames/f1.json", options).unwrap();
+            writer.write_all(b"{\"image\":\"f1.jpg\",\"width\":160,\"height\":120,\"vert\":{}}").unwrap();
+            let second = writer.start_file("frames/f1.json", options);
+            if second.is_ok() {
+                writer.write_all(b"{\"image\":\"f1.jpg\",\"width\":160,\"height\":120,\"vert\":{}}").unwrap();
+                writer.finish().unwrap();
+            } else {
+                drop(writer);
+                // Build a minimal duplicate-entry archive (stored, no CRC validated by our central scan).
+                let name = b"frames/f1.json";
+                let data = b"{\"image\":\"f1.jpg\",\"width\":160,\"height\":120,\"vert\":{}}";
+                let crc: u32 = 0;
+                let mut out = Vec::new();
+                let mut offsets = Vec::new();
+                for _ in 0..2 {
+                    offsets.push(out.len() as u32);
+                    out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+                    out.extend_from_slice(&20u16.to_le_bytes());
+                    out.extend_from_slice(&0u16.to_le_bytes());
+                    out.extend_from_slice(&0u16.to_le_bytes());
+                    out.extend_from_slice(&0u16.to_le_bytes());
+                    out.extend_from_slice(&0x0021u16.to_le_bytes());
+                    out.extend_from_slice(&crc.to_le_bytes());
+                    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+                    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+                    out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+                    out.extend_from_slice(&0u16.to_le_bytes());
+                    out.extend_from_slice(name);
+                    out.extend_from_slice(data);
+                }
+                let cd_start = out.len() as u32;
+                for offset in &offsets {
+                    out.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+                    out.extend_from_slice(&20u16.to_le_bytes());
+                    out.extend_from_slice(&20u16.to_le_bytes());
+                    out.extend_from_slice(&0u16.to_le_bytes());
+                    out.extend_from_slice(&0u16.to_le_bytes());
+                    out.extend_from_slice(&0u16.to_le_bytes());
+                    out.extend_from_slice(&0x0021u16.to_le_bytes());
+                    out.extend_from_slice(&crc.to_le_bytes());
+                    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+                    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+                    out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+                    out.extend_from_slice(&0u16.to_le_bytes());
+                    out.extend_from_slice(&0u16.to_le_bytes());
+                    out.extend_from_slice(&0u16.to_le_bytes());
+                    out.extend_from_slice(&0u16.to_le_bytes());
+                    out.extend_from_slice(&0u32.to_le_bytes());
+                    out.extend_from_slice(&offset.to_le_bytes());
+                    out.extend_from_slice(name);
+                }
+                let cd_size = out.len() as u32 - cd_start;
+                out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+                out.extend_from_slice(&0u16.to_le_bytes());
+                out.extend_from_slice(&0u16.to_le_bytes());
+                out.extend_from_slice(&2u16.to_le_bytes());
+                out.extend_from_slice(&2u16.to_le_bytes());
+                out.extend_from_slice(&cd_size.to_le_bytes());
+                out.extend_from_slice(&cd_start.to_le_bytes());
+                out.extend_from_slice(&0u16.to_le_bytes());
+                fs::write(&duplicate_path, out).unwrap();
+            }
+        }
+        let err = restore_subject_backup(&root, "backup-20250101-000000-dup001.zip", true)
+            .unwrap_err();
+        assert!(err.contains("重复条目"), "unexpected error: {err}");
+        assert_eq!(fs::read(&frame_file).unwrap_or_default(), frame_before);
+
+        // Oversized single entry (compresses to a tiny archive).
+        let bomb_path = backups.join("backup-20250101-000001-bom001.zip");
+        {
+            let file = fs::File::create(&bomb_path).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            writer.start_file("frames/bomb.json", options).unwrap();
+            let chunk = vec![b'0'; 1024 * 1024];
+            for _ in 0..9 {
+                writer.write_all(&chunk).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        assert!(fs::metadata(&bomb_path).unwrap().len() < 100_000);
+        let err = restore_subject_backup(&root, "backup-20250101-000001-bom001.zip", true)
+            .unwrap_err();
+        assert!(err.contains("过大") || err.contains("总大小"), "unexpected error: {err}");
+        assert_eq!(fs::read(&frame_file).unwrap_or_default(), frame_before);
+    }
+
 }

@@ -10,7 +10,9 @@ pub mod series;
 pub mod session;
 pub mod store;
 
-pub fn version() -> &'static str { "0.1.1" }
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
 pub mod backup;
 pub mod export;
 pub mod guidance;

@@ -322,7 +322,7 @@ async fn http_json(
             .map_err(|_| ProviderError::new("无法序列化模型请求"))?;
         request = request.body(body);
     }
-    let response = tokio::select! {
+    let mut response = tokio::select! {
         biased;
         _ = wait_cancelled_any(cancel, None) => {
             return Err(ProviderError::new("已取消"));
@@ -342,7 +342,46 @@ async fn http_json(
         }
     };
     let status = response.status().as_u16();
-    // Cap error bodies while still reading successful bodies in full.
+    if !(200..300).contains(&status) {
+        // Only read up to 4096 bytes from an error response (matching Python's
+        // `response.read(4096)`), so a hostile endpoint cannot force the
+        // sidecar to buffer an unbounded error body.
+        let mut limited = Vec::with_capacity(4096);
+        while limited.len() < 4096 {
+            let next = tokio::select! {
+                biased;
+                _ = wait_cancelled_any(cancel, None) => {
+                    return Err(ProviderError::new("已取消"));
+                }
+                result = response.chunk() => match result {
+                    Ok(chunk) => chunk,
+                    Err(error) => {
+                        if cancelled_any(cancel, None) {
+                            return Err(ProviderError::new("已取消"));
+                        }
+                        return Err(ProviderError::new(connection_error_message(
+                            url, &error, api_key,
+                        )));
+                    }
+                }
+            };
+            let Some(chunk) = next else { break };
+            let remaining = 4096 - limited.len();
+            let take = remaining.min(chunk.len());
+            limited.extend_from_slice(&chunk[..take]);
+            if take < chunk.len() {
+                break;
+            }
+        }
+        if cancelled_any(cancel, None) {
+            return Err(ProviderError::new("已取消"));
+        }
+        let detail = detail_from_error_body(&limited);
+        return Err(ProviderError::with_status(
+            status_message(status, api_key, &detail),
+            Some(status),
+        ));
+    }
     let raw = tokio::select! {
         biased;
         _ = wait_cancelled_any(cancel, None) => {
@@ -364,14 +403,6 @@ async fn http_json(
     };
     if cancelled_any(cancel, None) {
         return Err(ProviderError::new("已取消"));
-    }
-    if !(200..300).contains(&status) {
-        let limited = if raw.len() > 4096 { &raw[..4096] } else { &raw[..] };
-        let detail = detail_from_error_body(limited);
-        return Err(ProviderError::with_status(
-            status_message(status, api_key, &detail),
-            Some(status),
-        ));
     }
     let parsed = serde_json::from_slice::<Value>(&raw)
         .map_err(|_| ProviderError::new("模型服务返回了无效 JSON"))?;

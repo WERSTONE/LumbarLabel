@@ -807,8 +807,8 @@ pub fn template_atlas_response(state: &ApiState, query: &Query) -> ApiResult<Bin
             .next()
             .unwrap_or_default()
             .to_string();
-        let source_path = root.join(&source_rel);
-        if source_path.is_file() {
+        let source_path = lumbarlabel_core::paths::ensure_within(&root, &root.join(&source_rel)).ok();
+        if let Some(source_path) = source_path.filter(|path| path.is_file()) {
             let palette = [
                 "#f87171", "#fb923c", "#facc15", "#4ade80", "#22d3ee", "#a78bfa",
             ];

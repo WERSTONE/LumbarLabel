@@ -354,15 +354,22 @@ struct TemporalCacheKey {
 
 struct TemporalCache {
     entries: Vec<(TemporalCacheKey, Array2<f32>)>,
+    total_bytes: usize,
 }
 
 static TEMPORAL_CACHE: OnceLock<Mutex<TemporalCache>> = OnceLock::new();
 const TEMPORAL_CACHE_LIMIT: usize = 8;
+const TEMPORAL_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
+
+fn temporal_array_bytes(value: &Array2<f32>) -> usize {
+    value.len().saturating_mul(std::mem::size_of::<f32>())
+}
 
 fn temporal_cache() -> &'static Mutex<TemporalCache> {
     TEMPORAL_CACHE.get_or_init(|| {
         Mutex::new(TemporalCache {
             entries: Vec::new(),
+            total_bytes: 0,
         })
     })
 }
@@ -385,16 +392,28 @@ fn temporal_cache_put(key: TemporalCacheKey, value: Array2<f32>) {
     let mut cache = temporal_cache()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let value_bytes = temporal_array_bytes(&value);
+    if value_bytes > TEMPORAL_CACHE_MAX_BYTES {
+        return;
+    }
     if let Some(position) = cache
         .entries
         .iter()
         .position(|(entry_key, _)| entry_key == &key)
     {
-        cache.entries.remove(position);
+        let removed = cache.entries.remove(position);
+        cache.total_bytes = cache.total_bytes.saturating_sub(temporal_array_bytes(&removed.1));
     }
     cache.entries.push((key, value));
-    while cache.entries.len() > TEMPORAL_CACHE_LIMIT {
-        cache.entries.remove(0);
+    cache.total_bytes = cache.total_bytes.saturating_add(value_bytes);
+    while cache.entries.len() > TEMPORAL_CACHE_LIMIT
+        || cache.total_bytes > TEMPORAL_CACHE_MAX_BYTES
+    {
+        if cache.entries.is_empty() {
+            break;
+        }
+        let removed = cache.entries.remove(0);
+        cache.total_bytes = cache.total_bytes.saturating_sub(temporal_array_bytes(&removed.1));
     }
 }
 
@@ -403,6 +422,7 @@ fn clear_temporal_cache() {
     if let Some(cache) = TEMPORAL_CACHE.get() {
         if let Ok(mut cache) = cache.lock() {
             cache.entries.clear();
+            cache.total_bytes = 0;
         }
     }
 }
@@ -521,6 +541,15 @@ fn phase_shift_from_spectrum(
             best_val = value.re;
             best_idx = index;
         }
+    }
+    // Phase-only correlation has an unnormalized peak of ~N at the true
+    // translation. Reject weak peaks from flat/noisy frames where a random
+    // shift would only blur the temporal average.
+    let pixel_count = (h * w).max(1) as f64;
+    let normalized_peak = best_val / pixel_count;
+    let noise_floor = (2.0 * (2.0 * pixel_count.ln() / pixel_count).sqrt()).max(0.025);
+    if !normalized_peak.is_finite() || normalized_peak < noise_floor {
+        return (0, 0);
     }
     let mut y = (best_idx / w) as i32;
     let mut x = (best_idx % w) as i32;
@@ -643,100 +672,145 @@ fn gaussian_blur_f32(src: &Array2<f32>, sigma: f64) -> Array2<f32> {
 
 /// Pure-Rust contrast-limited adaptive histogram equalization (CLAHE).
 ///
-/// Mirrors OpenCV's `createCLAHE(clipLimit=3.2, tileGridSize=(8,8)).apply`
-/// closely enough for low-dose fluoroscopy display: per-tile clipped
-/// histograms with excess redistribution, cumulative LUTs, and bilinear
-/// interpolation across tile centres.
+/// Matches OpenCV's `createCLAHE(clipLimit=3.2, tileGridSize=(8,8)).apply`
+/// for 8-bit grayscale: reflect-101 padding to tile multiples, per-tile
+/// clipped histograms with OpenCV's residual redistribution, cumulative LUTs,
+/// and bilinear interpolation anchored to tile centres.
 pub fn apply_clahe(gray: &Array2<u8>, clip_limit: f64, grid: usize) -> Array2<u8> {
     let (h, w) = gray.dim();
     if h == 0 || w == 0 || grid == 0 || clip_limit <= 0.0 {
         return gray.clone();
     }
-    let tiles_x = grid.min(w).max(1);
-    let tiles_y = grid.min(h).max(1);
-    let tile_count = tiles_x * tiles_y;
-    let mut luts = vec![[0u8; 256]; tile_count];
+    let tiles_x = grid;
+    let tiles_y = grid;
+    let bottom = (tiles_y - (h % tiles_y)) % tiles_y;
+    let right = (tiles_x - (w % tiles_x)) % tiles_x;
+    let padded_h = h + bottom;
+    let padded_w = w + right;
+    let tile_w = padded_w / tiles_x;
+    let tile_h = padded_h / tiles_y;
+    let area = (tile_w * tile_h) as u64;
 
+    fn reflect101(index: usize, len: usize) -> usize {
+        if len <= 1 {
+            return 0;
+        }
+        let period = 2 * (len - 1);
+        let mut value = index % period;
+        if value >= len {
+            value = period - value;
+        }
+        value
+    }
+
+    let mut extended = vec![0u8; padded_h * padded_w];
+    for y in 0..padded_h {
+        let source_y = reflect101(y, h);
+        for x in 0..padded_w {
+            let source_x = reflect101(x, w);
+            extended[y * padded_w + x] = gray[[source_y, source_x]];
+        }
+    }
+
+    let clip = ((clip_limit * area as f64 / 256.0) as i64).max(1) as u64;
+    let lut_scale = 255.0f32 / area as f32;
+    let mut luts = vec![[0u8; 256]; tiles_x * tiles_y];
     for ty in 0..tiles_y {
-        let y0 = ty * h / tiles_y;
-        let y1 = (ty + 1) * h / tiles_y;
         for tx in 0..tiles_x {
-            let x0 = tx * w / tiles_x;
-            let x1 = (tx + 1) * w / tiles_x;
-            let area = ((x1 - x0) * (y1 - y0)).max(1) as u64;
-            let mut hist = [0u32; 256];
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    hist[gray[[y, x]] as usize] += 1;
+            let mut hist = [0u64; 256];
+            let y0 = ty * tile_h;
+            let x0 = tx * tile_w;
+            for y in y0..(y0 + tile_h) {
+                let row = &extended[y * padded_w + x0..y * padded_w + x0 + tile_w];
+                for &value in row {
+                    hist[value as usize] += 1;
                 }
             }
-            let clip = ((clip_limit * area as f64 / 256.0).round_ties_even() as i64).max(1) as u32;
-            let mut excess = 0u64;
+            let mut clipped = 0u64;
             for bin in hist.iter_mut() {
                 if *bin > clip {
-                    excess += (*bin - clip) as u64;
+                    clipped += *bin - clip;
                     *bin = clip;
                 }
             }
-            if excess > 0 {
-                let add = (excess / 256) as u32;
-                let remainder = (excess % 256) as usize;
-                for (index, bin) in hist.iter_mut().enumerate() {
-                    *bin += add;
-                    if index < remainder {
-                        *bin += 1;
-                    }
+            let batch = clipped / 256;
+            let mut residual = clipped % 256;
+            if batch > 0 {
+                for bin in hist.iter_mut() {
+                    *bin += batch;
                 }
             }
-            let scale = 255.0 / area as f64;
-            let mut sum = 0u32;
+            if residual > 0 {
+                let step = (256u64 / residual).max(1) as usize;
+                let mut index = 0usize;
+                while index < 256 && residual > 0 {
+                    hist[index] += 1;
+                    residual -= 1;
+                    index += step;
+                }
+            }
             let lut = &mut luts[ty * tiles_x + tx];
+            let mut sum = 0u64;
             for index in 0..256 {
                 sum += hist[index];
-                let mapped = (sum as f64 * scale)
+                lut[index] = (sum as f32 * lut_scale)
                     .round_ties_even()
                     .clamp(0.0, 255.0) as u8;
-                lut[index] = mapped;
             }
         }
     }
 
-    let axis_map = |len: usize, tiles: usize| -> (Vec<usize>, Vec<usize>, Vec<f64>) {
-        let mut lo = Vec::with_capacity(len);
-        let mut hi = Vec::with_capacity(len);
+    struct AxisMap {
+        low: Vec<usize>,
+        high: Vec<usize>,
+        weight: Vec<f32>,
+        inverse: Vec<f32>,
+    }
+    fn axis_map(len: usize, tiles: usize, tile_size: usize) -> AxisMap {
+        let inverse_step = 1.0f32 / tile_size as f32;
+        let mut low = Vec::with_capacity(len);
+        let mut high = Vec::with_capacity(len);
         let mut weight = Vec::with_capacity(len);
-        let max_tile = (tiles - 1) as f64;
+        let mut inverse = Vec::with_capacity(len);
         for index in 0..len {
-            let continuous =
-                ((index as f64 + 0.5) * tiles as f64 / len as f64 - 0.5).clamp(0.0, max_tile);
-            let first = continuous.floor() as usize;
-            let second = (first + 1).min(tiles - 1);
-            lo.push(first);
-            hi.push(second);
-            weight.push(continuous - first as f64);
+            let continuous = index as f32 * inverse_step - 0.5f32;
+            let first = continuous.floor() as i32;
+            let second = first + 1;
+            let fraction = continuous - first as f32;
+            low.push(first.max(0) as usize);
+            high.push(second.min(tiles as i32 - 1).max(0) as usize);
+            weight.push(fraction);
+            inverse.push(1.0f32 - fraction);
         }
-        (lo, hi, weight)
-    };
-    let (x_lo, x_hi, x_w) = axis_map(w, tiles_x);
-    let (y_lo, y_hi, y_w) = axis_map(h, tiles_y);
+        AxisMap {
+            low,
+            high,
+            weight,
+            inverse,
+        }
+    }
+    let x_map = axis_map(w, tiles_x, tile_w);
+    let y_map = axis_map(h, tiles_y, tile_h);
 
     let mut out = Array2::zeros((h, w));
     for y in 0..h {
-        let ty0 = y_lo[y];
-        let ty1 = y_hi[y];
-        let wy = y_w[y];
+        let ty1 = y_map.low[y];
+        let ty2 = y_map.high[y];
+        let ya = y_map.weight[y];
+        let ya1 = y_map.inverse[y];
+        let plane1 = ty1 * tiles_x;
+        let plane2 = ty2 * tiles_x;
         for x in 0..w {
             let value = gray[[y, x]] as usize;
-            let tx0 = x_lo[x];
-            let tx1 = x_hi[x];
-            let wx = x_w[x];
-            let top = luts[ty0 * tiles_x + tx0][value] as f64
-                * (1.0 - wx)
-                + luts[ty0 * tiles_x + tx1][value] as f64 * wx;
-            let bottom = luts[ty1 * tiles_x + tx0][value] as f64
-                * (1.0 - wx)
-                + luts[ty1 * tiles_x + tx1][value] as f64 * wx;
-            let mapped = (top * (1.0 - wy) + bottom * wy)
+            let tx1 = x_map.low[x];
+            let tx2 = x_map.high[x];
+            let xa = x_map.weight[x];
+            let xa1 = x_map.inverse[x];
+            let top = luts[plane1 + tx1][value] as f32 * xa1
+                + luts[plane1 + tx2][value] as f32 * xa;
+            let bottom = luts[plane2 + tx1][value] as f32 * xa1
+                + luts[plane2 + tx2][value] as f32 * xa;
+            let mapped = (top * ya1 + bottom * ya)
                 .round_ties_even()
                 .clamp(0.0, 255.0) as u8;
             out[[y, x]] = mapped;
@@ -925,6 +999,37 @@ pub fn load_tracking_image(path: &Path, enhance: bool) -> Result<Array2<f32>, St
     Ok(display.mapv(|v| v as f32))
 }
 
+fn pillow_thumbnail_size(width: u32, height: u32, max_size: u32) -> (u32, u32) {
+    let w = width as f64;
+    let h = height as f64;
+    let x = max_size as f64;
+    let y = max_size as f64;
+    if x >= w && y >= h {
+        return (width, height);
+    }
+    let aspect = w / h;
+    let mut out_w = max_size;
+    let mut out_h = max_size;
+    if x / y >= aspect {
+        let number = y * aspect;
+        let floor = number.floor();
+        let ceil = number.ceil();
+        let floor_err = (aspect - floor / y).abs();
+        let ceil_err = (aspect - ceil / y).abs();
+        let chosen = if floor_err <= ceil_err { floor } else { ceil };
+        out_w = chosen.max(1.0) as u32;
+    } else {
+        let number = x / aspect;
+        let floor = number.floor();
+        let ceil = number.ceil();
+        let floor_key = if floor == 0.0 { 0.0 } else { (aspect - x / floor).abs() };
+        let ceil_key = if ceil == 0.0 { 0.0 } else { (aspect - x / ceil).abs() };
+        let chosen = if floor_key <= ceil_key { floor } else { ceil };
+        out_h = chosen.max(1.0) as u32;
+    }
+    (out_w, out_h)
+}
+
 pub fn render_display_png(
     path: &Path,
     temporal_paths: Option<&[PathBuf]>,
@@ -944,9 +1049,7 @@ pub fn render_display_png(
     if let Some(m) = max_size {
         let max_dim = gray_img.width().max(gray_img.height());
         if m > 0 && max_dim > m {
-            let scale = m as f64 / max_dim as f64;
-            let nw = ((gray_img.width() as f64 * scale).round_ties_even() as u32).max(1);
-            let nh = ((gray_img.height() as f64 * scale).round_ties_even() as u32).max(1);
+            let (nw, nh) = pillow_thumbnail_size(gray_img.width(), gray_img.height(), m);
             gray_img = image::imageops::resize(
                 &gray_img,
                 nw,
@@ -3234,6 +3337,103 @@ mod tests {
     fn bbox_rounding_matches_python_round_half_even() {
         let bbox = validate_and_clamp_bbox([0.5, 2.5, 10.5, 12.5], 100, 100, "bbox").unwrap();
         assert_eq!(bbox, [0.0, 2.0, 10.0, 12.0]);
+    }
+
+    #[test]
+    fn clahe_matches_opencv_golden_outputs() {
+        fn fnv1a(data: &[u8]) -> u32 {
+            let mut hash: u32 = 2166136261;
+            for &byte in data {
+                hash ^= byte as u32;
+                hash = hash.wrapping_mul(16777619);
+            }
+            hash
+        }
+        for (h, w, expected) in [
+            (64usize, 64usize, 0x11b542a9u32),
+            (100, 100, 0xf1025835),
+            (120, 160, 0x85a135aa),
+            (17, 15, 0x199f6967),
+            (333, 517, 0x4cab9994),
+        ] {
+            let mut gray = Array2::zeros((h, w));
+            for y in 0..h {
+                for x in 0..w {
+                    let value = ((x * 13 + y * 29 + ((x * y) % 17) * 7) % 256) as u8;
+                    gray[[y, x]] = value;
+                }
+            }
+            let enhanced = apply_clahe(&gray, 3.2, 8);
+            let bytes: Vec<u8> = enhanced.iter().copied().collect();
+            assert_eq!(
+                fnv1a(&bytes),
+                expected,
+                "CLAHE golden mismatch for {h}x{w}"
+            );
+        }
+        for (h, w, expected) in [
+            (64usize, 64usize, 135u8),
+            (120, 160, 131),
+            (100, 100, 198),
+            (16, 16, 191),
+            (1, 7, 255),
+        ] {
+            let gray = Array2::from_elem((h, w), 128u8);
+            let enhanced = apply_clahe(&gray, 3.2, 8);
+            assert!(
+                enhanced.iter().all(|&value| value == expected),
+                "constant CLAHE mismatch for {h}x{w}: expected {expected}, got {:?}",
+                enhanced.iter().copied().collect::<std::collections::BTreeSet<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn thumbnail_size_matches_pillow_ratio_choice() {
+        assert_eq!(pillow_thumbnail_size(800, 600, 38), (38, 29));
+        assert_eq!(pillow_thumbnail_size(100, 50, 33), (33, 17));
+        assert_eq!(pillow_thumbnail_size(200, 100, 500), (200, 100));
+        let dir = tempfile::tempdir().unwrap();
+        let image_path = dir.path().join("thumb.png");
+        let frame = Array2::from_elem((600, 800), 180u8);
+        save_gray_png(&image_path, &frame);
+        let bytes = render_display_png(&image_path, None, -1, 0, None, false, false, Some(38))
+            .unwrap();
+        let decoded = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (38, 29));
+    }
+
+    #[test]
+    fn phase_confidence_rejects_pure_noise_frames() {
+        clear_temporal_cache();
+        let dir = tempfile::tempdir().unwrap();
+        let mut seed = 123456789u64;
+        let mut next = || -> u8 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as u8
+        };
+        let mut paths = Vec::new();
+        let mut frames = Vec::new();
+        for index in 0..2 {
+            let frame = Array2::from_shape_fn((160, 160), |_| next());
+            let path = dir.path().join(format!("noise{index}.png"));
+            save_gray_png(&path, &frame);
+            frames.push(Array2::from_shape_fn((160, 160), |(y, x)| frame[[y, x]] as f32));
+            paths.push(path);
+        }
+        let averaged = temporal_average_gray(&paths, 0, 1).unwrap();
+        let max_diff = averaged
+            .iter()
+            .zip(frames[0].iter().zip(frames[1].iter()))
+            .map(|(avg, (a, b))| (avg - (a + b) / 2.0).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_diff < 1e-4,
+            "pure-noise frames should keep zero shift; max_diff={max_diff}"
+        );
+        clear_temporal_cache();
     }
 
 }

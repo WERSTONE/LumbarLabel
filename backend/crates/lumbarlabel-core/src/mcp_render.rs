@@ -330,8 +330,8 @@ pub fn render_template_atlas(
         .collect();
     if sources.len() == 1 {
         let source_rel = sources.iter().next().cloned().unwrap_or_default();
-        let source_path = root.join(&source_rel);
-        if source_path.exists() {
+        let source_path = crate::paths::ensure_within(&root, &root.join(&source_rel)).ok();
+        if let Some(source_path) = source_path.filter(|path| path.exists()) {
             let palette = [
                 "#f87171", "#fb923c", "#facc15", "#4ade80", "#22d3ee", "#a78bfa",
             ];

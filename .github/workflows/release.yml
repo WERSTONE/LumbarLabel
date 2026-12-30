@@ -49,11 +49,38 @@ jobs:
           def json_version(path: str) -> str:
               return str(json.loads(Path(path).read_text(encoding="utf-8"))["version"])
 
+          def package_lock_versions(path: str) -> tuple[str, str]:
+              data = json.loads(Path(path).read_text(encoding="utf-8"))
+              root = str(data["packages"][""]["version"])
+              return str(data["version"]), root
+
+          def cargo_lock_version(path: str, package: str) -> str:
+              text = Path(path).read_text(encoding="utf-8")
+              for match in re.finditer(
+                  r"(?ms)^\[\[package\]\]\s*(.*?)(?=^\[\[package\]\]|\Z)", text
+              ):
+                  block = match.group(1)
+                  name = re.search(r'(?m)^name = "([^"]+)"', block)
+                  if name and name.group(1) == package:
+                      version = re.search(r'(?m)^version = "([^"]+)"', block)
+                      if version:
+                          return version.group(1)
+              raise SystemExit(f"package {package} not found in {path}")
+
+          frontend_lock_version, frontend_lock_root = package_lock_versions(
+              "frontend/package-lock.json"
+          )
           versions = {
               "backend/Cargo.toml": section_version("backend/Cargo.toml", "workspace.package"),
+              "backend/Cargo.lock:lumbarlabel-core": cargo_lock_version("backend/Cargo.lock", "lumbarlabel-core"),
+              "backend/Cargo.lock:lumbarlabel-api": cargo_lock_version("backend/Cargo.lock", "lumbarlabel-api"),
+              "backend/Cargo.lock:lumbarlabel-mcp": cargo_lock_version("backend/Cargo.lock", "lumbarlabel-mcp"),
               "frontend/package.json": json_version("frontend/package.json"),
+              "frontend/package-lock.json": frontend_lock_version,
+              "frontend/package-lock.json:root": frontend_lock_root,
               "src-tauri/tauri.conf.json": json_version("src-tauri/tauri.conf.json"),
               "src-tauri/Cargo.toml": section_version("src-tauri/Cargo.toml", "package"),
+              "src-tauri/Cargo.lock:lumbarlabel": cargo_lock_version("src-tauri/Cargo.lock", "lumbarlabel"),
           }
           mismatches = {
               name: value for name, value in versions.items() if value != expected

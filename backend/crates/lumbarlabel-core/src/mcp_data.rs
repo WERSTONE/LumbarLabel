@@ -324,12 +324,16 @@ fn centroid_value(template: &Template) -> Value {
 }
 
 pub fn template_details(root: &Path, template: &Template, active: bool) -> Value {
-    let source_path = root.join(&template.source_image);
-    let source_size = match image::image_dimensions(&source_path) {
-        Ok((width, height)) => Value::Array(vec![
-            json_i64(width as i64),
-            json_i64(height as i64),
-        ]),
+    // Templates may originate from imported/library JSON; never read a source
+    // image outside the subject root (absolute paths, `..`, or symlink escapes).
+    let source_size = match crate::paths::ensure_within(root, &root.join(&template.source_image)) {
+        Ok(source_path) => match image::image_dimensions(&source_path) {
+            Ok((width, height)) => Value::Array(vec![
+                json_i64(width as i64),
+                json_i64(height as i64),
+            ]),
+            Err(_) => Value::Null,
+        },
         Err(_) => Value::Null,
     };
     object_with(vec![
@@ -1291,4 +1295,49 @@ mod tests {
         assert_eq!(after["issues"].as_array().unwrap().len(), 1);
         assert_eq!(after["issues"][0]["frame"], json!("f0002.jpg"));
     }
+    #[test]
+    fn template_details_never_reads_source_image_outside_subject() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("data").join("S01");
+        std::fs::create_dir_all(&root).unwrap();
+        let outside = temp.path().join("secret.png");
+        write_image(&outside, 321, 123);
+        let absolute = outside.to_string_lossy().into_owned();
+        let template_abs = Template::build(
+            "L3",
+            &[[20.0, 20.0], [70.0, 20.0], [70.0, 80.0], [20.0, 80.0]],
+            &[0, 1],
+            &absolute,
+            1,
+            2.0,
+        )
+        .unwrap();
+        let details = template_details(&root, &template_abs, true);
+        assert!(details["source_image_size"].is_null());
+        let template_rel = Template::build(
+            "L3",
+            &[[20.0, 20.0], [70.0, 20.0], [70.0, 80.0], [20.0, 80.0]],
+            &[0, 1],
+            "../../secret.png",
+            1,
+            2.0,
+        )
+        .unwrap();
+        let details = template_details(&root, &template_rel, true);
+        assert!(details["source_image_size"].is_null());
+        // A normal source image inside the subject still reports its size.
+        write_image(&root.join("src.png"), 111, 77);
+        let template_ok = Template::build(
+            "L3",
+            &[[20.0, 20.0], [70.0, 20.0], [70.0, 80.0], [20.0, 80.0]],
+            &[0, 1],
+            "src.png",
+            1,
+            2.0,
+        )
+        .unwrap();
+        let details = template_details(&root, &template_ok, true);
+        assert_eq!(details["source_image_size"], json!([111, 77]));
+    }
+
 }

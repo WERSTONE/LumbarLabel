@@ -125,7 +125,7 @@ async fn auth_cors_static_and_body_validation() {
 
     let (status, _, body) = send(&app, "GET", "/api/health", None, &[]).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(json(&body)["version"], "0.1.1");
+    assert_eq!(json(&body)["version"], lumbarlabel_core::version());
 
     let (status, _, body) = send(&app, "GET", "/api/subjects", None, &[]).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
