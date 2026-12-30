@@ -211,7 +211,7 @@ def verify_mcp_server(exe: Path, data_root: str | None) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "构建并校验独立的 LumbarLabel MCP stdio 服务端。\n\n"
+            "Build and verify the standalone LumbarLabel MCP stdio server.\n\n"
             "Python:\n"
             "  uv run python scripts/build_mcp_server.py\n"
             "  uv run python scripts/build_mcp_server.py --skip-verify\n\n"

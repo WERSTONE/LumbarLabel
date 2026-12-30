@@ -45,6 +45,14 @@ export async function flush(times = 2): Promise<void> {
   }
 }
 
+export async function nextFrame(): Promise<void> {
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      window.requestAnimationFrame(() => resolve());
+    });
+  });
+}
+
 export function click(element: Element | null): void {
   if (!element) throw new Error('click: element not found');
   act(() => {

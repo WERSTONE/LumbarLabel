@@ -7,7 +7,7 @@ import { Sidebar } from '../components/Sidebar';
 import { Titlebar } from '../components/Titlebar';
 import { Toolbar } from '../components/Toolbar';
 import type { FrameInfo, SeriesInfo, SubjectSummary, Vertebra } from '../api/types';
-import { click, findButton, flush, pressKey, render } from './test_utils';
+import { click, findButton, flush, nextFrame, pressKey, render } from './test_utils';
 
 function items(onSelect: (id: string) => void): ActionMenuItem[] {
   return [
@@ -392,6 +392,7 @@ describe('CommandPalette polish', () => {
       <CommandPalette actions={[action]} onClose={vi.fn()} />,
     );
     await flush(4);
+    await nextFrame();
     const input = document.querySelector<HTMLInputElement>(
       'input[aria-label="搜索命令"]',
     );

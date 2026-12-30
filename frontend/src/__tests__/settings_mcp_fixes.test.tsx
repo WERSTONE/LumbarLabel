@@ -15,6 +15,7 @@ import {
   findButton,
   findButtonContaining,
   flush,
+  nextFrame,
   pressKey,
   render,
   setInputValue,
@@ -190,6 +191,7 @@ describe('SettingsDialog focus, layout and key confirmation', () => {
     installFetch();
     const { unmount } = renderSettings();
     await flush(3);
+    await nextFrame();
     const scroll = document.querySelector('.settings-scroll');
     expect(scroll).not.toBeNull();
     expect(scroll?.querySelector('.settings-actions')).toBeNull();
@@ -233,6 +235,7 @@ describe('SettingsDialog focus, layout and key confirmation', () => {
       );
     });
     await flush(3);
+    await nextFrame();
     expect(document.activeElement?.id).toBe('settings-base-url');
     act(() => root.unmount());
     container.remove();
@@ -248,6 +251,7 @@ describe('SettingsDialog focus, layout and key confirmation', () => {
     expect(clearButton).not.toBeNull();
     click(clearButton);
     await flush(5);
+    await nextFrame();
     expect(document.body.textContent).toContain('清除已保存的 API Key？');
     const panels = document.querySelectorAll('.modal-panel');
     const confirmPanel = panels[panels.length - 1];
@@ -256,6 +260,7 @@ describe('SettingsDialog focus, layout and key confirmation', () => {
 
     pressKey('Escape');
     await flush(5);
+    await nextFrame();
     expect(document.querySelectorAll('.modal-panel')).toHaveLength(1);
     expect(document.body.textContent).not.toContain('清除已保存的 API Key？');
     expect(document.querySelector<HTMLInputElement>('#settings-model')?.value).toBe(
@@ -265,10 +270,12 @@ describe('SettingsDialog focus, layout and key confirmation', () => {
 
     click(findButton('清除'));
     await flush(5);
+    await nextFrame();
     const panelsAgain = document.querySelectorAll('.modal-panel');
     const confirmAgain = panelsAgain[panelsAgain.length - 1];
     click(findButton('确认清除', confirmAgain));
     await flush(5);
+    await nextFrame();
     expect(document.querySelectorAll('.modal-panel')).toHaveLength(1);
     expect(
       document.querySelector<HTMLInputElement>('#settings-api-key')?.getAttribute('placeholder'),
