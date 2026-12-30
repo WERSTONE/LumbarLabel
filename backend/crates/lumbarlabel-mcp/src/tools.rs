@@ -286,7 +286,15 @@ pub fn call_tool(
         "list_templates" => {
             let subject = req_string(args, "subject")?;
             let vertebra = opt_string(args, "vertebra")?;
-            let value = mcp_ops::list_templates(&subject, vertebra.as_deref(), data_root)?;
+            let series = opt_string(args, "series")?;
+            let frame = opt_string(args, "frame")?;
+            let value = mcp_ops::list_templates_with_frame(
+                &subject,
+                vertebra.as_deref(),
+                data_root,
+                series.as_deref(),
+                frame.as_deref(),
+            )?;
             Ok(ToolResult::Json(value))
         }
         "get_annotation_guide" => Ok(ToolResult::Text(mcp_ops::get_annotation_guide())),
@@ -448,7 +456,7 @@ pub fn call_tool(
             let invert = opt_bool(args, "invert")?;
             let crop_bbox = opt_bbox(args, "crop_bbox")?;
             let zoom = opt_f64(args, "zoom")?;
-            let max_size = u32_default(args, "max_size", 1200)?;
+            let max_size = u32_default(args, "max_size", 640)?;
             let grid_step = opt_f64(args, "grid_step")?;
             let title = opt_string(args, "title")?.unwrap_or_default();
             let auto_crop = bool_default(args, "auto_crop", false)?;
@@ -506,7 +514,7 @@ pub fn call_tool(
             let bbox = opt_bbox(args, "bbox")?;
             let zoom = opt_f64(args, "zoom")?;
             let grid = bool_default(args, "grid", true)?;
-            let max_size = u32_default(args, "max_size", 1000)?;
+            let max_size = u32_default(args, "max_size", 640)?;
             let temporal_window = opt_i64(args, "temporal_window")?;
             let denoise = bool_default(args, "denoise", true)?;
             let options = LandmarksOptions {
@@ -536,7 +544,7 @@ pub fn call_tool(
             let bbox = opt_bbox(args, "bbox")?;
             let rows = u32_default(args, "rows", 4)?;
             let cols = u32_default(args, "cols", 4)?;
-            let max_size = u32_default(args, "max_size", 900)?;
+            let max_size = u32_default(args, "max_size", 640)?;
             let denoise = bool_default(args, "denoise", true)?;
             let temporal_window = opt_i64(args, "temporal_window")?;
             let title = opt_string(args, "title")?.unwrap_or_default();
@@ -570,6 +578,7 @@ pub fn call_tool(
             let denoise = bool_default(args, "denoise", true)?;
             let temporal_window = opt_i64(args, "temporal_window")?;
             let focus_endplate = bool_default(args, "focus_endplate", false)?;
+            let max_size = u32_default(args, "max_size", 512)?;
             let repeat = opt_string(args, "repeat")?;
             let options = RenderVertebraOptions {
                 candidate,
@@ -579,6 +588,7 @@ pub fn call_tool(
                 grid_step,
                 show_existing,
                 focus_endplate,
+                max_size,
                 denoise,
                 temporal_window,
                 repeat: repeat.as_deref(),

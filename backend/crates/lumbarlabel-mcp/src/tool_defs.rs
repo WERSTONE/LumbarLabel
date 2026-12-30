@@ -206,10 +206,12 @@ pub fn tool_definitions() -> Vec<Value> {
 
     let list_templates = tool(
         "list_templates",
-        "List template variants (version, source image, angle, area, centroid, bbox, active flag).",
+        "List template variants (version, source image, angle, area, centroid, bbox, active flag). Optionally pass series+frame to also get source_image_size, matches_current_frame_size and initial_lam_hint for the current frame.",
         json!({
             "subject": subject_prop(),
-            "vertebra": opt_string("Optional vertebra filter (S1/L5/L4/L3/L2/L1); omit to list all.")
+            "vertebra": opt_string("Optional vertebra filter (S1/L5/L4/L3/L2/L1); omit to list all."),
+            "series": opt_string("Optional current series (with frame) to add current-frame scale hints."),
+            "frame": opt_string("Optional current frame filename (with series) to add current-frame scale hints.")
         }),
         &["subject"],
     );
@@ -327,7 +329,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "invert": opt_bool("Optional invert toggle; null uses default."),
             "crop_bbox": bbox_prop("Optional crop box [x0,y0,x1,y1] in original pixels."),
             "zoom": opt_number("Optional zoom factor for the crop."),
-            "max_size": {"type": "integer", "default": 1200, "description": "Maximum output image dimension in pixels."},
+            "max_size": {"type": "integer", "default": 640, "description": "Maximum output image dimension in pixels (default 640)."},
             "grid_step": opt_number("Optional grid spacing in original pixels; null uses default."),
             "title": {"type": "string", "default": "", "description": "Optional title drawn on the output."},
             "auto_crop": {"type": "boolean", "default": false, "description": "Crop around candidate contours when true."},
@@ -361,7 +363,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "bbox": bbox_prop("Optional crop box [x0,y0,x1,y1] in original pixels."),
             "zoom": opt_number("Optional zoom factor for the crop."),
             "grid": {"type": "boolean", "default": true, "description": "Draw coordinate grid."},
-            "max_size": {"type": "integer", "default": 1000, "description": "Maximum output image dimension in pixels."},
+            "max_size": {"type": "integer", "default": 640, "description": "Maximum output image dimension in pixels."},
             "temporal_window": opt_int("Optional temporal averaging window override (0 disables averaging)."),
             "denoise": {"type": "boolean", "default": true, "description": "Apply denoising."}
         }),
@@ -378,7 +380,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "bbox": bbox_prop("Optional sub-region [x0,y0,x1,y1] in original pixels."),
             "rows": {"type": "integer", "default": 4, "description": "Number of grid rows."},
             "cols": {"type": "integer", "default": 4, "description": "Number of grid columns."},
-            "max_size": {"type": "integer", "default": 900, "description": "Maximum output image dimension in pixels."},
+            "max_size": {"type": "integer", "default": 640, "description": "Maximum output image dimension in pixels."},
             "denoise": {"type": "boolean", "default": true, "description": "Apply denoising."},
             "temporal_window": opt_int("Optional temporal averaging window override (0 disables averaging)."),
             "title": {"type": "string", "default": "", "description": "Optional title drawn on the output."}
@@ -403,6 +405,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "denoise": {"type": "boolean", "default": true, "description": "Apply denoising."},
             "temporal_window": opt_int("Optional temporal averaging window override (0 disables averaging)."),
             "focus_endplate": {"type": "boolean", "default": false, "description": "Zoom/focus the superior endplate and mark fitted endpoints."},
+            "max_size": {"type": "integer", "default": 512, "minimum": 300, "maximum": 1200, "description": "Maximum output image dimension in pixels (default 512)."},
             "repeat": repeat_prop()
         }),
         &["subject", "series", "frame", "vertebra"],

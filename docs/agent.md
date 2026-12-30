@@ -41,7 +41,7 @@ AI 助手是可选的、任务型、**只生成草稿**的视觉标注助手。�
 | `LUMBARLABEL_AGENT_BASE_URL` | OpenAI 兼容 Base URL（如 `https://api.openai.com/v1` 或本地 `http://127.0.0.1:11434/v1`） |
 | `LUMBARLABEL_AGENT_MODEL` | 支持图像输入的模型名 |
 | `LUMBARLABEL_AGENT_API_KEY` | API Key；设置后界面显示由环境变量提供，日志/接口不回显 |
-| `LUMBARLABEL_AGENT_MAX_STEPS` | 最大模型轮次（2–40，默认 12） |
+| `LUMBARLABEL_AGENT_MAX_STEPS` | 最大模型轮次（2–40，默认 24） |
 | `LUMBARLABEL_AGENT_TIMEOUT_S` | 单次模型请求超时（10–300s，默认 90） |
 | `LUMBARLABEL_CONFIG_DIR` | 配置目录（默认 `~/.lumbarlabel`） |
 

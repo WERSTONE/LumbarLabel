@@ -279,7 +279,7 @@ fn tools_list_exposes_all_21_tools_and_expected_schemas() {
     assert_eq!(ctx["inputSchema"]["properties"]["previous_lookback"]["default"], json!(20));
     assert_eq!(ctx["inputSchema"]["properties"]["include_annotations"]["default"], json!(true));
     let render_frame = find_tool(tools, "render_frame");
-    assert_eq!(render_frame["inputSchema"]["properties"]["max_size"]["default"], json!(1200));
+    assert_eq!(render_frame["inputSchema"]["properties"]["max_size"]["default"], json!(640));
     assert_eq!(render_frame["inputSchema"]["properties"]["show_existing"]["default"], json!(true));
     assert_eq!(render_frame["inputSchema"]["properties"]["grid"]["default"], json!(true));
     assert_eq!(render_frame["inputSchema"]["properties"]["auto_crop"]["default"], json!(false));
@@ -289,6 +289,7 @@ fn tools_list_exposes_all_21_tools_and_expected_schemas() {
     );
     let render_vertebra = find_tool(tools, "render_vertebra");
     assert!(render_vertebra["inputSchema"]["properties"]["focus_endplate"].is_object());
+    assert_eq!(render_vertebra["inputSchema"]["properties"]["max_size"]["default"], json!(512));
     assert_eq!(render_vertebra["inputSchema"]["properties"]["zoom"]["default"], json!(3.0));
     assert_eq!(render_vertebra["inputSchema"]["properties"]["grid_step"]["default"], json!(25.0));
     assert_eq!(
@@ -303,11 +304,11 @@ fn tools_list_exposes_all_21_tools_and_expected_schemas() {
     assert_eq!(atlas["inputSchema"]["properties"]["max_size"]["default"], json!(1100));
     assert_eq!(atlas["inputSchema"]["properties"]["grid"]["default"], json!(false));
     let landmarks = find_tool(tools, "render_landmarks");
-    assert_eq!(landmarks["inputSchema"]["properties"]["max_size"]["default"], json!(1000));
+    assert_eq!(landmarks["inputSchema"]["properties"]["max_size"]["default"], json!(640));
     let grid = find_tool(tools, "render_grid");
     assert_eq!(grid["inputSchema"]["properties"]["rows"]["default"], json!(4));
     assert_eq!(grid["inputSchema"]["properties"]["cols"]["default"], json!(4));
-    assert_eq!(grid["inputSchema"]["properties"]["max_size"]["default"], json!(900));
+    assert_eq!(grid["inputSchema"]["properties"]["max_size"]["default"], json!(640));
     let adjust = find_tool(tools, "adjust_candidate");
     assert_eq!(adjust["inputSchema"]["properties"]["dx"]["default"], json!(0.0));
     assert_eq!(adjust["inputSchema"]["properties"]["scale_factor"]["default"], json!(1.0));

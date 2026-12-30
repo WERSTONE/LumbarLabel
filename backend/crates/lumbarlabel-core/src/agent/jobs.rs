@@ -27,6 +27,8 @@ pub fn now_secs() -> f64 {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentEvent {
     pub seq: u64,
+    /// Revision of the last status/detail update (used for incremental polling).
+    pub updated_seq: u64,
     pub kind: String,
     pub name: String,
     pub title: String,
@@ -39,6 +41,10 @@ impl AgentEvent {
     pub fn to_value(&self) -> Value {
         let mut map = Map::new();
         map.insert("seq".to_string(), Value::Number(Number::from(self.seq)));
+        map.insert(
+            "updated_seq".to_string(),
+            Value::Number(Number::from(self.updated_seq)),
+        );
         map.insert("kind".to_string(), Value::String(self.kind.clone()));
         map.insert("name".to_string(), Value::String(self.name.clone()));
         map.insert("title".to_string(), Value::String(self.title.clone()));
@@ -333,6 +339,7 @@ impl AgentJob {
         state.seq += 1;
         let event = AgentEvent {
             seq: state.seq,
+            updated_seq: state.seq,
             kind: kind.to_string(),
             name: name.to_string(),
             title: title.to_string(),
@@ -354,15 +361,23 @@ impl AgentJob {
         detail: Option<&str>,
     ) {
         let mut state = self.lock_state();
-        if let Some(event) = state.events.iter_mut().rev().find(|event| event.seq == seq)
-        {
-            if let Some(status) = status {
-                event.status = status.to_string();
-            }
-            if let Some(detail) = detail {
-                event.detail = detail.to_string();
-            }
+        let Some(position) = state
+            .events
+            .iter()
+            .rposition(|event| event.seq == seq)
+        else {
+            return;
+        };
+        let revision = state.seq.saturating_add(1);
+        state.seq = revision;
+        let event = &mut state.events[position];
+        if let Some(status) = status {
+            event.status = status.to_string();
         }
+        if let Some(detail) = detail {
+            event.detail = detail.to_string();
+        }
+        event.updated_seq = revision;
     }
 
     pub fn seq(&self) -> u64 {
@@ -556,7 +571,7 @@ impl AgentJob {
         let events: Vec<Value> = state
             .events
             .iter()
-            .filter(|event| event.seq > after)
+            .filter(|event| event.seq > after || event.updated_seq > after)
             .map(AgentEvent::to_value)
             .collect();
         let progress = if matches!(
@@ -829,14 +844,23 @@ mod tests {
         let events = job.events();
         assert_eq!(events[0].status, "done");
         assert_eq!(events[0].detail, "L1");
+        // Updating an event advances the revision counter so incremental
+        // clients polling with after=1 receive the updated event again.
+        assert_eq!(events[0].updated_seq, 2);
+        let updated_snap = job.snapshot(1);
+        assert_eq!(updated_snap["next_seq"], 2);
+        let updated_events = updated_snap["events"].as_array().unwrap();
+        assert_eq!(updated_events.len(), 1);
+        assert_eq!(updated_events[0]["seq"], 1);
+        assert_eq!(updated_events[0]["status"], "done");
 
         let second = job.add_event("status", "开始");
-        assert_eq!(second.seq, 2);
-        let snap = job.snapshot(1);
-        assert_eq!(snap["next_seq"], 2);
+        assert_eq!(second.seq, 3);
+        let snap = job.snapshot(2);
+        assert_eq!(snap["next_seq"], 3);
         let filtered = snap["events"].as_array().unwrap();
         assert_eq!(filtered.len(), 1);
-        assert_eq!(filtered[0]["seq"], 2);
+        assert_eq!(filtered[0]["seq"], 3);
         assert_eq!(filtered[0]["kind"], "status");
         assert_eq!(filtered[0]["title"], "开始");
         assert_eq!(filtered[0]["name"], "");
@@ -851,9 +875,9 @@ mod tests {
         }
         let events = job.events();
         assert_eq!(events.len(), 120);
-        assert_eq!(events.first().unwrap().seq, 13);
-        assert_eq!(events.last().unwrap().seq, 132);
-        assert_eq!(job.seq(), 132);
+        assert_eq!(events.first().unwrap().seq, 14);
+        assert_eq!(events.last().unwrap().seq, 133);
+        assert_eq!(job.seq(), 133);
     }
 
     #[test]

@@ -16,7 +16,7 @@ use url::Url;
 use crate::json_util::{py_str, py_truthy};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
-pub const DEFAULT_MAX_STEPS: i64 = 12;
+pub const DEFAULT_MAX_STEPS: i64 = 24;
 pub const DEFAULT_TIMEOUT_S: i64 = 90;
 pub const MAX_JOBS: i64 = 24;
 pub const DEFAULT_TRACK_FRAMES: i64 = 3;

@@ -47,6 +47,85 @@ const TASKS: [&str; 4] = [
     "track_frames",
 ];
 
+const MAX_CONTEXT_RENDER_MESSAGES: usize = 2;
+const MAX_INCOMPLETE_NUDGES: usize = 2;
+
+fn encode_agent_image(bytes: &[u8]) -> (Vec<u8>, &'static str) {
+    // Rendered PNGs of X-ray frames are large; convert to JPEG for the model
+    // request when that is smaller (the on-disk preview remains PNG).
+    if let Ok(img) = image::load_from_memory(bytes) {
+        let rgb = img.to_rgb8();
+        let mut encoded = Vec::new();
+        let mut encoder =
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 82);
+        if encoder.encode_image(&rgb).is_ok() && encoded.len() < bytes.len() {
+            return (encoded, "image/jpeg");
+        }
+    }
+    (bytes.to_vec(), "image/png")
+}
+
+fn is_render_image_message(message: &Value) -> bool {
+    if message.get("role").and_then(Value::as_str) != Some("user") {
+        return false;
+    }
+    let Some(parts) = message.get("content").and_then(Value::as_array) else {
+        return false;
+    };
+    parts.iter().any(|part| {
+        part.get("type").and_then(Value::as_str) == Some("image_url")
+    })
+}
+
+fn prune_render_images(messages: &mut [Value], keep_latest: usize) {
+    let indices: Vec<usize> = messages
+        .iter()
+        .enumerate()
+        .filter_map(|(index, message)| {
+            if is_render_image_message(message) {
+                Some(index)
+            } else {
+                None
+            }
+        })
+        .collect();
+    let prune_count = indices.len().saturating_sub(keep_latest);
+    for index in indices.into_iter().take(prune_count) {
+        messages[index] = json!({
+            "role": "user",
+            "content": "[Earlier rendered image omitted to save context. Re-render if needed.]",
+        });
+    }
+}
+
+fn record_incomplete_levels(job: &AgentJob, frame_label: &str, remaining: &[String]) {
+    if remaining.is_empty() {
+        return;
+    }
+    let prefix = if frame_label.is_empty() {
+        String::new()
+    } else {
+        format!("{frame_label}：")
+    };
+    job.add_warning(&format!(
+        "{prefix}未处理节段：{}",
+        remaining.join("、")
+    ));
+    job.update_result(|result| {
+        let entry = result
+            .entry("incomplete_levels".to_string())
+            .or_insert_with(|| Value::Array(Vec::new()));
+        if let Value::Array(items) = entry {
+            for level in remaining {
+                let value = Value::String(level.clone());
+                if !items.contains(&value) {
+                    items.push(value);
+                }
+            }
+        }
+    });
+}
+
 /// Snapshot of affected annotation files before agent writes:
 /// `(path, previous bytes or None if the file did not exist)`.
 pub type HistorySnapshot = Vec<(PathBuf, Option<Vec<u8>>)>;
@@ -773,9 +852,11 @@ impl AgentManager {
         let mut final_message = String::new();
         let mut exhausted = false;
         let mut failed_signatures: HashMap<String, i32> = HashMap::new();
+        let mut nudges = 0usize;
+        let mut last_assistant_note = String::new();
         let steps = max_steps.max(2);
         let mut loop_exhausted = true;
-        for _step in 1..=steps {
+        for step in 1..=steps {
             if job.cancel_requested() {
                 return Ok(ConversationOutcome {
                     final_message,
@@ -784,6 +865,7 @@ impl AgentManager {
                 });
             }
             job.increment_step();
+            prune_render_images(messages, MAX_CONTEXT_RENDER_MESSAGES);
             let outcome = provider
                 .chat(
                     messages.clone(),
@@ -809,6 +891,11 @@ impl AgentManager {
                     exhausted,
                 });
             }
+            if let Some(content) = assistant.get("content") {
+                if py_truthy(content) {
+                    last_assistant_note = py_str(content).trim().chars().take(240).collect();
+                }
+            }
             messages.push(assistant.clone());
             let tool_calls: Vec<Value> = assistant
                 .get("tool_calls")
@@ -816,12 +903,41 @@ impl AgentManager {
                 .cloned()
                 .unwrap_or_default();
             if tool_calls.is_empty() {
+                let remaining = toolbox.pending_remaining();
+                if job.task == "annotate_frame"
+                    && !remaining.is_empty()
+                    && step < steps
+                    && nudges < MAX_INCOMPLETE_NUDGES
+                {
+                    nudges += 1;
+                    job.add_event_with(
+                        "status",
+                        "继续处理未完成节段",
+                        "",
+                        &remaining.join("、"),
+                        "done",
+                    );
+                    messages.push(json!({
+                        "role": "user",
+                        "content": format!(
+                            "尚未处理以下必需节段：{}。请继续完成这些节段的草稿保存或 mark_missing（不要重复已写入的节段）；若确实无法判断可标记缺失。全部完成后无需额外总结，运行时自动生成摘要。",
+                            remaining.join("、")
+                        ),
+                    }));
+                    continue;
+                }
+                if !remaining.is_empty() {
+                    record_incomplete_levels(job, frame_label, &remaining);
+                }
                 final_message = match assistant.get("content") {
                     Some(value) if py_truthy(value) => {
                         py_str(value).trim().to_string()
                     }
                     _ => String::new(),
                 };
+                if !remaining.is_empty() && final_message.is_empty() {
+                    final_message = format!("未处理节段：{}", remaining.join("、"));
+                }
                 loop_exhausted = false;
                 break;
             }
@@ -845,9 +961,9 @@ impl AgentManager {
                     .and_then(|map| map.get("arguments"))
                     .cloned()
                     .unwrap_or_else(|| Value::String("{}".to_string()));
-                let parsed_args: Option<Value> = match raw_args {
-                    Value::String(text) => serde_json::from_str::<Value>(&text).ok(),
-                    other => Some(other),
+                let parsed_args: Option<Value> = match &raw_args {
+                    Value::String(text) => serde_json::from_str::<Value>(text).ok(),
+                    other => Some(other.clone()),
                 };
                 let title = tool_title(&name)
                     .map(str::to_string)
@@ -865,6 +981,29 @@ impl AgentManager {
                     _ => {
                         let message = "invalid tool arguments JSON";
                         job.update_event(event_seq, Some("error"), Some(message));
+                        let raw_text = match &raw_args {
+                            Value::String(text) => text.clone(),
+                            other => other.to_string(),
+                        };
+                        let _ = &raw_text;
+                        let signature = format!("{name}:invalid-json");
+                        let counter = failed_signatures.entry(signature).or_insert(0);
+                        *counter += 1;
+                        if *counter >= 3 {
+                            let prefix = if frame_label.is_empty() {
+                                String::new()
+                            } else {
+                                format!("{frame_label}：")
+                            };
+                            job.add_warning(&format!(
+                                "{prefix}模型重复调用无效工具参数 {name}，已停止该任务"
+                            ));
+                            return Ok(ConversationOutcome {
+                                final_message: format!("工具调用失败：{message}"),
+                                status: "completed",
+                                exhausted,
+                            });
+                        }
                         let content = serde_json::to_string(&json!({"error": message}))
                             .unwrap_or_else(|_| "{\"error\":\"invalid tool arguments JSON\"}".to_string());
                         messages.push(json!({
@@ -920,17 +1059,19 @@ impl AgentManager {
                                 ),
                             })];
                             for image_bytes in images.iter().take(2) {
+                                let (payload, mime) = encode_agent_image(image_bytes);
                                 let encoded = base64::engine::general_purpose::STANDARD
-                                    .encode(image_bytes);
+                                    .encode(&payload);
                                 parts.push(json!({
                                     "type": "image_url",
                                     "image_url": {
-                                        "url": format!("data:image/png;base64,{encoded}"),
-                                        "detail": "auto",
+                                        "url": format!("data:{mime};base64,{encoded}"),
+                                        "detail": "low",
                                     },
                                 }));
                             }
                             messages.push(json!({"role": "user", "content": parts}));
+                            prune_render_images(messages, MAX_CONTEXT_RENDER_MESSAGES);
                         }
                     }
                     Err(error_message) => {
@@ -978,11 +1119,23 @@ impl AgentManager {
                 }
             }
             if toolbox.write_complete() {
-                let summary = if toolbox.last_write_summary.is_empty() {
-                    "已完成写入".to_string()
-                } else {
-                    toolbox.last_write_summary.clone()
-                };
+                let summary = toolbox.completion_summary();
+                if !last_assistant_note.is_empty() {
+                    job.update_result(|result| {
+                        result.insert(
+                            "model_note".to_string(),
+                            Value::String(last_assistant_note.clone()),
+                        );
+                    });
+                    return Ok(ConversationOutcome {
+                        final_message: format!(
+                            "{summary}；{}",
+                            last_assistant_note
+                        ),
+                        status: "completed",
+                        exhausted,
+                    });
+                }
                 return Ok(ConversationOutcome {
                     final_message: summary,
                     status: "completed",
@@ -1004,6 +1157,10 @@ impl AgentManager {
             job.add_warning(&format!(
                 "{prefix}已达到最大步骤上限，结果可能不完整"
             ));
+            let remaining = toolbox.pending_remaining();
+            if !remaining.is_empty() {
+                record_incomplete_levels(job, frame_label, &remaining);
+            }
         }
         Ok(ConversationOutcome {
             final_message,
@@ -1130,11 +1287,16 @@ impl AgentManager {
                     let conversation = conversation.map_err(RunFailure::Provider)?;
                     let drafts_count = toolboxes[index].drafts.len();
                     let missing_count = toolboxes[index].missing.len();
+                    let remaining = toolboxes[index].pending_remaining();
+                    if !remaining.is_empty() {
+                        record_incomplete_levels(&job, &frame_name, &remaining);
+                    }
                     frame_summaries.push(json!({
                         "frame": frame_name,
                         "pending": pending,
                         "drafts": drafts_count,
                         "missing": missing_count,
+                        "unhandled": remaining,
                         "skipped": false,
                     }));
                     let summaries = frame_summaries.clone();
@@ -1159,11 +1321,21 @@ impl AgentManager {
                     let total_missing: usize =
                         toolboxes.iter().map(|tb| tb.missing.len()).sum();
                     let processed = frame_summaries.len();
+                    let incomplete_levels: Vec<String> = toolboxes
+                        .iter()
+                        .flat_map(|toolbox| toolbox.pending_remaining())
+                        .collect();
                     let mut message = format!(
                         "已处理 {processed}/{frames_len} 帧：草稿 {total_drafts}"
                     );
                     if total_missing > 0 {
                         message.push_str(&format!(" · 缺失 {total_missing}"));
+                    }
+                    if !incomplete_levels.is_empty() {
+                        message.push_str(&format!(
+                            " · 未处理 {} 节段",
+                            incomplete_levels.len()
+                        ));
                     }
                     let drafts: Vec<Value> = toolboxes
                         .iter()
@@ -1189,11 +1361,17 @@ impl AgentManager {
                 .map_err(RunFailure::Other)?;
                 toolboxes.push(toolbox);
                 let index = toolboxes.len() - 1;
+                let required_levels = toolboxes[index].required_levels().to_vec();
+                let pending_arg = if job.task == "annotate_frame" && !required_levels.is_empty() {
+                    Some(required_levels.as_slice())
+                } else {
+                    None
+                };
                 let mut messages = vec![
                     json!({"role": "system", "content": SYSTEM_PROMPT}),
                     json!({
                         "role": "user",
-                        "content": task_prompt(&job, None, None),
+                        "content": task_prompt(&job, None, pending_arg),
                     }),
                 ];
                 let conversation = {
@@ -1264,9 +1442,19 @@ impl AgentManager {
             missing_all.extend(toolbox.missing.iter().cloned());
             wrote_any = wrote_any || toolbox.wrote;
         }
+        let drafts_written = drafts_all.len();
+        let missing_written = missing_all.len();
         if !toolboxes.is_empty() {
             job.set_drafts(drafts_all);
             job.set_missing(missing_all);
+            if job.task != "track_frames" && job.task != "review" {
+                if let Some(toolbox) = toolboxes.first() {
+                    let remaining = toolbox.pending_remaining();
+                    if !remaining.is_empty() {
+                        record_incomplete_levels(&job, "", &remaining);
+                    }
+                }
+            }
             if job.task == "track_frames" {
                 let summaries = frame_summaries.clone();
                 job.update_result(|result| {
@@ -1276,6 +1464,18 @@ impl AgentManager {
                     );
                 });
             }
+        }
+        if (status == "failed" || status == "cancelled")
+            && (drafts_written > 0 || missing_written > 0)
+        {
+            let partial_message = format!(
+                "已写入草稿 {}、缺失记录 {}；后续模型请求{}",
+                drafts_written,
+                missing_written,
+                if status == "cancelled" { "已取消" } else { "失败" }
+            );
+            job.set_message(&partial_message);
+            job.add_warning("模型请求未正常完成，但已写入的草稿/缺失记录已保留，可在复核队列中查看");
         }
         if wrote_any && !history_before.is_empty() {
             if let Some(root) = root_ref {
@@ -2298,12 +2498,14 @@ mod tests {
         let job = start(manager, review_payload());
         let done = wait_job(manager, job["id"].as_str().unwrap()).await;
         assert_eq!(done["status"], "completed");
-        // Invalid JSON arguments are not counted in failed_signatures in
-        // Python; they return a tool error and continue. After 3 invalid turns
-        // the step loop exhausts at max_steps=12? No: provider has 3 turns
-        // then default final "已完成" on turn 4.
-        assert_eq!(done["step"], 4);
-        assert_eq!(done["result"]["message"], "已完成");
+        // The third identical invalid-JSON tool call trips the repeat-failure fuse.
+        assert_eq!(done["step"], 3);
+        assert_eq!(done["result"]["message"], "工具调用失败：invalid tool arguments JSON");
+        assert!(done["result"]["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning.as_str().unwrap().contains("重复调用无效工具参数")));
     }
 
     #[tokio::test]
@@ -2357,11 +2559,20 @@ mod tests {
         assert_eq!(frames[0]["pending"], json!(["L1", "L2"]));
         assert_eq!(frames[0]["drafts"], 1);
         assert_eq!(frames[0]["skipped"], false);
+        assert_eq!(frames[0]["unhandled"], json!(["L2"]));
         let drafts = done["result"]["drafts"].as_array().unwrap();
         assert_eq!(drafts.len(), 2);
         assert_eq!(drafts[0]["frame"], "R02.jpg");
         assert_eq!(drafts[1]["frame"], "R03.jpg");
-        assert_eq!(done["result"]["message"], "已处理 2/2 帧：草稿 2");
+        assert_eq!(
+            done["result"]["message"],
+            "已处理 2/2 帧：草稿 2 · 未处理 2 节段"
+        );
+        assert!(done["result"]["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning.as_str().unwrap().contains("未处理节段")));
         assert_eq!(done["result"]["history_recorded"], true);
         assert_eq!(done["result"]["history_label"], "Agent：批量跟踪草稿");
         // Every provider call mentions R02 or R03, never anchor R01 task.
@@ -2439,10 +2650,14 @@ mod tests {
         assert_eq!(frames[0]["pending"], json!([]));
         assert_eq!(frames[0]["drafts"], 0);
         assert_eq!(frames[1]["skipped"], false);
+        assert_eq!(frames[1]["unhandled"], json!(["L1", "L2"]));
         assert!(done["events"].as_array().unwrap().iter().any(|event| {
             event["kind"] == "status" && event["title"] == "跳过 R02.jpg"
         }));
-        assert_eq!(done["result"]["message"], "已处理 2/2 帧：草稿 0");
+        assert_eq!(
+            done["result"]["message"],
+            "已处理 2/2 帧：草稿 0 · 未处理 2 节段"
+        );
         // R02 records untouched.
         let saved = SubjectStore::new(&env.subject_root).unwrap().load_frame(&r02, 160, 120);
         assert_eq!(saved.vertebrae["L1"].review_state, "confirmed");
@@ -2671,4 +2886,125 @@ mod tests {
         let _ = VERTEBRAE;
         let _ = HashMap::<String, String>::new();
     }
+    #[tokio::test]
+    async fn render_messages_are_pruned_and_images_are_compact() {
+        let render = tool_call(
+            "r",
+            "render_vertebra",
+            json!({
+                "vertebra": "L1",
+                "candidate": {
+                    "cx": 70, "cy": 50, "lam": 0.8, "phi_deg": 0,
+                    "template_version": 1
+                },
+            }),
+        );
+        let provider = make_job(vec![
+            render.clone(),
+            render.clone(),
+            render,
+            final_turn("完成"),
+        ]);
+        let env = fixture(provider.clone());
+        let job = start(
+            &env.manager,
+            json!({
+                "subject": "0001", "series": "高剂量X线", "frame": "R01.jpg",
+                "task": "annotate_vertebra", "vertebra": "L1"
+            }),
+        );
+        let done = wait_job(&env.manager, job["id"].as_str().unwrap()).await;
+        assert_eq!(done["status"], "completed", "{done}");
+        let calls = provider.calls.lock().unwrap();
+        assert_eq!(calls.len(), 4);
+        let last = &calls[3];
+        let image_messages: Vec<&Value> = last
+            .iter()
+            .filter(|message| is_render_image_message(message))
+            .collect();
+        assert!(
+            image_messages.len() <= MAX_CONTEXT_RENDER_MESSAGES,
+            "too many image messages: {}",
+            image_messages.len()
+        );
+        assert!(image_messages.len() >= 1);
+        for message in &image_messages {
+            for part in message["content"].as_array().unwrap() {
+                if part["type"] == "image_url" {
+                    assert_eq!(part["image_url"]["detail"], "low");
+                    let url = part["image_url"]["url"].as_str().unwrap();
+                    assert!(
+                        url.starts_with("data:image/jpeg;base64,")
+                            || url.starts_with("data:image/png;base64,"),
+                        "{url}"
+                    );
+                }
+            }
+        }
+        assert!(last.iter().any(|message| {
+            message.get("content").and_then(Value::as_str).is_some_and(|text| {
+                text.contains("Earlier rendered image omitted")
+            })
+        }));
+    }
+
+    #[tokio::test]
+    async fn annotate_frame_nudges_unfinished_levels_and_auto_completes() {
+        let mut l2 = draft_args();
+        l2["vertebra"] = json!("L2");
+        let provider = make_job(vec![
+            final_turn("提前结束"),
+            tool_call("s1", "save_drafts", json!({"candidates": [draft_args(), l2]})),
+        ]);
+        let env = fixture(provider.clone());
+        let job = start(
+            &env.manager,
+            json!({
+                "subject": "0001", "series": "高剂量X线", "frame": "R01.jpg",
+                "task": "annotate_frame"
+            }),
+        );
+        let done = wait_job(&env.manager, job["id"].as_str().unwrap()).await;
+        assert_eq!(done["status"], "completed", "{done}");
+        let calls = provider.calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        let nudge_text = calls[1]
+            .iter()
+            .filter_map(|message| message.get("content").and_then(Value::as_str))
+            .any(|text| text.contains("尚未处理以下必需节段：L1、L2"));
+        assert!(nudge_text, "missing nudge in second request");
+        assert_eq!(done["result"]["drafts"].as_array().unwrap().len(), 2);
+        assert_eq!(done["result"]["message"], "已保存 L1、L2 草稿；提前结束");
+        assert_eq!(done["result"]["model_note"], "提前结束");
+        assert!(done["result"].get("incomplete_levels").is_none());
+    }
+
+    #[tokio::test]
+    async fn partial_failure_after_write_keeps_partial_summary() {
+        let provider = make_job(vec![
+            tool_call("s1", "save_draft", draft_args()),
+            Turn::Error("模型断开".to_string()),
+        ]);
+        let env = fixture(provider.clone());
+        let job = start(
+            &env.manager,
+            json!({
+                "subject": "0001", "series": "高剂量X线", "frame": "R01.jpg",
+                "task": "annotate_frame"
+            }),
+        );
+        let done = wait_job(&env.manager, job["id"].as_str().unwrap()).await;
+        assert_eq!(done["status"], "failed", "{done}");
+        assert_eq!(done["result"]["drafts"].as_array().unwrap().len(), 1);
+        assert!(done["result"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("后续模型请求失败"));
+        assert!(done["result"]["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning.as_str().unwrap().contains("已保留")));
+    }
+
 }

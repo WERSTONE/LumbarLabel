@@ -144,7 +144,7 @@ export function SettingsDialog({
   const [confirmClearKey, setConfirmClearKey] = useState(false);
   const [keyNotice, setKeyNotice] = useState<string | null>(null);
   const [maxSteps, setMaxSteps] = useState(() =>
-    config ? String(config.max_steps) : '12',
+    config ? String(config.max_steps) : '24',
   );
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);

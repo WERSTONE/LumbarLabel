@@ -221,6 +221,7 @@ fn build_tool_defs() -> Vec<(&'static str, Value)> {
                 "denoise": {"type": "boolean"},
                 "temporal_window": {"type": "integer", "minimum": 0, "maximum": 30},
                 "focus_endplate": {"type": "boolean"},
+                "max_size": {"type": "integer", "minimum": 300, "maximum": 1200},
             })),
             Some(&["vertebra"]),
         ),

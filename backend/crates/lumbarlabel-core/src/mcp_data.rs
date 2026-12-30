@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use crate::json_util::{json_f64, json_i64, json_usize, round_n};
+use crate::paths::ensure_within;
 use crate::models::{frame_status, Measurement, Template, VERTEBRAE};
 use crate::qc_settings;
 use crate::series::{self, Series};
@@ -394,6 +395,31 @@ pub fn summary_template(template: &Template, active: bool) -> Value {
     ])
 }
 
+/// Template summary enriched with source-image metadata needed to convert
+/// template coordinates/scale onto a target frame (including low-dose frames
+/// whose pixel size differs from a high-dose template source).
+pub fn summary_template_with_root(root: &Path, template: &Template, active: bool) -> Value {
+    let mut value = summary_template(template, active);
+    let source_size = match ensure_within(root, &root.join(&template.source_image)) {
+        Ok(source_path) => match image::image_dimensions(&source_path) {
+            Ok((width, height)) => Value::Array(vec![
+                json_i64(width as i64),
+                json_i64(height as i64),
+            ]),
+            Err(_) => Value::Null,
+        },
+        Err(_) => Value::Null,
+    };
+    if let Some(map) = value.as_object_mut() {
+        map.insert("source_image_size".to_string(), source_size);
+        map.insert(
+            "template_coordinate_frame".to_string(),
+            Value::String("source_image".to_string()),
+        );
+    }
+    value
+}
+
 /// Python-name aliases retained for direct port call sites.
 pub fn _template_details(root: &Path, template: &Template, active: bool) -> Value {
     template_details(root, template, active)
@@ -403,7 +429,7 @@ pub fn _summary_template(template: &Template, active: bool) -> Value {
     summary_template(template, active)
 }
 
-fn templates_map_for_session(session: &Session, vertebra: Option<&str>) -> Result<Value, String> {
+fn templates_map_for_session(root: &Path, session: &Session, vertebra: Option<&str>) -> Result<Value, String> {
     let wanted: Vec<String> = match vertebra.filter(|value| !value.is_empty()) {
         Some(level) => vec![level.to_string()],
         None => VERTEBRAE.iter().map(|level| (*level).to_string()).collect(),
@@ -427,7 +453,7 @@ fn templates_map_for_session(session: &Session, vertebra: Option<&str>) -> Resul
                     item.source_image == active_template.source_image
                         && item.version == active_template.version
                 });
-                summary_template(item, is_active)
+                summary_template_with_root(root, item, is_active)
             })
             .collect();
         result.insert(level, Value::Array(items));
@@ -442,12 +468,76 @@ pub fn list_templates<S: AsRef<Path>>(
 ) -> Result<Value, String> {
     let root = resolve_subject(subject, data_root).map_err(|err| err.to_string())?;
     let session = Session::new(&root).map_err(|err| err.to_string())?;
-    let templates = templates_map_for_session(&session, vertebra)?;
+    let templates = templates_map_for_session(&root, &session, vertebra)?;
     Ok(object_with(vec![
         ("subject", Value::String(file_name_of(&root))),
         ("templates", templates),
     ]))
 }
+
+/// Add per-frame scale hints to template summary items (shared by Agent and
+/// direct MCP callers with a known current frame size).
+pub fn enrich_template_hints(templates: &mut Value, width: i32, height: i32) {
+    let Some(map) = templates.as_object_mut() else { return };
+    for items in map.values_mut() {
+        let Some(items) = items.as_array_mut() else { continue };
+        for item in items {
+            let Some(item_map) = item.as_object_mut() else { continue };
+            let Some(source_size) = item_map
+                .get("source_image_size")
+                .and_then(Value::as_array)
+                .cloned()
+            else {
+                continue;
+            };
+            if source_size.len() != 2 {
+                continue;
+            }
+            let (Some(sw), Some(sh)) = (source_size[0].as_f64(), source_size[1].as_f64()) else {
+                continue;
+            };
+            if sw <= 0.0 || sh <= 0.0 {
+                continue;
+            }
+            let width_ratio = width as f64 / sw;
+            let height_ratio = height as f64 / sh;
+            let hint = (width_ratio + height_ratio) / 2.0;
+            item_map.insert(
+                "matches_current_frame_size".to_string(),
+                Value::Bool(sw.round() as i32 == width && sh.round() as i32 == height),
+            );
+            item_map.insert(
+                "initial_lam_hint".to_string(),
+                json_f64(round_n(hint, 4)),
+            );
+        }
+    }
+}
+
+/// Like `list_templates`, optionally resolving a current frame to include
+/// `matches_current_frame_size` and `initial_lam_hint` on every variant.
+pub fn list_templates_with_frame<S: AsRef<Path>>(
+    subject: S,
+    vertebra: Option<&str>,
+    data_root: Option<&Path>,
+    series_name: Option<&str>,
+    frame: Option<&str>,
+) -> Result<Value, String> {
+    let mut value = list_templates(subject, vertebra, data_root)?;
+    if let (Some(series), Some(frame)) = (series_name.filter(|v| !v.is_empty()), frame.filter(|v| !v.is_empty())) {
+        let root = resolve_subject(&value["subject"].as_str().unwrap_or(""), data_root)
+            .map_err(|err| err.to_string())?;
+        let entry = series::resolve_series(&root, series)?;
+        let image_path = series::resolve_frame(&entry, frame)?;
+        let (width, height) = image::image_dimensions(&image_path)
+            .map_err(|err| format!("cannot open image {}: {err}", image_path.display()))?;
+        if let Some(templates) = value.get_mut("templates") {
+            enrich_template_hints(templates, width as i32, height as i32);
+        }
+    }
+    Ok(value)
+}
+
 
 // ---------------------------------------------------------------------------
 // template selection
@@ -702,7 +792,8 @@ pub fn get_frame_context<S: AsRef<Path>>(
         Some(id) => Value::String(id.clone()),
         None => Value::Null,
     };
-    let templates = templates_map_for_session(&session, None)?;
+    let mut templates = templates_map_for_session(&root, &session, None)?;
+    enrich_template_hints(&mut templates, width_i, height_i);
     let base = |frame_status_value: &str,
                 unrecorded: Value,
                 annotations: Value,
@@ -1093,6 +1184,8 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!(items[0]["active"], json!(false));
         assert_eq!(items[1]["active"], json!(true));
+        assert_eq!(items[0]["source_image_size"], json!([240, 200]));
+        assert_eq!(items[0]["template_coordinate_frame"], json!("source_image"));
 
         let session = Session::new(&root).unwrap();
         let err = pick_template(&session, "L3", None, None).unwrap_err();

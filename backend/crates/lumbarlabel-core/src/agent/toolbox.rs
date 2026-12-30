@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 use super::config::{clamp_int, AgentConfig};
 use super::jobs::AgentJob;
@@ -153,6 +153,7 @@ pub struct AgentToolbox {
     render_counter: usize,
     written_vertebrae: HashSet<String>,
     candidate_cache: HashMap<String, Value>,
+    target_levels: Vec<String>,
 }
 
 impl AgentToolbox {
@@ -218,10 +219,45 @@ impl AgentToolbox {
                 }
             }
         }
+        if task == "annotate_vertebra" {
+            allowed.remove("get_qc_issues");
+            allowed.remove("save_drafts");
+            allowed.remove("propose_chain_from_seeds");
+        } else if task == "annotate_frame" {
+            allowed.remove("get_qc_issues");
+        }
         if repeat.is_some() {
             allowed.remove("track_from_previous");
             allowed.remove("get_qc_issues");
         }
+        let target_levels: Vec<String> = if task == "review" {
+            Vec::new()
+        } else if let Some(allowed) = &allowed_vertebrae {
+            VERTEBRAE
+                .iter()
+                .filter(|level| allowed.contains(**level))
+                .map(|level| (*level).to_string())
+                .collect()
+        } else if task == "annotate_vertebra" {
+            target_vertebra
+                .as_ref()
+                .map(|level| vec![level.clone()])
+                .unwrap_or_default()
+        } else if task == "annotate_frame" {
+            let session = Session::new(&root).map_err(|err| err.to_string())?;
+            let levels: Vec<String> = VERTEBRAE
+                .iter()
+                .filter(|level| session.template(level).is_some())
+                .map(|level| (*level).to_string())
+                .collect();
+            if levels.is_empty() {
+                VERTEBRAE.iter().map(|level| (*level).to_string()).collect()
+            } else {
+                levels
+            }
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             job,
             config,
@@ -249,6 +285,7 @@ impl AgentToolbox {
             render_counter: 0,
             written_vertebrae: HashSet::new(),
             candidate_cache: HashMap::new(),
+            target_levels,
         })
     }
 
@@ -345,17 +382,107 @@ impl AgentToolbox {
         }
     }
 
+    pub fn required_levels(&self) -> &[String] {
+        &self.target_levels
+    }
+
+    /// Levels required for this task that have not yet been saved or marked missing.
+    pub fn pending_remaining(&self) -> Vec<String> {
+        self.target_levels
+            .iter()
+            .filter(|level| !self.written_vertebrae.contains(*level))
+            .cloned()
+            .collect()
+    }
+
     pub fn write_complete(&self) -> bool {
-        if self.task == "annotate_vertebra" {
-            if let Some(target) = self.target_vertebra.as_deref() {
-                return self.written_vertebrae.contains(target);
+        if self.task == "review" {
+            return false;
+        }
+        !self.target_levels.is_empty()
+            && self
+                .target_levels
+                .iter()
+                .all(|level| self.written_vertebrae.contains(level))
+    }
+
+    /// Human-readable final summary for an automatically-completed write turn.
+    pub fn completion_summary(&self) -> String {
+        let ordered_levels = |items: &[Value]| -> Vec<String> {
+            let mut levels: Vec<String> = Vec::new();
+            for item in items {
+                let level = item.get("vertebra").map(py_str).unwrap_or_default();
+                if !level.is_empty() && !levels.contains(&level) {
+                    levels.push(level);
+                }
+            }
+            levels.sort_by_key(|level| {
+                VERTEBRAE
+                    .iter()
+                    .position(|candidate| candidate == level)
+                    .unwrap_or(usize::MAX)
+            });
+            levels
+        };
+        let drafts = ordered_levels(&self.drafts);
+        let missing = ordered_levels(&self.missing);
+        let mut parts: Vec<String> = Vec::new();
+        if !drafts.is_empty() {
+            parts.push(format!("已保存 {} 草稿", drafts.join("、")));
+        }
+        if !missing.is_empty() {
+            parts.push(format!("已标记 {} 缺失", missing.join("、")));
+        }
+        if parts.is_empty() {
+            if self.last_write_summary.is_empty() {
+                "已完成写入".to_string()
+            } else {
+                self.last_write_summary.clone()
+            }
+        } else {
+            parts.join("；")
+        }
+    }
+
+    /// Enrich template summary items with initial scale hints relative to this frame.
+    fn enrich_templates(&self, value: &mut Value) {
+        let Some(templates) = value.get_mut("templates").and_then(Value::as_object_mut) else {
+            return;
+        };
+        for items in templates.values_mut() {
+            let Some(items) = items.as_array_mut() else { continue };
+            for item in items {
+                let Some(map) = item.as_object_mut() else { continue };
+                let source_size = map
+                    .get("source_image_size")
+                    .and_then(Value::as_array)
+                    .cloned();
+                let Some(source_size) = source_size else { continue };
+                if source_size.len() != 2 {
+                    continue;
+                }
+                let (Some(sw), Some(sh)) = (source_size[0].as_f64(), source_size[1].as_f64())
+                else {
+                    continue;
+                };
+                if sw <= 0.0 || sh <= 0.0 {
+                    continue;
+                }
+                let width_ratio = self.width as f64 / sw;
+                let height_ratio = self.height as f64 / sh;
+                let hint = (width_ratio + height_ratio) / 2.0;
+                let same_size = sw.round() as i32 == self.width
+                    && sh.round() as i32 == self.height;
+                map.insert(
+                    "matches_current_frame_size".to_string(),
+                    Value::Bool(same_size),
+                );
+                map.insert(
+                    "initial_lam_hint".to_string(),
+                    json!(crate::json_util::round_n(hint, 4)),
+                );
             }
         }
-        if let Some(allowed) = &self.allowed_write_vertebrae {
-            return !allowed.is_empty()
-                && allowed.iter().all(|level| self.written_vertebrae.contains(level));
-        }
-        false
     }
 
     /// Take the latest rendered preview image (if any) for the job snapshot.
@@ -410,15 +537,16 @@ impl AgentToolbox {
         _args: &Value,
     ) -> Result<(Value, Vec<Vec<u8>>), String> {
         if self.repeat.is_none() {
-            let context = mcp_data::get_frame_context(
+            let mut context = mcp_data::get_frame_context(
                 self.subject_name.as_str(),
                 &self.series_name,
                 &self.frame_name,
                 Some(self.data_root.as_path()),
-                20,
+                10,
                 true,
                 None,
             )?;
+            self.enrich_templates(&mut context);
             return Ok((context, Vec::new()));
         }
         // Repeat scope: only repeat files may be inspected; primary annotations
@@ -462,7 +590,14 @@ impl AgentToolbox {
             map.insert("missing".to_string(), Value::Object(Map::new()));
             map.insert("previous_annotated_frames".to_string(), Value::Array(Vec::new()));
             map.insert("next_annotated_frames".to_string(), Value::Array(Vec::new()));
-            map.insert("templates".to_string(), templates);
+            let mut wrapper = Value::Object(Map::from_iter([(
+                "templates".to_string(),
+                templates,
+            )]));
+            self.enrich_templates(&mut wrapper);
+            if let Some(enriched) = wrapper.get("templates").cloned() {
+                map.insert("templates".to_string(), enriched);
+            }
             return Ok((Value::Object(map), Vec::new()));
         }
         let mut recorded: HashSet<String> = HashSet::new();
@@ -494,7 +629,14 @@ impl AgentToolbox {
         map.insert("missing".to_string(), Value::Object(missing));
         map.insert("previous_annotated_frames".to_string(), Value::Array(Vec::new()));
         map.insert("next_annotated_frames".to_string(), Value::Array(Vec::new()));
-        map.insert("templates".to_string(), templates);
+        let mut wrapper = Value::Object(Map::from_iter([(
+            "templates".to_string(),
+            templates,
+        )]));
+        self.enrich_templates(&mut wrapper);
+        if let Some(enriched) = wrapper.get("templates").cloned() {
+            map.insert("templates".to_string(), enriched);
+        }
         Ok((Value::Object(map), Vec::new()))
     }
 
@@ -516,11 +658,12 @@ impl AgentToolbox {
                 }
             }
         };
-        let result = mcp_data::list_templates(
+        let mut result = mcp_data::list_templates(
             self.subject_name.as_str(),
             vertebra.as_deref(),
             Some(self.data_root.as_path()),
         )?;
+        self.enrich_templates(&mut result);
         Ok((result, Vec::new()))
     }
 
@@ -579,7 +722,7 @@ impl AgentToolbox {
             }
             Some(_) => return Err("candidates must be a list or object".to_string()),
         };
-        let max_size = clamp_int(args.get("max_size"), 300, 1200, 1100) as u32;
+        let max_size = clamp_int(args.get("max_size"), 300, 1200, 640) as u32;
         let temporal_window = arg_opt_i64(args, "temporal_window")?;
         let invert = arg_opt_bool(args, "invert");
         let crop_bbox = get_arg(args, "crop_bbox").cloned();
@@ -662,7 +805,7 @@ impl AgentToolbox {
                 grid_step,
                 show_existing,
                 focus_endplate: arg_bool(args, "focus_endplate", false),
-                max_size: 768,
+                max_size: clamp_int(args.get("max_size"), 300, 1200, 512) as u32,
                 grid: true,
                 enhance: true,
                 denoise: arg_bool(args, "denoise", true),
@@ -683,7 +826,7 @@ impl AgentToolbox {
         let path = self.render_path("png");
         let rows = clamp_int(args.get("rows"), 1, 12, 4) as u32;
         let cols = clamp_int(args.get("cols"), 1, 12, 4) as u32;
-        let max_size = clamp_int(args.get("max_size"), 300, 1200, 900) as u32;
+        let max_size = clamp_int(args.get("max_size"), 300, 1200, 640) as u32;
         let temporal_window = arg_opt_i64(args, "temporal_window")?;
         let title = arg_truthy_str(args, "title", "");
         let bbox = get_arg(args, "bbox").cloned();
@@ -717,7 +860,7 @@ impl AgentToolbox {
             _ => return Err("landmarks must be a non-empty list".to_string()),
         };
         let path = self.render_path("png");
-        let max_size = clamp_int(args.get("max_size"), 300, 1200, 1000) as u32;
+        let max_size = clamp_int(args.get("max_size"), 300, 1200, 640) as u32;
         let bbox = get_arg(args, "bbox").cloned();
         let zoom = arg_opt_f64(args, "zoom")?;
         let grid_step = arg_opt_f64(args, "grid_step")?;
@@ -1391,7 +1534,7 @@ mod tests {
             make_job(&fixture, "annotate_vertebra", Some("L1"), None),
             None,
         );
-        assert_eq!(annotate.tool_schemas().len(), 16);
+        assert_eq!(annotate.tool_schemas().len(), 13);
         let repeat_annotate = make_toolbox(
             &fixture,
             make_job(&fixture, "annotate_vertebra", Some("L1"), Some("R2")),
@@ -1889,4 +2032,38 @@ mod tests {
             .unwrap();
         assert_eq!(track["found"], false);
     }
+    #[test]
+    fn templates_expose_source_size_scale_hints_and_frame_completion() {
+        let fixture = make_fixture();
+        let mut toolbox = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_frame", None, None),
+            None,
+        );
+        let (listed, _) = toolbox.execute("list_templates", &json!({})).unwrap();
+        let item = &listed["templates"]["L1"][0];
+        assert_eq!(item["source_image_size"], json!([160, 120]));
+        assert_eq!(item["template_coordinate_frame"], "source_image");
+        assert_eq!(item["matches_current_frame_size"], true);
+        let hint = item["initial_lam_hint"].as_f64().unwrap();
+        assert!((hint - 1.0).abs() < 1e-6, "{hint}");
+        let (context, _) = toolbox.execute("get_frame_context", &json!({})).unwrap();
+        assert_eq!(context["templates"]["L1"][0]["source_image_size"], json!([160, 120]));
+        assert_eq!(context["templates"]["L1"][0]["matches_current_frame_size"], true);
+        assert_eq!(toolbox.required_levels(), ["L1", "L2"]);
+        assert_eq!(toolbox.pending_remaining(), ["L1", "L2"]);
+        assert!(!toolbox.write_complete());
+        let l2 = json!({
+            "vertebra": "L2", "cx": 70, "cy": 50, "lam": 0.8,
+            "phi_deg": 0, "template_version": 1
+        });
+        let (saved, _) = toolbox
+            .execute("save_drafts", &json!({"candidates": [draft_args(), l2]}))
+            .unwrap();
+        assert_eq!(saved["saved"], 2);
+        assert!(toolbox.pending_remaining().is_empty());
+        assert!(toolbox.write_complete());
+        assert_eq!(toolbox.completion_summary(), "已保存 L1、L2 草稿");
+    }
+
 }

@@ -576,27 +576,27 @@ fn hanning(n: usize) -> Vec<f64> {
         .collect()
 }
 
-fn percentile_sorted(sorted: &[f32], q: f64) -> f64 {
-    if sorted.is_empty() {
+fn percentile_inplace(values: &mut [f32], q: f64) -> f64 {
+    if values.is_empty() {
         return 0.0;
     }
-    if sorted.len() == 1 {
-        return sorted[0] as f64;
+    if values.len() == 1 {
+        return values[0] as f64;
     }
-    let pos = (sorted.len() - 1) as f64 * q / 100.0;
+    let pos = (values.len() - 1) as f64 * q / 100.0;
     let lo = pos.floor() as usize;
-    let hi = pos.ceil() as usize;
+    let hi = (pos.ceil() as usize).min(values.len() - 1);
     let frac = pos - lo as f64;
-    let a = sorted[lo] as f64;
-    let b = sorted[hi.min(sorted.len() - 1)] as f64;
+    values.select_nth_unstable_by(lo, |a, b| a.total_cmp(b));
+    let a = values[lo] as f64;
+    if hi == lo {
+        return a;
+    }
+    values.select_nth_unstable_by(hi, |a, b| a.total_cmp(b));
+    let b = values[hi] as f64;
     a * (1.0 - frac) + b * frac
 }
 
-fn percentile(values: &[f32], q: f64) -> f64 {
-    let mut sorted = values.to_vec();
-    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    percentile_sorted(&sorted, q)
-}
 
 pub fn should_invert(gray: &Array2<f32>) -> bool {
     let (h, w) = gray.dim();
@@ -623,7 +623,7 @@ pub fn should_invert(gray: &Array2<f32>) -> bool {
     if inner.is_empty() {
         return false;
     }
-    let med = percentile(&inner, 50.0);
+    let med = percentile_inplace(&mut inner, 50.0);
     med > 127.0
 }
 
@@ -632,50 +632,54 @@ fn gaussian_blur_f32(src: &Array2<f32>, sigma: f64) -> Array2<f32> {
     if h == 0 || w == 0 || sigma <= 0.0 {
         return src.clone();
     }
-    let radius = ((3.0 * sigma).ceil() as i32).max(1);
-    let mut kernel = Vec::with_capacity((2 * radius + 1) as usize);
-    let mut sum = 0.0;
-    for i in -radius..=radius {
-        let v = (-(i * i) as f64 / (2.0 * sigma * sigma)).exp();
-        kernel.push(v);
-        sum += v;
+    let radius = ((3.0 * sigma).ceil() as i32).max(1) as usize;
+    let mut kernel = Vec::with_capacity(radius * 2 + 1);
+    let mut sum = 0.0f64;
+    for i in -(radius as i32)..=(radius as i32) {
+        let value = (-(i * i) as f64 / (2.0 * sigma * sigma)).exp();
+        kernel.push(value as f32);
+        sum += value;
     }
-    for v in kernel.iter_mut() {
-        *v /= sum;
+    for value in kernel.iter_mut() {
+        *value = (*value as f64 / sum) as f32;
     }
-    let r = radius as usize;
-    let mut tmp = Array2::zeros((h, w));
+    let owned: Vec<f32>;
+    let input: &[f32] = match src.as_slice() {
+        Some(slice) => slice,
+        None => {
+            owned = src.iter().copied().collect();
+            &owned
+        }
+    };
+    let mut horizontal = vec![0.0f32; h * w];
     for y in 0..h {
-        for x in 0..w {
+        let row = &input[y * w..(y + 1) * w];
+        let dst = &mut horizontal[y * w..(y + 1) * w];
+        for (x, slot) in dst.iter_mut().enumerate() {
             let mut acc = 0.0f32;
-            for (ki, kv) in kernel.iter().enumerate() {
-                let sx = (x as i32 + ki as i32 - radius).clamp(0, w as i32 - 1) as usize;
-                acc += src[[y, sx]] * *kv as f32;
+            for (tap, weight) in kernel.iter().enumerate() {
+                let source = (x as i32 + tap as i32 - radius as i32)
+                    .clamp(0, w as i32 - 1) as usize;
+                acc += row[source] * *weight;
             }
-            tmp[[y, x]] = acc;
+            *slot = acc;
         }
     }
-    let mut out = Array2::zeros((h, w));
-    for y in 0..h {
-        for x in 0..w {
-            let mut acc = 0.0f32;
-            for (ki, kv) in kernel.iter().enumerate() {
-                let sy = (y as i32 + ki as i32 - radius).clamp(0, h as i32 - 1) as usize;
-                acc += tmp[[sy, x]] * *kv as f32;
+    let mut output = vec![0.0f32; h * w];
+    for (tap, weight) in kernel.iter().enumerate() {
+        for y in 0..h {
+            let source_y = (y as i32 + tap as i32 - radius as i32)
+                .clamp(0, h as i32 - 1) as usize;
+            let src_row = &horizontal[source_y * w..(source_y + 1) * w];
+            let dst_row = &mut output[y * w..(y + 1) * w];
+            for x in 0..w {
+                dst_row[x] += src_row[x] * *weight;
             }
-            out[[y, x]] = acc;
         }
     }
-    let _ = r;
-    out
+    Array2::from_shape_vec((h, w), output).unwrap_or_else(|_| src.clone())
 }
 
-/// Pure-Rust contrast-limited adaptive histogram equalization (CLAHE).
-///
-/// Matches OpenCV's `createCLAHE(clipLimit=3.2, tileGridSize=(8,8)).apply`
-/// for 8-bit grayscale: reflect-101 padding to tile multiples, per-tile
-/// clipped histograms with OpenCV's residual redistribution, cumulative LUTs,
-/// and bilinear interpolation anchored to tile centres.
 pub fn apply_clahe(gray: &Array2<u8>, clip_limit: f64, grid: usize) -> Array2<u8> {
     let (h, w) = gray.dim();
     if h == 0 || w == 0 || grid == 0 || clip_limit <= 0.0 {
@@ -839,9 +843,9 @@ pub fn normalize_display(
         });
         return (out, inv);
     }
-    let vals: Vec<f32> = arr.iter().copied().collect();
-    let lo = percentile(&vals, 1.0);
-    let hi = percentile(&vals, 99.0);
+    let mut vals: Vec<f32> = arr.iter().copied().collect();
+    let lo = percentile_inplace(&mut vals, 1.0);
+    let hi = percentile_inplace(&mut vals, 99.0);
     if hi - lo > 1.0 {
         let factor = 255.0 / (hi - lo);
         for v in arr.iter_mut() {
@@ -853,7 +857,11 @@ pub fn normalize_display(
     let quantized: Array2<u8> = Array2::from_shape_fn((h, w), |(y, x)| {
         arr[[y, x]].clamp(0.0, 255.0) as u8
     });
-    let equalized = apply_clahe(&quantized, 3.2, 8);
+    // Auto-inverted frames are low-dose fluoroscopy with bright air/dark
+    // bone; use a stronger local contrast clip there so faint endplates and
+    // vertebral cortices remain visible to the visual annotation loop.
+    let clahe_clip = if inv { 5.5 } else { 3.2 };
+    let equalized = apply_clahe(&quantized, clahe_clip, 8);
     let mut img: Array2<f32> = equalized.mapv(|v| v as f32);
     if denoise {
         let blurred = gaussian_blur_f32(&img, 1.1);
@@ -936,8 +944,9 @@ pub fn temporal_average_gray(
             .iter()
             .map(|&v| if inv_flag { 255.0 - v } else { v })
             .collect();
-        let lo = percentile(&vals, 1.0) as f32;
-        let hi = percentile(&vals, 99.0) as f32;
+        let mut sample = vals.clone();
+        let lo = percentile_inplace(&mut sample, 1.0) as f32;
+        let hi = percentile_inplace(&mut sample, 99.0) as f32;
         let scale = 255.0 / (hi - lo).max(1.0);
         let mut scaled = Array2::from_shape_fn((ph, pw), |(y, x)| {
             (vals[y * pw + x] - lo) * scale

@@ -9,7 +9,8 @@ pub use crate::tracking::track_similarity;
 pub use crate::mcp_data::{
     default_data_root, resolve_subject, resolve_series, resolve_frame, resolve_temporal_window,
     _resolve_temporal_window, list_subjects, list_series, list_frames, template_details,
-    _template_details, summary_template, _summary_template, list_templates, norm_source,
+    _template_details, summary_template, _summary_template, list_templates,
+    list_templates_with_frame, enrich_template_hints, norm_source,
     _norm_source, template_matches_source, _template_matches_source, pick_template,
     _pick_template, measurement_summary, _measurement_summary, get_frame_context,
     get_qc_issues,

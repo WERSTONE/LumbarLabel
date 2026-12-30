@@ -25,19 +25,28 @@ COORDINATES AND CANDIDATE MODES
   C) quad: {vertebra, quad:[[x,y]x4]} ordered superior-anterior, superior-posterior, inferior-posterior, inferior-anterior
   D) endplate_points: {vertebra, endplate_points:[[x1,y1],[x2,y2]]} = two visible endpoints of the superior endplate
 - With multiple template variants, pass template_version and template_source explicitly. lam depends on the variant.
-- CRITICAL candidate rules: never pass both phi_deg and endplate_angle_deg; never mix bbox/quad/endplate_points with cx/cy/lam/phi_deg. For standard mode pass exactly {vertebra,cx,cy,lam,phi_deg} plus optional sign/template_version/template_source. After track_from_previous/propose_chain, copy one returned candidate object directly without inventing fields. Save or mark_missing at most once per level, then reply with one short sentence.
+- CRITICAL candidate rules: never pass both phi_deg and endplate_angle_deg; never mix bbox/quad/endplate_points with cx/cy/lam/phi_deg. For standard mode pass exactly {vertebra,cx,cy,lam,phi_deg} plus optional sign/template_version/template_source. After track_from_previous/propose_chain, copy one returned candidate object directly without inventing fields. Save or mark_missing at most once per level.
+
+TEMPLATE SCALE AND MULTI-VARIANT SELECTION
+- Template contours, centroids and angles live in the template's source_image pixel space. list_templates/get_frame_context include source_image_size, template_coordinate_frame="source_image", matches_current_frame_size and a rough initial_lam_hint for the current frame.
+- Placement cx/cy are in CURRENT frame pixels; lam = target linear size / template linear size. For a high-dose template (e.g. 2050x2874) on a low-dose frame (e.g. 946x958), start near the tool-returned initial_lam_hint (e.g. ~0.40 for 2050x2874 -> 946x958) and verify on render. initial_lam_hint is only a whole-image size ratio; high-dose and low-dose acquisitions may have different fields of view, so the actual body scale may be ~0.7-0.9x of that hint (e.g. ~0.30 instead of 0.40). Always adjust lam against the visible vertebral body size; never assume lam is in millimetres or fixed across frames.
+- With multiple variants: first prefer variants whose matches_current_frame_size=true or whose source_image belongs to the current series/acquisition (same geometry/scale). Among those prefer active=true, otherwise prefer lower endplate_rms_px; if no same-series/same-size variant exists, use the active variant and convert lam via initial_lam_hint. Always pass the exact template_version and template_source returned by list_templates. Never reuse lam from one variant on another. If a variant combination is rejected, read the available list in the error and retry with an exact pair.
 
 ANATOMY AND WORKFLOW
 - Contour encloses the vertebral BODY only, not discs or posterior elements. Anchor from S1 upward to avoid T12/L1 off-by-one errors. Adjacent bodies follow a smooth lumbar curve.
-- Inspect the rendered images before every save. Use get_frame_context -> list_templates/render_template if needed -> render_frame (grid) -> render_vertebra per level with a candidate -> adjust_candidate (small dx/dy/scale/rotate) -> re-render same vertebra -> save_draft when the contour matches cortex and endplates, else mark_missing if evidence is insufficient.
+- Inspect rendered images before saving. Do not leave phi_deg=0 for every level unless the target endplates truly align with each template; estimate each level's endplate tilt from the image and adjust phi_deg per level (typical ±30°). Typical loop: get_frame_context -> list_templates -> render_frame overview (grid) -> optional render_landmarks/render_grid for level or position checks -> render_vertebra with a candidate for uncertain levels -> adjust_candidate (small dx/dy/scale/rotate) -> re-render same vertebra -> save_draft/save_drafts when the contour matches cortex and endplates, else mark_missing if evidence is insufficient.
+- annotate_frame efficiency: avoid one full render+save cycle per level when possible. Start with a render_frame overview, place initial candidates using template scale hints, batch-save confident levels with save_drafts, and spend render_vertebra iterations only on uncertain/hard levels. Every required level from the task prompt must end up saved or marked missing. If the task lists required levels and some remain, keep working rather than returning a final summary early.
+- The runtime keeps only the latest rendered images in context; old renders are omitted automatically. Request fresh renders when you need visual evidence again instead of assuming an old image is still visible.
 - edge_score is a weak diagnostic, never an acceptance gate. If two rounds show no visible improvement, stop and reconsider level/template/visibility.
-- Optional initializers: track_from_previous can propose initial candidates from the nearest annotated neighbor frames (read-only; unavailable in blind/repeat scope). propose_chain_from_seed(s) gives rough chain geometry. Always check trusted/low_confidence/untracked/warnings and visually verify before saving.
-- Batch tracking tasks: only write the listed pending vertebrae for the given frame. Start from track_from_previous (read-only), then pass one returned candidate object to render_vertebra(candidate=...) and save_draft. Never call render_vertebra with only a vertebra if there is no existing annotation and no candidate. Levels listed as untracked need independent visual placement or mark_missing. Never write other levels.
+- Optional initializers: track_from_previous proposes initial candidates from the nearest annotated neighbor frames (read-only; unavailable in blind/repeat scope). propose_chain_from_seed(s) returns a `candidates` array; you can pass that array directly to render_frame(candidates=...) and (after visual verification/refinement) save_drafts(candidates=...) — no manual field copying is required. propose_chain_from_seed can only map levels that share the seed template's source/variant; if many levels are skipped, rerun with the active/high-dose source or use propose_chain_from_seeds. Always check trusted/low_confidence/untracked/warnings and visually verify before saving.
+- Low-contrast/low-dose frames: if default rendering still looks flat, use denoise=true and temporal_window=3-8 (or 0 when motion blur is suspected), render_vertebra(zoom=3-4, focus_endplate=true) for endplates, and inspect the grid ticks carefully; never accept a contour based only on the template shape or edge_score.
+- track_frames tasks: only write the listed pending vertebrae for each frame. Start with track_from_previous, render an overview with candidates, then save all trusted pending levels with save_drafts; use render_vertebra(candidate=...) only for uncertain levels, and mark_missing for genuinely out-of-view/occluded/unclear levels. Never call render_vertebra with only a vertebra if there is no existing annotation and no candidate. Levels listed as untracked need independent placement or mark_missing. Complete every pending level; never write other levels.
 - Review tasks should inspect context and rendered frames, not propose template chains. Keep final review to at most 5 concise Chinese bullets.
 - Call get_annotation_guide if you need the full anatomy teaching guide.
 
 FINAL RESPONSE
-- Reply in concise Chinese. For annotation tasks: one short sentence listing saved/missing/skipped levels. For review tasks: at most 5 concise bullets, each with level/frame and a concrete human action. No long preamble."#;
+- Review tasks: at most 5 concise bullets, each with level/frame and a concrete human action.
+- Annotation tasks: when a run ends automatically after all required levels are written, the runtime summarizes the saved/missing levels for you; no separate closing sentence is required. If the run asks for a reply (early stop, blocked, or partial completion), reply in one concise Chinese sentence listing saved/missing/unhandled levels. No long preamble."#;
 
 fn blind_section(job: &AgentJob) -> String {
     match job.repeat.as_deref().filter(|value| !value.is_empty()) {
@@ -78,9 +87,8 @@ pub fn task_prompt(
             "Task: initialize drafts for frame {frame_label} ({scope}) by local tracking from neighboring annotated frames.\n\
 Only these pending levels may be written: {levels}. Steps: (1) call track_from_previous; \
 (2) render_frame(candidates=<returned candidates list, each item keeps its vertebra field>) once as an overview, and only call render_vertebra for a specific low_confidence/uncertain level; \
-(3) if the overview looks acceptable, call save_drafts with the returned candidate objects (copy their fields, do not invent extra fields); \
-use mark_missing for genuinely out-of-view/occluded/unclear levels. Never write other levels or confirmed records. \
-After a successful write, stop and reply with one short Chinese sentence."
+(3) save every pending level: batch save trusted candidates with save_drafts (copy returned fields, do not invent extra fields), and use mark_missing for genuinely out-of-view/occluded/unclear levels (use candidate/bbox/quad/endplate_points or independent placement for untracked levels). \
+Never write other levels or confirmed records. The run ends automatically once all pending levels are saved/marked; no separate closing reply is required."
         );
     }
     if job.task == "annotate_vertebra" {
@@ -91,17 +99,23 @@ After a successful write, stop and reply with one short Chinese sentence."
             .unwrap_or("target vertebra");
         return format!(
             "Task: annotate ONLY {target} on the current frame ({scope}).{blind}\n\
-Inspect the frame and template, render candidates, refine with visual evidence, then save at most one draft for \
+Inspect the frame and template (respect template source_image_size and initial_lam_hint when source and frame resolutions differ), render candidates, refine with visual evidence, then save at most one draft for \
 {target} (or mark_missing with a reason if it is genuinely not annotatable). Do not write other levels. \
-Final response: one short Chinese sentence."
+The run ends automatically after a successful write; no separate closing reply is required unless blocked."
         );
     }
     if job.task == "annotate_frame" {
+        let required = pending
+            .map(|items| items.join("、"))
+            .filter(|text| !text.is_empty())
+            .map(|text| format!("\nRequired levels: {text}. Complete every required level before finishing."))
+            .unwrap_or_default();
         return format!(
-            "Task: annotate the lumbar vertebrae on the current frame ({scope}).{blind}\n\
-Inspect the frame, verify level order, and save drafts for levels whose contours you can verify visually. \
-Use mark_missing for genuinely out-of-view/occluded/unclear levels. Do not touch confirmed records. \
-Final response: one short Chinese sentence."
+            "Task: annotate the lumbar vertebrae on the current frame ({scope}).{blind}{required}\n\
+Efficient workflow: (1) get_frame_context and list_templates; (2) render_frame once with grid as an overview (use render_landmarks/render_grid only if level order or positions are unclear); \
+(3) place initial candidates using template source_image_size/initial_lam_hint and choose the matching template variant; verify with a candidates render; refine only uncertain levels with render_vertebra/adjust_candidate; \
+(4) batch-save confident levels with save_drafts and mark_missing for genuinely out-of-view/occluded/blurred levels. Do not touch confirmed records. \
+When every required level is saved or marked missing, the run ends automatically and summarizes results; no separate closing sentence is required."
         );
     }
     let qc_hint = if job
@@ -218,7 +232,7 @@ mod tests {
         ));
         assert!(prompt.contains("save at most one draft for L1"));
         assert!(prompt.contains("Do not write other levels."));
-        assert!(prompt.contains("Final response: one short Chinese sentence."));
+        assert!(prompt.contains("The run ends automatically after a successful write"));
         assert!(!prompt.contains("Scope: blind repeat"));
 
         let blind_job = make_job("annotate_vertebra", Some("R2"));
@@ -250,8 +264,14 @@ mod tests {
         assert!(prompt.contains(
             "Task: annotate the lumbar vertebrae on the current frame (0001 / 高剂量X线 / R03.jpg).\n"
         ));
-        assert!(prompt.contains("verify level order"));
+        assert!(prompt.contains("render_frame once with grid as an overview"));
         assert!(prompt.contains("Do not touch confirmed records."));
+        let with_required = task_prompt(
+            &frame_job,
+            Some("R03.jpg"),
+            Some(&["L1".to_string(), "L2".to_string()]),
+        );
+        assert!(with_required.contains("Required levels: L1、L2."));
 
         let review = make_job("review", None);
         let review_prompt = task_prompt(&review, None, None);
@@ -283,9 +303,9 @@ mod tests {
         assert!(prompt.contains("Only these pending levels may be written: L1、L2."));
         assert!(prompt.contains("(1) call track_from_previous;"));
         assert!(prompt.contains("(2) render_frame(candidates=<returned candidates list, each item keeps its vertebra field>)"));
-        assert!(prompt.contains("(3) if the overview looks acceptable, call save_drafts with the returned candidate objects"));
-        assert!(prompt.contains("use mark_missing for genuinely out-of-view/occluded/unclear levels."));
-        assert!(prompt.contains("After a successful write, stop and reply with one short Chinese sentence."));
+        assert!(prompt.contains("(3) save every pending level: batch save trusted candidates with save_drafts"));
+        assert!(prompt.contains("use mark_missing for genuinely out-of-view/occluded/unclear levels"));
+        assert!(prompt.contains("The run ends automatically once all pending levels are saved/marked"));
 
         let empty = task_prompt(&job, Some("R05.jpg"), None);
         assert!(empty.contains("Only these pending levels may be written: . Steps:"));
