@@ -42,7 +42,7 @@ LumbarLabel 把模板化椎体标注、人工确认与复核、盲标重复性�
 
 | 平台 | 文件 | 使用方式 |
 | --- | --- | --- |
-| Windows x64 | `LumbarLabel_0.1.1_x64-setup.exe` | 运行安装程序 |
+| Windows x64 | `LumbarLabel_0.2.0_x64-setup.exe` | 运行安装程序 |
 | Linux x64 | `.deb` / `.AppImage` | `sudo apt install ./<下载的 .deb 文件>`，或为 AppImage 添加执行权限后运行 |
 
 每个 Release 同时提供 `SHA256SUMS.txt` 用于校验下载文件。

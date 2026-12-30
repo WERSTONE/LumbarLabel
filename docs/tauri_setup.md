@@ -83,7 +83,7 @@ shown immediately and the frontend handles API startup errors.
 | `LUMBARLABEL_API_TOKEN` | Generated per launch by Rust and passed to the sidecar (overrides any inherited value for the child). For browser/`run-web` mode, setting it enables backend token auth for direct API clients; the browser frontend has no token input, so do not set it when using `run-web` in a browser (otherwise `/api/*` returns 401), or use the desktop app for token-protected operation. |
 
 Tauri config highlights: `productName`/`identifier` = `LumbarLabel` / `com.lumbarlabel.desktop`,
-version `0.1.1`; window `main` 1440x920 (min 1024x640, `decorations: false`, custom titlebar);
+version `0.2.0`; window `main` 1440x920 (min 1024x640, `decorations: false`, custom titlebar);
 `frontendDist: ../frontend/dist`; `devUrl: http://localhost:5173`; bundle resources copy
 `bin/lumbarlabel-api.exe` / `bin/lumbarlabel-mcp.exe` (Windows) or `bin/lumbarlabel-api` /
 `bin/lumbarlabel-mcp` (Linux) into the installed app resources. Capabilities grant only `main`
@@ -136,7 +136,7 @@ Artifacts:
 | Standalone sidecar / MCP server | `src-tauri/bin/lumbarlabel-api.exe` + `lumbarlabel-mcp.exe` (Windows) / `src-tauri/bin/lumbarlabel-api` + `lumbarlabel-mcp` (Linux) |
 | Release app | `src-tauri\target\release\lumbarlabel.exe` |
 | Release resource copy | `src-tauri/target/release/lumbarlabel-api(.exe)` and `lumbarlabel-mcp(.exe)` |
-| NSIS installer (Windows) | `src-tauri/target/release/bundle/nsis/LumbarLabel_0.1.1_x64-setup.exe` |
+| NSIS installer (Windows) | `src-tauri/target/release/bundle/nsis/LumbarLabel_0.2.0_x64-setup.exe` |
 | Linux bundle | `src-tauri/target/release/bundle/deb/*.deb` / `bundle/appimage/*.AppImage` |
 
 NSIS default is a per-user install containing `lumbarlabel.exe`, `lumbarlabel-api.exe`,
