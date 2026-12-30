@@ -35,6 +35,9 @@ pub struct AgentEvent {
     pub detail: String,
     pub status: String,
     pub time: f64,
+    /// Structured action payload used by the frontend process timeline and
+    /// canvas ghost overlay. `None` for legacy/status-only events.
+    pub data: Option<Value>,
 }
 
 impl AgentEvent {
@@ -51,6 +54,9 @@ impl AgentEvent {
         map.insert("detail".to_string(), Value::String(self.detail.clone()));
         map.insert("status".to_string(), Value::String(self.status.clone()));
         map.insert("time".to_string(), json_f64(self.time));
+        if let Some(data) = &self.data {
+            map.insert("data".to_string(), data.clone());
+        }
         Value::Object(map)
     }
 }
@@ -82,8 +88,12 @@ struct JobState {
     result: Map<String, Value>,
     error: Option<String>,
     cancel_requested: bool,
+    paused: bool,
     step_limit_reached: bool,
     preview_bytes: Option<Vec<u8>>,
+    /// Recent preview snapshots keyed by preview_version so the process
+    /// timeline can show the exact image each visual step saw.
+    preview_history: VecDeque<(u64, Vec<u8>)>,
     preview_version: u64,
     seq: u64,
 }
@@ -148,8 +158,10 @@ impl AgentJob {
                 result: default_result(),
                 error: None,
                 cancel_requested: false,
+                paused: false,
                 step_limit_reached: false,
                 preview_bytes: None,
+                preview_history: VecDeque::new(),
                 preview_version: 0,
                 seq: 0,
             }),
@@ -223,6 +235,7 @@ impl AgentJob {
             return false;
         }
         state.cancel_requested = true;
+        state.paused = false;
         self.cancel_token.cancel();
         if state.status == "queued" {
             state.status = "cancelled".to_string();
@@ -241,6 +254,35 @@ impl AgentJob {
     pub fn is_active(&self) -> bool {
         let state = self.lock_state();
         state.status == "queued" || state.status == "running"
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.lock_state().paused
+    }
+
+    /// Request a cooperative pause for an active job. The worker stops at the
+    /// next provider/tool boundary; human edits remain possible meanwhile.
+    pub fn pause(&self) -> bool {
+        let mut state = self.lock_state();
+        if (state.status != "queued" && state.status != "running")
+            || state.cancel_requested
+            || self.cancel_token.is_cancelled()
+        {
+            return false;
+        }
+        state.paused = true;
+        true
+    }
+
+    pub fn resume(&self) -> bool {
+        let mut state = self.lock_state();
+        if (state.status != "queued" && state.status != "running")
+            || state.cancel_requested
+        {
+            return false;
+        }
+        state.paused = false;
+        true
     }
 
     pub fn set_status(&self, status: &str) {
@@ -335,6 +377,18 @@ impl AgentJob {
         detail: &str,
         status: &str,
     ) -> AgentEvent {
+        self.add_event_full(kind, title, name, detail, status, None)
+    }
+
+    pub fn add_event_full(
+        &self,
+        kind: &str,
+        title: &str,
+        name: &str,
+        detail: &str,
+        status: &str,
+        data: Option<Value>,
+    ) -> AgentEvent {
         let mut state = self.lock_state();
         state.seq += 1;
         let event = AgentEvent {
@@ -346,6 +400,7 @@ impl AgentJob {
             detail: detail.to_string(),
             status: status.to_string(),
             time: now_secs(),
+            data,
         };
         state.events.push_back(event.clone());
         while state.events.len() > MAX_EVENTS {
@@ -359,6 +414,16 @@ impl AgentJob {
         seq: u64,
         status: Option<&str>,
         detail: Option<&str>,
+    ) {
+        self.update_event_with_data(seq, status, detail, None);
+    }
+
+    pub fn update_event_with_data(
+        &self,
+        seq: u64,
+        status: Option<&str>,
+        detail: Option<&str>,
+        data: Option<Value>,
     ) {
         let mut state = self.lock_state();
         let Some(position) = state
@@ -376,6 +441,9 @@ impl AgentJob {
         }
         if let Some(detail) = detail {
             event.detail = detail.to_string();
+        }
+        if let Some(data) = data {
+            event.data = Some(data);
         }
         event.updated_seq = revision;
     }
@@ -540,12 +608,31 @@ impl AgentJob {
             return;
         }
         let mut state = self.lock_state();
-        state.preview_bytes = Some(bytes);
-        state.preview_version += 1;
+        let version = state.preview_version + 1;
+        state.preview_bytes = Some(bytes.clone());
+        state.preview_version = version;
+        state.preview_history.push_back((version, bytes));
+        while state.preview_history.len() > 8 {
+            state.preview_history.pop_front();
+        }
     }
 
     pub fn preview_bytes(&self) -> Option<Vec<u8>> {
         self.lock_state().preview_bytes.clone()
+    }
+
+    /// Fetch a specific preview snapshot by version, or the latest when
+    /// `version` is None. Returns None when that version is unavailable.
+    pub fn preview_bytes_version(&self, version: Option<u64>) -> Option<Vec<u8>> {
+        let state = self.lock_state();
+        match version {
+            None => state.preview_bytes.clone(),
+            Some(version) => state
+                .preview_history
+                .iter()
+                .find(|(entry_version, _)| *entry_version == version)
+                .map(|(_, bytes)| bytes.clone()),
+        }
     }
 
     pub fn preview_version(&self) -> u64 {
@@ -669,6 +756,7 @@ impl AgentJob {
                 state.cancel_requested || self.cancel_token.is_cancelled(),
             ),
         );
+        payload.insert("paused".to_string(), Value::Bool(state.paused));
         payload.insert("progress".to_string(), json_f64(progress));
         payload.insert("events".to_string(), Value::Array(events));
         payload.insert(
@@ -794,6 +882,7 @@ mod tests {
             "max_steps",
             "step_limit_reached",
             "cancel_requested",
+            "paused",
             "progress",
             "events",
             "next_seq",
@@ -814,6 +903,7 @@ mod tests {
         assert_eq!(snapshot["max_steps"], 12);
         assert_eq!(snapshot["step_limit_reached"], false);
         assert_eq!(snapshot["cancel_requested"], false);
+        assert_eq!(snapshot["paused"], false);
         assert_eq!(snapshot["progress"], json!(0.05));
         assert_eq!(snapshot["events"], json!([]));
         assert_eq!(snapshot["next_seq"], 0);
@@ -1016,4 +1106,55 @@ mod tests {
             assert!(waiter.await.unwrap());
         });
     }
+    #[test]
+    fn pause_resume_and_event_data_are_snapshotted() {
+        let job = make_job();
+        assert!(!job.is_paused());
+        assert!(job.pause());
+        assert!(job.is_paused());
+        assert_eq!(job.to_value()["paused"], true);
+        assert!(job.resume());
+        assert!(!job.is_paused());
+        assert_eq!(job.to_value()["paused"], false);
+
+        let event = job.add_event_with("tool", "拟合模板", "fit_template", "L3", "running");
+        assert!(event.data.is_none());
+        let data = json!({"action": "fit", "transform": {"cx": 1, "cy": 2, "lam": 0.5, "phi_deg": 0}});
+        job.update_event_with_data(event.seq, Some("done"), Some("L3"), Some(data.clone()));
+        let snap = job.snapshot(0);
+        let stored = &snap["events"][0];
+        assert_eq!(stored["data"], data);
+        assert_eq!(stored["status"], "done");
+        // `after` polling picks up the revision.
+        let latest_seq = job.seq();
+        assert_eq!(latest_seq, event.seq + 1);
+        let incremental = job.snapshot(latest_seq);
+        assert_eq!(incremental["events"], json!([]));
+        let before_update = job.snapshot(event.seq);
+        assert_eq!(before_update["events"][0]["status"], "done");
+
+        // Pausing/cancelling only active jobs; cancelling resumes cancellation state.
+        assert!(job.pause());
+        job.cancel(now_secs());
+        // queued cancellation makes status cancelled and clears paused.
+        assert_eq!(job.status(), "cancelled");
+        assert!(!job.is_paused());
+        assert!(!job.pause());
+        assert!(!job.resume());
+    }
+
+    #[test]
+    fn preview_history_keeps_recent_versions() {
+        let job = make_job();
+        for i in 1..=10u8 {
+            job.set_preview(Some(vec![i]));
+        }
+        assert_eq!(job.preview_version(), 10);
+        assert_eq!(job.preview_bytes(), Some(vec![10]));
+        assert_eq!(job.preview_bytes_version(Some(10)), Some(vec![10]));
+        assert_eq!(job.preview_bytes_version(Some(3)), Some(vec![3]));
+        assert_eq!(job.preview_bytes_version(Some(2)), None);
+        assert_eq!(job.preview_bytes_version(None), Some(vec![10]));
+    }
+
 }

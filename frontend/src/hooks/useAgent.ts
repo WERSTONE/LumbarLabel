@@ -5,6 +5,8 @@ import {
   fetchAgentConfig,
   fetchAgentJob,
   fetchAgentJobs,
+  pauseAgentJob,
+  resumeAgentJob,
   retryAgentJob,
   startAgentJob,
   testAgentCapabilities,
@@ -337,6 +339,68 @@ export function useAgent({ subject, repeat = null, onJobFinished }: UseAgentOpti
     }
   }, [setActiveJobSnapshot]);
 
+  const pauseJob = useCallback(async (): Promise<string | null> => {
+    const current = activeJobIdRef.current;
+    if (!current) return null;
+    try {
+      const next = await pauseAgentJob(current);
+      const currentScope = scopeRef.current;
+      if (sameScope(next, currentScope.subject, currentScope.repeat)) {
+        setJob(next);
+        setRecentJobs((list) =>
+          list.some((item) => item.id === next.id)
+            ? list.map((item) => (item.id === next.id ? next : item))
+            : list,
+        );
+      }
+      setPollError(null);
+      if (next.status === 'queued' || next.status === 'running') {
+        setActiveJobSnapshot(next);
+        setPollRetryKey((value) => value + 1);
+      } else {
+        setActiveJobId(null);
+        activeJobIdRef.current = null;
+        setActiveJobSnapshot(null);
+      }
+      return null;
+    } catch (error) {
+      const message = errorMessage(error);
+      setStartError(message);
+      return message;
+    }
+  }, [setActiveJobSnapshot]);
+
+  const resumeJob = useCallback(async (): Promise<string | null> => {
+    const current = activeJobIdRef.current;
+    if (!current) return null;
+    try {
+      const next = await resumeAgentJob(current);
+      const currentScope = scopeRef.current;
+      if (sameScope(next, currentScope.subject, currentScope.repeat)) {
+        setJob(next);
+        setRecentJobs((list) =>
+          list.some((item) => item.id === next.id)
+            ? list.map((item) => (item.id === next.id ? next : item))
+            : list,
+        );
+      }
+      setPollError(null);
+      if (next.status === 'queued' || next.status === 'running') {
+        setActiveJobSnapshot(next);
+        setPollRetryKey((value) => value + 1);
+      } else {
+        setActiveJobId(null);
+        activeJobIdRef.current = null;
+        setActiveJobSnapshot(null);
+      }
+      return null;
+    } catch (error) {
+      const message = errorMessage(error);
+      setStartError(message);
+      return message;
+    }
+  }, [setActiveJobSnapshot]);
+
   const selectJob = useCallback((next: AgentJobSnapshot) => {
     if (activeJobIdRef.current) return;
     if (!sameScope(next, scopeRef.current.subject, scopeRef.current.repeat)) return;
@@ -368,6 +432,8 @@ export function useAgent({ subject, repeat = null, onJobFinished }: UseAgentOpti
     startJob,
     retryJob,
     cancelJob,
+    pauseJob,
+    resumeJob,
     retryPoll,
     selectJob,
     clearJob,

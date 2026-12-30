@@ -1,0 +1,641 @@
+import type {
+  AgentActionCandidate,
+  AgentActionData,
+  AgentToolEvent,
+} from '../api/types';
+import { fmtSigned } from '../geometry';
+
+export type AgentGhostState = 'candidate' | 'draft' | 'missing' | 'conflict';
+
+export interface AgentGhostTransform {
+  cx: number;
+  cy: number;
+  lam: number;
+  phi_deg: number;
+  angle_deg?: number;
+  sign?: number;
+}
+
+export interface AgentGhostBeforeTransform {
+  cx: number;
+  cy: number;
+  lam: number;
+  phi_deg: number;
+}
+
+export interface AgentGhost {
+  frame: string;
+  series?: string | null;
+  vertebra: string;
+  state: AgentGhostState;
+  transform?: AgentGhostTransform;
+  beforeTransform?: AgentGhostBeforeTransform | null;
+  templateVersion?: number | null;
+  templateSource?: string | null;
+  reason?: string | null;
+  label?: string | null;
+  score?: number | null;
+  seq: number;
+  action?: string | null;
+  tool?: string | null;
+}
+
+const TOOL_ACTION_MAP: Record<string, string> = {
+  render_template: 'select_template',
+  render_frame: 'observe_frame',
+  render_vertebra: 'observe_vertebra',
+  render_grid: 'observe_grid',
+  render_landmarks: 'observe_landmarks',
+  adjust_candidate: 'transform',
+  propose_chain_from_seed: 'propose',
+  propose_chain_from_seeds: 'propose',
+  track_from_previous: 'track',
+  fit_template: 'fit',
+  save_draft: 'save_draft',
+  save_drafts: 'save_draft',
+  mark_missing: 'mark_missing',
+  get_frame_context: 'read',
+  list_templates: 'read',
+  get_annotation_guide: 'read',
+  get_qc_issues: 'read',
+};
+
+const CANDIDATE_ACTIONS = new Set([
+  'observe_frame',
+  'observe_vertebra',
+  'propose',
+  'track',
+  'transform',
+  'fit',
+]);
+
+const OBSERVE_ACTIONS = new Set(['observe_frame', 'observe_vertebra']);
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function text(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function ghostKey(frame: string, vertebra: string): string {
+  return `${frame}\u0000${vertebra}`;
+}
+
+function toTransform(
+  raw: Partial<AgentActionCandidate> | null | undefined,
+): AgentGhostTransform | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const cx = finiteNumber(raw.cx);
+  const cy = finiteNumber(raw.cy);
+  const lam = finiteNumber(raw.lam);
+  if (cx === null || cy === null || lam === null) return null;
+  const phi = finiteNumber(raw.phi_deg) ?? 0;
+  const transform: AgentGhostTransform = {
+    cx,
+    cy,
+    lam,
+    phi_deg: phi,
+  };
+  const angle = finiteNumber(raw.angle_deg);
+  if (angle !== null) transform.angle_deg = angle;
+  const sign = finiteNumber(raw.sign);
+  if (sign !== null) transform.sign = sign;
+  return transform;
+}
+
+function toBeforeTransform(
+  raw: Partial<AgentActionCandidate> | null | undefined,
+): AgentGhostBeforeTransform | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const cx = finiteNumber(raw.cx);
+  const cy = finiteNumber(raw.cy);
+  const lam = finiteNumber(raw.lam);
+  if (cx === null || cy === null || lam === null) return null;
+  return {
+    cx,
+    cy,
+    lam,
+    phi_deg: finiteNumber(raw.phi_deg) ?? 0,
+  };
+}
+
+function asCandidates(data: AgentActionData): Partial<AgentActionCandidate>[] {
+  const list = Array.isArray(data.candidates)
+    ? data.candidates.filter(
+        (item): item is AgentActionCandidate =>
+          Boolean(item) && typeof item === 'object',
+      )
+    : [];
+  if (list.length > 0) return list;
+  if (data.transform && typeof data.transform === 'object') {
+    return [data.transform];
+  }
+  return [];
+}
+
+function inferAction(event: AgentToolEvent, data: AgentActionData): string {
+  const explicit = text(data.action);
+  if (explicit) return explicit;
+  const tool = text(data.tool) ?? text(event.name) ?? '';
+  return TOOL_ACTION_MAP[tool] ?? tool;
+}
+
+function pickVertebra(
+  data: AgentActionData,
+  candidates: Partial<AgentActionCandidate>[],
+): string | null {
+  return (
+    text(data.vertebra) ||
+    text(data.transform?.vertebra) ||
+    text(candidates[0]?.vertebra) ||
+    null
+  );
+}
+
+function candidateVertebra(
+  candidate: Partial<AgentActionCandidate>,
+  data: AgentActionData,
+  total: number,
+): string | null {
+  return (
+    text(candidate.vertebra) ||
+    (total === 1 ? text(data.vertebra) : null) ||
+    (total === 1 ? text(data.transform?.vertebra) : null) ||
+    null
+  );
+}
+
+function candidateTemplateVersion(
+  candidate: Partial<AgentActionCandidate>,
+  data: AgentActionData,
+): number | null {
+  return (
+    finiteNumber(candidate.template_version) ??
+    finiteNumber((candidate as Record<string, unknown>).template_version) ??
+    finiteNumber(data.template_version)
+  );
+}
+
+function candidateTemplateSource(
+  candidate: Partial<AgentActionCandidate>,
+  data: AgentActionData,
+): string | null {
+  return (
+    text(candidate.template_source) ??
+    text((candidate as Record<string, unknown>).template_source) ??
+    text(data.template_source)
+  );
+}
+
+function candidateScore(
+  candidate: Partial<AgentActionCandidate>,
+  data: AgentActionData,
+): number | null {
+  const fitScore = finiteNumber(data.fit?.score);
+  if (fitScore !== null) return fitScore;
+  const direct = finiteNumber(data.score);
+  if (direct !== null) return direct;
+  return finiteNumber((candidate as Record<string, unknown>).score);
+}
+
+function reasonText(data: AgentActionData): string | null {
+  return text(data.reason) ?? text(data.note) ?? text(data.message);
+}
+
+function setCandidateGhost(
+  ghosts: Map<string, AgentGhost>,
+  event: AgentToolEvent,
+  data: AgentActionData,
+  action: string,
+  frame: string,
+  series: string | null,
+  tools: string | null,
+  candidates: Partial<AgentActionCandidate>[],
+): void {
+  if (candidates.length === 0) return;
+  for (const candidate of candidates) {
+    const transform = toTransform(candidate);
+    const vertebra = candidateVertebra(candidate, data, candidates.length);
+    if (!transform || !vertebra) continue;
+    const key = ghostKey(frame, vertebra);
+    const existing = ghosts.get(key);
+    if (existing?.state === 'draft' && OBSERVE_ACTIONS.has(action)) {
+      continue;
+    }
+    ghosts.set(key, {
+      frame,
+      series: series ?? existing?.series ?? null,
+      vertebra: vertebra,
+      state: 'candidate',
+      transform,
+      beforeTransform: toBeforeTransform(data.before),
+      templateVersion: candidateTemplateVersion(candidate, data),
+      templateSource: candidateTemplateSource(candidate, data),
+      reason: reasonText(data),
+      label: null,
+      score: candidateScore(candidate, data),
+      seq: event.seq,
+      action,
+      tool: tools,
+    });
+  }
+}
+
+function setDraftGhosts(
+  ghosts: Map<string, AgentGhost>,
+  event: AgentToolEvent,
+  data: AgentActionData,
+  action: string,
+  frame: string,
+  series: string | null,
+  tools: string | null,
+  candidates: Partial<AgentActionCandidate>[],
+): void {
+  for (const candidate of candidates) {
+    const transform = toTransform(candidate);
+    const vertebra = candidateVertebra(candidate, data, candidates.length);
+    if (!transform || !vertebra) continue;
+    const key = ghostKey(frame, vertebra);
+    const existing = ghosts.get(key);
+    ghosts.set(key, {
+      frame,
+      series: series ?? existing?.series ?? null,
+      vertebra,
+      state: 'draft',
+      transform,
+      beforeTransform: null,
+      templateVersion: candidateTemplateVersion(candidate, data),
+      templateSource: candidateTemplateSource(candidate, data),
+      reason: null,
+      label: 'AI 草稿',
+      score: null,
+      seq: event.seq,
+      action,
+      tool: tools,
+    });
+  }
+}
+
+function setMissingGhost(
+  ghosts: Map<string, AgentGhost>,
+  event: AgentToolEvent,
+  data: AgentActionData,
+  action: string,
+  frame: string,
+  series: string | null,
+  tools: string | null,
+  candidates: Partial<AgentActionCandidate>[],
+): void {
+  const vertebra = pickVertebra(data, candidates);
+  if (!vertebra) return;
+  const key = ghostKey(frame, vertebra);
+  const existing = ghosts.get(key);
+  const transform =
+    toTransform(data.transform) ??
+    toTransform(candidates[0]) ??
+    existing?.transform;
+  const reason = reasonText(data);
+  ghosts.set(key, {
+    frame,
+    series: series ?? existing?.series ?? null,
+    vertebra,
+    state: 'missing',
+    transform,
+    beforeTransform: null,
+    templateVersion: existing?.templateVersion ?? null,
+    templateSource: existing?.templateSource ?? null,
+    reason,
+    label: 'AI 缺失',
+    score: null,
+    seq: event.seq,
+    action,
+    tool: tools,
+  });
+}
+
+function conflictLabel(conflict: string | null): string {
+  if (!conflict) return 'AI 冲突';
+  if (conflict === 'manual_draft') return '冲突：人工草稿';
+  if (conflict === 'confirmed') return '冲突：已确认记录';
+  if (conflict === 'duplicate') return '冲突：重复记录';
+  if (conflict === 'existing') return '冲突：记录已存在';
+  return `冲突：${conflict}`;
+}
+
+function setConflictGhost(
+  ghosts: Map<string, AgentGhost>,
+  event: AgentToolEvent,
+  data: AgentActionData,
+  action: string,
+  frame: string,
+  series: string | null,
+  tools: string | null,
+  candidates: Partial<AgentActionCandidate>[],
+  conflict: string | null,
+): void {
+  const vertebra = pickVertebra(data, candidates);
+  if (!vertebra) return;
+  const key = ghostKey(frame, vertebra);
+  const existing = ghosts.get(key);
+  const candidate = candidates[0];
+  const transform =
+    toTransform(data.transform) ??
+    toTransform(candidate) ??
+    existing?.transform;
+  const reason = text(data.message) ?? text(data.reason) ?? conflict ?? text(event.detail);
+  ghosts.set(key, {
+    frame,
+    series: series ?? existing?.series ?? null,
+    vertebra,
+    state: 'conflict',
+    transform,
+    beforeTransform: null,
+    templateVersion:
+      (candidate ? candidateTemplateVersion(candidate, data) : null) ??
+      existing?.templateVersion ??
+      null,
+    templateSource:
+      (candidate ? candidateTemplateSource(candidate, data) : null) ??
+      existing?.templateSource ??
+      null,
+    reason,
+    label: conflictLabel(conflict),
+    score: null,
+    seq: event.seq,
+    action,
+    tool: tools,
+  });
+}
+
+/**
+ * Fold structured tool events into per-frame/per-vertebra canvas ghost state.
+ * Pure: pass `upToSeq` to replay the process up to a selected timeline step.
+ */
+export function foldAgentGhosts(
+  events: readonly AgentToolEvent[],
+  upToSeq?: number | null,
+): AgentGhost[] {
+  const ghosts = new Map<string, AgentGhost>();
+  const limit = typeof upToSeq === 'number' && Number.isFinite(upToSeq) ? upToSeq : null;
+
+  for (const event of events) {
+    if (!event || typeof event !== 'object') continue;
+    if (limit !== null && event.seq > limit) continue;
+    const data = event.data;
+    if (!data || typeof data !== 'object') continue;
+    const action = inferAction(event, data);
+    const frame = text(data.frame);
+    if (!frame) continue;
+    const series = text(data.series);
+    const tools = text(data.tool) ?? text(event.name);
+    const candidates = asCandidates(data);
+    const conflict = text(data.conflict);
+    const statusError = data.status === 'error' || event.status === 'error';
+
+    if (conflict || action === 'error') {
+      setConflictGhost(
+        ghosts,
+        event,
+        data,
+        action,
+        frame,
+        series,
+        tools,
+        candidates,
+        conflict,
+      );
+      continue;
+    }
+    if (statusError) continue;
+
+    if (action === 'mark_missing') {
+      setMissingGhost(ghosts, event, data, action, frame, series, tools, candidates);
+      continue;
+    }
+    if (action === 'save_draft' || action === 'save_drafts') {
+      // Partial batch saves keep successful drafts and report skipped
+      // vertices separately (e.g. manual draft conflicts). Mark only the
+      // skipped vertices as conflicts so saved drafts still render.
+      if (Array.isArray(data.skipped) && data.skipped.length > 0) {
+        for (const item of data.skipped) {
+          const skippedVertebra = text(item?.vertebra);
+          if (!skippedVertebra) continue;
+          const key = ghostKey(frame, skippedVertebra);
+          const existing = ghosts.get(key);
+          ghosts.set(key, {
+            frame,
+            series: series ?? existing?.series ?? null,
+            vertebra: skippedVertebra,
+            state: 'conflict',
+            transform: existing?.transform,
+            beforeTransform: null,
+            templateVersion: existing?.templateVersion ?? null,
+            templateSource: existing?.templateSource ?? null,
+            reason: text(item?.reason) ?? text(data.message),
+            label: conflictLabel('manual_draft'),
+            score: null,
+            seq: event.seq,
+            action,
+            tool: tools,
+          });
+        }
+      }
+      setDraftGhosts(ghosts, event, data, action, frame, series, tools, candidates);
+      continue;
+    }
+    if (CANDIDATE_ACTIONS.has(action)) {
+      setCandidateGhost(ghosts, event, data, action, frame, series, tools, candidates);
+      continue;
+    }
+    // select_template/observe_grid/observe_landmarks/read and unknown actions
+    // do not create or overwrite a ghost.
+  }
+
+  return Array.from(ghosts.values());
+}
+
+export function ghostsForFrame(
+  ghosts: readonly AgentGhost[],
+  frame: string | null | undefined,
+): AgentGhost[] {
+  if (!frame) return [];
+  return ghosts.filter((ghost) => ghost.frame === frame);
+}
+
+export function actionableEvents(events: readonly AgentToolEvent[]): AgentToolEvent[] {
+  return events.filter(
+    (event) => event.data != null || event.kind === 'tool',
+  );
+}
+
+export function latestActionEvent(
+  events: readonly AgentToolEvent[],
+): AgentToolEvent | null {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (event.data != null || event.kind === 'tool') return event;
+  }
+  return null;
+}
+
+export interface TransformSummaryInput {
+  cx: number;
+  cy: number;
+  lam: number;
+  phi_deg?: number;
+  angle_deg?: number;
+}
+
+function formatAngle(value: number): string {
+  const rounded = Number(value.toFixed(1));
+  return `${Object.is(rounded, -0) ? 0 : rounded}°`;
+}
+
+export function transformSummary(
+  transform: TransformSummaryInput | null | undefined,
+): string {
+  if (!transform) return '';
+  const cx = finiteNumber(transform.cx);
+  const cy = finiteNumber(transform.cy);
+  const lam = finiteNumber(transform.lam);
+  if (cx === null || cy === null || lam === null) return '';
+  const angle =
+    finiteNumber(transform.angle_deg) ??
+    finiteNumber(transform.phi_deg) ??
+    0;
+  return `(${Math.round(cx)},${Math.round(cy)}) ×${lam.toFixed(2)} ${formatAngle(angle)}`;
+}
+
+function describeDelta(data: AgentActionData): string {
+  const delta = data.delta;
+  if (!delta || typeof delta !== 'object') return '';
+  const parts: string[] = [];
+  const dx = finiteNumber(delta.dx);
+  if (dx !== null) parts.push(`dx${fmtSigned(dx, 0)}`);
+  const dy = finiteNumber(delta.dy);
+  if (dy !== null) parts.push(`dy${fmtSigned(dy, 0)}`);
+  const scale = finiteNumber(delta.scale_factor);
+  if (scale !== null) parts.push(`×${scale.toFixed(2)}`);
+  const rotate = finiteNumber(delta.rotate_deg);
+  if (rotate !== null) parts.push(`${fmtSigned(rotate, 0)}°`);
+  return parts.join(' ');
+}
+
+function describeCandidatesPlacement(
+  verb: string,
+  data: AgentActionData,
+  candidates: Partial<AgentActionCandidate>[],
+): string {
+  if (candidates.length === 0) return verb;
+  if (candidates.length === 1) {
+    const candidate = candidates[0];
+    const vertebra = candidateVertebra(candidate, data, 1);
+    const summary = transformSummary(candidate as TransformSummaryInput);
+    const parts = [verb];
+    if (vertebra) parts.push(vertebra);
+    if (summary) parts.push(summary);
+    return parts.join(' ');
+  }
+  const names = candidates
+    .map((candidate) => candidateVertebra(candidate, data, candidates.length))
+    .filter((name): name is string => Boolean(name));
+  const count = candidates.length;
+  if (names.length > 0) return `${verb} ${count} 个候选（${names.join('、')}）`;
+  return `${verb} ${count} 个候选`;
+}
+
+/** Short Chinese summary for a timeline step / canvas action. */
+export function describeAgentAction(event: AgentToolEvent | null | undefined): string {
+  if (!event) return '';
+  const data = event.data;
+  if (!data || typeof data !== 'object') {
+    return text(event.title) ?? text(event.name) ?? 'AI 操作';
+  }
+  const action = inferAction(event, data);
+  const candidates = asCandidates(data);
+  const vertebra = pickVertebra(data, candidates);
+  const fallback = text(event.title) ?? text(event.name) ?? 'AI 操作';
+
+  if (action === 'select_template') {
+    const version = finiteNumber(data.template_version);
+    const parts = ['选择模板'];
+    if (vertebra) parts.push(vertebra);
+    if (version !== null) parts.push(`v${Math.round(version)}`);
+    return parts.join(' ');
+  }
+  if (action === 'transform') {
+    const delta = describeDelta(data);
+    if (delta) {
+      return `${['调整', vertebra].filter(Boolean).join(' ')} ${delta}`;
+    }
+    const summary =
+      transformSummary(data.transform as TransformSummaryInput | null) ||
+      transformSummary(candidates[0] as TransformSummaryInput | undefined);
+    return `${['调整', vertebra].filter(Boolean).join(' ')}${summary ? ` ${summary}` : ''}`;
+  }
+  if (action === 'fit') {
+    const score =
+      finiteNumber(data.fit?.score) ??
+      finiteNumber(data.score) ??
+      finiteNumber((candidates[0] as Record<string, unknown> | undefined)?.score);
+    const head = ['拟合', vertebra].filter(Boolean).join(' ');
+    return score !== null ? `${head} (score ${score.toFixed(2)})` : head;
+  }
+  if (action === 'propose' || action === 'track') {
+    const placement = describeCandidatesPlacement('放置', data, candidates);
+    if (candidates.length > 0) return placement;
+    return action === 'track' ? '跟踪候选' : '生成候选';
+  }
+  if (action === 'observe_vertebra') {
+    if (candidates.length > 0) {
+      return describeCandidatesPlacement('放置', data, candidates);
+    }
+    return ['查看', vertebra].filter(Boolean).join(' ');
+  }
+  if (action === 'observe_frame') {
+    if (candidates.length === 1) {
+      return describeCandidatesPlacement('放置', data, candidates);
+    }
+    const frame = text(data.frame);
+    if (candidates.length > 1) {
+      return `观察帧 ${frame ?? ''}（${candidates.length} 个候选）`.trim();
+    }
+    return ['观察帧', frame].filter(Boolean).join(' ');
+  }
+  if (action === 'observe_grid') {
+    return ['观察网格', vertebra].filter(Boolean).join(' ');
+  }
+  if (action === 'observe_landmarks') {
+    return ['观察标志点', vertebra].filter(Boolean).join(' ');
+  }
+  if (action === 'save_draft' || action === 'save_drafts') {
+    const names: string[] = [];
+    for (const candidate of candidates) {
+      const name = candidateVertebra(candidate, data, candidates.length);
+      if (name && !names.includes(name)) names.push(name);
+    }
+    if (names.length === 0 && vertebra) names.push(vertebra);
+    return names.length > 0 ? `保存草稿 ${names.join('、')}` : '保存草稿';
+  }
+  if (action === 'mark_missing') {
+    const reason = text(data.reason) ?? text(data.note) ?? text(data.message);
+    const head = ['标记缺失', vertebra].filter(Boolean).join(' ');
+    return reason ? `${head}（${reason}）` : head;
+  }
+  if (action === 'error') {
+    const message = text(data.message) ?? text(data.reason);
+    if (data.conflict) return `AI 冲突：${message ?? data.conflict}`;
+    return message ? `AI 操作失败：${message}` : 'AI 操作失败';
+  }
+  if (action === 'read' || action === 'context') {
+    return text(data.message) ?? fallback;
+  }
+  if (data.conflict) {
+    return `AI 冲突：${text(data.message) ?? data.conflict}`;
+  }
+  const message = text(data.message);
+  if (message) return message;
+  return text(data.tool) ?? fallback;
+}

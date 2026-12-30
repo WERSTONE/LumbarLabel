@@ -35,6 +35,7 @@ use crate::models::{frame_status, FrameAnnotation, VERTEBRAE};
 use crate::paths::resolve_path;
 use crate::series::{self, Series};
 use crate::session::Session;
+use crate::template_fit::{fit_template, FitOptions};
 
 fn py_repr_string(value: &str) -> String {
     let has_single = value.contains('\'');
@@ -348,7 +349,14 @@ impl AgentToolbox {
             return;
         };
         for item in items {
-            let Some(map) = item.as_object() else {
+            let Some(map) = item
+                .as_object()
+                .and_then(|map| {
+                    map.get("candidate")
+                        .and_then(Value::as_object)
+                        .or(Some(map))
+                })
+            else {
                 continue;
             };
             let level = match map.get("vertebra") {
@@ -910,6 +918,69 @@ impl AgentToolbox {
         Ok((result, Vec::new()))
     }
 
+    fn tool_fit_template(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        let mut vertebra = arg_truthy_str(args, "vertebra", "");
+        if vertebra.is_empty() {
+            if let Some(value) = args
+                .get("candidate")
+                .and_then(|candidate| candidate.get("vertebra"))
+                .filter(|value| py_truthy(value))
+            {
+                vertebra = py_str(value);
+            }
+        }
+        if !VERTEBRAE.contains(&vertebra.as_str()) {
+            return Err(format!("unknown vertebra: {vertebra}"));
+        }
+        let candidate_owned = match args.get("candidate").filter(|value| value.is_object()) {
+            Some(value) => Some(value.clone()),
+            None => self.candidate_cache.get(&vertebra).cloned(),
+        };
+        let cx = arg_opt_f64(args, "cx")?;
+        let cy = arg_opt_f64(args, "cy")?;
+        let lam = arg_opt_f64(args, "lam")?;
+        let phi_deg = arg_opt_f64(args, "phi_deg")?;
+        let sign = arg_opt_i32(args, "sign")?;
+        let template_version = arg_opt_i32(args, "template_version")?;
+        let template_source = arg_opt_string(args, "template_source");
+        let defaults = FitOptions::default();
+        let options = FitOptions {
+            search_radius: arg_opt_f64(args, "search_radius")?
+                .unwrap_or(defaults.search_radius),
+            scale_range: arg_opt_f64(args, "scale_range")?.unwrap_or(defaults.scale_range),
+            angle_range_deg: arg_opt_f64(args, "angle_range_deg")?
+                .unwrap_or(defaults.angle_range_deg),
+            max_candidates: arg_opt_i64(args, "max_candidates")?
+                .map(|value| value.max(1) as usize)
+                .unwrap_or(defaults.max_candidates),
+            temporal_window: arg_opt_i64(args, "temporal_window")?
+                .unwrap_or(defaults.temporal_window),
+            denoise: arg_bool(args, "denoise", defaults.denoise),
+            invert: arg_opt_bool(args, "invert"),
+        };
+        let result = fit_template(
+            self.subject_name.as_str(),
+            &self.series_name,
+            &self.frame_name,
+            &vertebra,
+            candidate_owned.as_ref(),
+            cx,
+            cy,
+            lam,
+            phi_deg,
+            sign,
+            template_version,
+            template_source.as_deref(),
+            &options,
+            Some(self.data_root.as_path()),
+        )?;
+        self.remember_candidates(&result);
+        Ok((result, Vec::new()))
+    }
+
     fn tool_propose_chain_from_seed(
         &mut self,
         args: &Value,
@@ -1355,6 +1426,7 @@ impl AgentToolbox {
             "render_grid" => self.tool_render_grid(args),
             "render_landmarks" => self.tool_render_landmarks(args),
             "adjust_candidate" => self.tool_adjust_candidate(args),
+            "fit_template" => self.tool_fit_template(args),
             "propose_chain_from_seed" => self.tool_propose_chain_from_seed(args),
             "propose_chain_from_seeds" => self.tool_propose_chain_from_seeds(args),
             "track_from_previous" => self.tool_track_from_previous(args),
@@ -1534,7 +1606,7 @@ mod tests {
             make_job(&fixture, "annotate_vertebra", Some("L1"), None),
             None,
         );
-        assert_eq!(annotate.tool_schemas().len(), 13);
+        assert_eq!(annotate.tool_schemas().len(), 14);
         let repeat_annotate = make_toolbox(
             &fixture,
             make_job(&fixture, "annotate_vertebra", Some("L1"), Some("R2")),
@@ -1668,6 +1740,58 @@ mod tests {
     }
 
     #[test]
+    fn fit_template_tool_returns_candidate_and_caches_it_without_writing() {
+        let fixture = make_fixture();
+        let mut toolbox = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_vertebra", Some("L1"), None),
+            None,
+        );
+        let target = toolbox.write_target_path().unwrap();
+        let (result, images) = toolbox
+            .execute(
+                "fit_template",
+                &json!({
+                    "vertebra": "L1",
+                    "candidate": {
+                        "vertebra": "L1",
+                        "cx": 72, "cy": 52, "lam": 0.82, "phi_deg": 1.0,
+                        "template_version": 1
+                    },
+                    "search_radius": 8,
+                    "max_candidates": 3
+                }),
+            )
+            .unwrap();
+        assert!(images.is_empty());
+        assert_eq!(result["ok"], true);
+        assert_eq!(result["vertebra"], "L1");
+        assert_eq!(result["candidate"]["vertebra"], "L1");
+        assert_eq!(result["candidate"]["input_mode"], "fit");
+        assert!(result["candidate"]["cx"].as_f64().unwrap().is_finite());
+        assert!(result["candidates"].as_array().unwrap().len() >= 1);
+        assert!(result["candidates"].as_array().unwrap().len() <= 3);
+        assert!(result["score"].as_f64().unwrap() >= 0.0);
+        assert_eq!(result["initial"]["cx"], 72.0);
+        assert!(toolbox.candidate_cache.contains_key("L1"));
+        assert!(!target.exists(), "fit_template must not write annotations");
+        // The cached candidate can be rendered without re-sending it.
+        let (rendered, _) = toolbox
+            .execute(
+                "render_vertebra",
+                &json!({"vertebra": "L1", "show_existing": false}),
+            )
+            .unwrap();
+        assert_eq!(rendered["candidate"]["vertebra"], "L1");
+        let fit_cx = result["candidate"]["cx"].as_f64().unwrap();
+        let rendered_cx = rendered["candidate"]["cx"].as_f64().unwrap();
+        assert!(
+            (rendered_cx - fit_cx).abs() < 1.0,
+            "cached fit candidate should be used: fit={fit_cx} rendered={rendered_cx}"
+        );
+    }
+
+    #[test]
     fn render_argument_validation_matches_python_messages() {
         let fixture = make_fixture();
         let mut toolbox = make_toolbox(
@@ -1711,6 +1835,16 @@ mod tests {
                 .unwrap_err(),
             "candidate must be an object"
         );
+        assert_eq!(
+            toolbox
+                .execute("fit_template", &json!({"vertebra": "XX"}))
+                .unwrap_err(),
+            "unknown vertebra: XX"
+        );
+        let missing_initial = toolbox
+            .execute("fit_template", &json!({"vertebra": "L1"}))
+            .unwrap_err();
+        assert!(missing_initial.contains("provide candidate or explicit"), "{missing_initial}");
         assert_eq!(
             toolbox
                 .execute("propose_chain_from_seeds", &json!({"seeds": [{"vertebra":"L1"}]}))

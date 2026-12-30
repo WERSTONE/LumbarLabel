@@ -390,7 +390,7 @@ async fn dispatch_get(state: &ApiState, path: &str, query: &Query) -> ApiResult<
                 .and_then(|rest| rest.strip_suffix("/preview"))
             {
                 let id = decoded_path_segment(job_id);
-                return handlers_agent::agent_job_preview_response(state, &id)
+                return handlers_agent::agent_job_preview_response(state, &id, query)
                     .await
                     .map(HandlerOutcome::Binary);
             }
@@ -469,6 +469,20 @@ async fn dispatch_post(state: &ApiState, path: &str, body: &JsonBody) -> ApiResu
             {
                 let id = decoded_path_segment(job_id);
                 return json(handlers_agent::agent_job_retry_payload(state, &id).await);
+            }
+            if let Some(job_id) = path
+                .strip_prefix("/api/agent/jobs/")
+                .and_then(|rest| rest.strip_suffix("/pause"))
+            {
+                let id = decoded_path_segment(job_id);
+                return json(handlers_agent::agent_job_pause_payload(state, &id).await);
+            }
+            if let Some(job_id) = path
+                .strip_prefix("/api/agent/jobs/")
+                .and_then(|rest| rest.strip_suffix("/resume"))
+            {
+                let id = decoded_path_segment(job_id);
+                return json(handlers_agent::agent_job_resume_payload(state, &id).await);
             }
             unknown_api_endpoint(path)
         }

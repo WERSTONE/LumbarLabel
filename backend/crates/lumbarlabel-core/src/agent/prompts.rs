@@ -34,7 +34,8 @@ TEMPLATE SCALE AND MULTI-VARIANT SELECTION
 
 ANATOMY AND WORKFLOW
 - Contour encloses the vertebral BODY only, not discs or posterior elements. Anchor from S1 upward to avoid T12/L1 off-by-one errors. Adjacent bodies follow a smooth lumbar curve.
-- Inspect rendered images before saving. Do not leave phi_deg=0 for every level unless the target endplates truly align with each template; estimate each level's endplate tilt from the image and adjust phi_deg per level (typical ±30°). Typical loop: get_frame_context -> list_templates -> render_frame overview (grid) -> optional render_landmarks/render_grid for level or position checks -> render_vertebra with a candidate for uncertain levels -> adjust_candidate (small dx/dy/scale/rotate) -> re-render same vertebra -> save_draft/save_drafts when the contour matches cortex and endplates, else mark_missing if evidence is insufficient.
+- Inspect rendered images before saving. Do not leave phi_deg=0 for every level unless the target endplates truly align with each template; estimate each level's endplate tilt from the image and adjust phi_deg per level (typical ±30°). Typical loop: get_frame_context -> list_templates -> render_frame overview (grid) -> optional render_landmarks/render_grid for level or position checks -> rough candidate (from chain/track/visual estimate) -> fit_template to snap the template contour/endplate to image edges -> inspect score/alternatives and render_vertebra -> adjust_candidate (small dx/dy/scale/rotate) -> re-render same vertebra -> save_draft/save_drafts when the contour matches cortex and endplates, else mark_missing if evidence is insufficient.
+- fit_template is read-only and works best on vertebrae with visible cortex/endplate edges: it searches around the supplied rough candidate (search_radius/scale_range/angle_range_deg) and returns the fitted candidate, score, improvement and top alternatives. Use it instead of guessing precise cx/cy/lam/phi_deg by eye; still render and visually verify the fitted contour, and treat a low score or conflicting alternatives as a reason to zoom/focus_endplate or mark_missing (not as an automatic failure).
 - annotate_frame efficiency: avoid one full render+save cycle per level when possible. Start with a render_frame overview, place initial candidates using template scale hints, batch-save confident levels with save_drafts, and spend render_vertebra iterations only on uncertain/hard levels. Every required level from the task prompt must end up saved or marked missing. If the task lists required levels and some remain, keep working rather than returning a final summary early.
 - The runtime keeps only the latest rendered images in context; old renders are omitted automatically. Request fresh renders when you need visual evidence again instead of assuming an old image is still visible.
 - edge_score is a weak diagnostic, never an acceptance gate. If two rounds show no visible improvement, stop and reconsider level/template/visibility.
@@ -86,7 +87,7 @@ pub fn task_prompt(
         return format!(
             "Task: initialize drafts for frame {frame_label} ({scope}) by local tracking from neighboring annotated frames.\n\
 Only these pending levels may be written: {levels}. Steps: (1) call track_from_previous; \
-(2) render_frame(candidates=<returned candidates list, each item keeps its vertebra field>) once as an overview, and only call render_vertebra for a specific low_confidence/uncertain level; \
+(2) render_frame(candidates=<returned candidates list, each item keeps its vertebra field>) once as an overview, optionally fit_template on rough/uncertain candidates, and only call render_vertebra for a specific low_confidence/uncertain level; \
 (3) save every pending level: batch save trusted candidates with save_drafts (copy returned fields, do not invent extra fields), and use mark_missing for genuinely out-of-view/occluded/unclear levels (use candidate/bbox/quad/endplate_points or independent placement for untracked levels). \
 Never write other levels or confirmed records. The run ends automatically once all pending levels are saved/marked; no separate closing reply is required."
         );
@@ -99,7 +100,7 @@ Never write other levels or confirmed records. The run ends automatically once a
             .unwrap_or("target vertebra");
         return format!(
             "Task: annotate ONLY {target} on the current frame ({scope}).{blind}\n\
-Inspect the frame and template (respect template source_image_size and initial_lam_hint when source and frame resolutions differ), render candidates, refine with visual evidence, then save at most one draft for \
+Inspect the frame and template (respect template source_image_size and initial_lam_hint when source and frame resolutions differ), place a rough candidate, call fit_template to refine it against cortex/endplate edges, render and verify the fitted contour with visual evidence (adjust_candidate if needed), then save at most one draft for \
 {target} (or mark_missing with a reason if it is genuinely not annotatable). Do not write other levels. \
 The run ends automatically after a successful write; no separate closing reply is required unless blocked."
         );
@@ -113,7 +114,7 @@ The run ends automatically after a successful write; no separate closing reply i
         return format!(
             "Task: annotate the lumbar vertebrae on the current frame ({scope}).{blind}{required}\n\
 Efficient workflow: (1) get_frame_context and list_templates; (2) render_frame once with grid as an overview (use render_landmarks/render_grid only if level order or positions are unclear); \
-(3) place initial candidates using template source_image_size/initial_lam_hint and choose the matching template variant; verify with a candidates render; refine only uncertain levels with render_vertebra/adjust_candidate; \
+(3) place initial candidates using template source_image_size/initial_lam_hint and choose the matching template variant; call fit_template on rough candidates for visible vertebrae; verify with a candidates render; refine only uncertain levels with render_vertebra/adjust_candidate; \
 (4) batch-save confident levels with save_drafts and mark_missing for genuinely out-of-view/occluded/blurred levels. Do not touch confirmed records. \
 When every required level is saved or marked missing, the run ends automatically and summarizes results; no separate closing sentence is required."
         );
@@ -216,6 +217,7 @@ mod tests {
             "endplate_points",
             "edge_score is a weak diagnostic",
             "track_from_previous",
+            "fit_template",
             "FINAL RESPONSE",
         ] {
             assert!(SYSTEM_PROMPT.contains(needle), "missing {needle:?}");
@@ -231,6 +233,7 @@ mod tests {
             "Task: annotate ONLY L1 on the current frame (0001 / 高剂量X线 / R01.jpg).\n"
         ));
         assert!(prompt.contains("save at most one draft for L1"));
+        assert!(prompt.contains("fit_template"));
         assert!(prompt.contains("Do not write other levels."));
         assert!(prompt.contains("The run ends automatically after a successful write"));
         assert!(!prompt.contains("Scope: blind repeat"));
@@ -303,6 +306,7 @@ mod tests {
         assert!(prompt.contains("Only these pending levels may be written: L1、L2."));
         assert!(prompt.contains("(1) call track_from_previous;"));
         assert!(prompt.contains("(2) render_frame(candidates=<returned candidates list, each item keeps its vertebra field>)"));
+        assert!(prompt.contains("fit_template on rough/uncertain candidates"));
         assert!(prompt.contains("(3) save every pending level: batch save trusted candidates with save_drafts"));
         assert!(prompt.contains("use mark_missing for genuinely out-of-view/occluded/unclear levels"));
         assert!(prompt.contains("The run ends automatically once all pending levels are saved/marked"));

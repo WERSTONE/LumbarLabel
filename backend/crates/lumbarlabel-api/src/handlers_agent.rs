@@ -286,13 +286,43 @@ pub async fn agent_job_retry_payload(state: &ApiState, job_id: &str) -> ApiResul
 pub async fn agent_job_preview_response(
     state: &ApiState,
     job_id: &str,
+    query: &Query,
 ) -> ApiResult<BinaryResponse> {
-    match state.agent_manager.get_preview(job_id) {
+    let version = match query_int(query, "v", Some(0))?.or(query_int(query, "version", Some(0))?) {
+        Some(value) if value > 0 => Some(value as u64),
+        _ => None,
+    };
+    match state.agent_manager.get_preview_version(job_id, version) {
         Some(bytes) => Ok(BinaryResponse::new(bytes, "image/png")
             .with_header("Cache-Control", "no-store")),
         None => Err(ApiError::new(
             404,
             "agent preview not available",
+            match version {
+                Some(version) => format!("job id: {job_id}, version: {version}"),
+                None => format!("job id: {job_id}"),
+            },
+        )),
+    }
+}
+
+pub async fn agent_job_pause_payload(state: &ApiState, job_id: &str) -> ApiResult<Value> {
+    match state.agent_manager.pause_job(job_id) {
+        Some(job) => Ok(job),
+        None => Err(ApiError::new(
+            404,
+            "agent job not found",
+            format!("job id: {job_id}"),
+        )),
+    }
+}
+
+pub async fn agent_job_resume_payload(state: &ApiState, job_id: &str) -> ApiResult<Value> {
+    match state.agent_manager.resume_job(job_id) {
+        Some(job) => Ok(job),
+        None => Err(ApiError::new(
+            404,
+            "agent job not found",
             format!("job id: {job_id}"),
         )),
     }
@@ -633,12 +663,34 @@ mod tests {
         assert_eq!(retry_missing.message, "agent job not found");
         assert_eq!(retry_missing.detail, "job id: missing");
 
-        let preview_missing = agent_job_preview_response(&state, "missing")
+        let preview_missing =
+            agent_job_preview_response(&state, "missing", &Query::new())
             .await
             .unwrap_err();
         assert_eq!(preview_missing.status, 404);
         assert_eq!(preview_missing.message, "agent preview not available");
         assert_eq!(preview_missing.detail, "job id: missing");
+        let preview_version_missing = agent_job_preview_response(
+            &state,
+            "missing",
+            &query(&[("v", "2")]),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(preview_version_missing.status, 404);
+        assert_eq!(
+            preview_version_missing.detail,
+            "job id: missing, version: 2"
+        );
+        let pause_missing = agent_job_pause_payload(&state, "missing")
+            .await
+            .unwrap_err();
+        assert_eq!(pause_missing.status, 404);
+        assert_eq!(pause_missing.message, "agent job not found");
+        let resume_missing = agent_job_resume_payload(&state, "missing")
+            .await
+            .unwrap_err();
+        assert_eq!(resume_missing.status, 404);
 
         let missing_field = agent_job_create_payload(&state, &body(json!({})))
             .await
@@ -656,6 +708,7 @@ mod tests {
         )
         .await
         .unwrap();
+
 
         let missing_vertebra = agent_job_create_payload(
             &state,

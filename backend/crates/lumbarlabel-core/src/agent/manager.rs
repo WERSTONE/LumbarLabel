@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use super::actions::build_action_data;
 use super::config::{
     clamp_int, config_to_public, load_config_with_env, normalize_base_url,
     save_config_with_env, AgentConfig, EnvMap, ProviderError,
@@ -791,13 +792,33 @@ impl AgentManager {
     }
 
     pub fn get_preview(&self, job_id: &str) -> Option<Vec<u8>> {
+        self.get_preview_version(job_id, None)
+    }
+
+    pub fn get_preview_version(
+        &self,
+        job_id: &str,
+        version: Option<u64>,
+    ) -> Option<Vec<u8>> {
         let job = self.find_job(job_id)?;
-        job.preview_bytes()
+        job.preview_bytes_version(version)
     }
 
     pub fn cancel_job(&self, job_id: &str) -> Option<Value> {
         let job = self.find_job(job_id)?;
         let _ = job.cancel(now_secs());
+        Some(job.snapshot(0))
+    }
+
+    pub fn pause_job(&self, job_id: &str) -> Option<Value> {
+        let job = self.find_job(job_id)?;
+        let _ = job.pause();
+        Some(job.snapshot(0))
+    }
+
+    pub fn resume_job(&self, job_id: &str) -> Option<Value> {
+        let job = self.find_job(job_id)?;
+        let _ = job.resume();
         Some(job.snapshot(0))
     }
 
@@ -838,6 +859,20 @@ impl AgentManager {
         Ok(())
     }
 
+    async fn wait_while_paused(&self, job: &AgentJob) {
+        let mut announced = false;
+        while job.is_paused() && !job.cancel_requested() {
+            if !announced {
+                job.add_event_with("status", "已暂停", "", "等待继续或取消", "done");
+                announced = true;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        if announced && !job.cancel_requested() {
+            job.add_event_with("status", "继续运行", "", "", "done");
+        }
+    }
+
     async fn run_conversation(
         &self,
         provider: &dyn AgentProvider,
@@ -857,6 +892,7 @@ impl AgentManager {
         let steps = max_steps.max(2);
         let mut loop_exhausted = true;
         for step in 1..=steps {
+            self.wait_while_paused(job).await;
             if job.cancel_requested() {
                 return Ok(ConversationOutcome {
                     final_message,
@@ -884,6 +920,14 @@ impl AgentManager {
                 }
             };
             job.add_usage(&usage);
+            if job.cancel_requested() {
+                return Ok(ConversationOutcome {
+                    final_message,
+                    status: "cancelled",
+                    exhausted,
+                });
+            }
+            self.wait_while_paused(job).await;
             if job.cancel_requested() {
                 return Ok(ConversationOutcome {
                     final_message,
@@ -942,6 +986,7 @@ impl AgentManager {
                 break;
             }
             for call in &tool_calls {
+                self.wait_while_paused(job).await;
                 if job.cancel_requested() {
                     return Ok(ConversationOutcome {
                         final_message,
@@ -980,7 +1025,22 @@ impl AgentManager {
                     Some(Value::Object(map)) => Value::Object(map),
                     _ => {
                         let message = "invalid tool arguments JSON";
-                        job.update_event(event_seq, Some("error"), Some(message));
+                        let error_preview = None;
+                        let action_data = build_action_data(
+                            &name,
+                            &json!({}),
+                            None,
+                            Some(message),
+                            &toolbox.frame_name,
+                            &toolbox.series_name,
+                            error_preview,
+                        );
+                        job.update_event_with_data(
+                            event_seq,
+                            Some("error"),
+                            Some(message),
+                            Some(action_data),
+                        );
                         let raw_text = match &raw_args {
                             Value::String(text) => text.clone(),
                             other => other.to_string(),
@@ -1040,10 +1100,27 @@ impl AgentManager {
                 };
                 match execution {
                     Ok((result, images)) => {
-                        job.update_event(event_seq, Some("done"), None);
-                        if let Some(preview) = toolbox.take_latest_preview() {
+                        let preview_version = if let Some(preview) = toolbox.take_latest_preview() {
                             job.set_preview(Some(preview));
-                        }
+                            Some(job.preview_version())
+                        } else {
+                            None
+                        };
+                        let action_data = build_action_data(
+                            &name,
+                            &args,
+                            Some(&result),
+                            None,
+                            &toolbox.frame_name,
+                            &toolbox.series_name,
+                            preview_version,
+                        );
+                        job.update_event_with_data(
+                            event_seq,
+                            Some("done"),
+                            None,
+                            Some(action_data),
+                        );
                         let text_result = serialize_tool_result(&result);
                         messages.push(json!({
                             "role": "tool",
@@ -1076,7 +1153,21 @@ impl AgentManager {
                     }
                     Err(error_message) => {
                         let message = safe_error(&error_message, &[config.api_key.as_str()]);
-                        job.update_event(event_seq, Some("error"), Some(&message));
+                        let action_data = build_action_data(
+                            &name,
+                            &args,
+                            None,
+                            Some(&message),
+                            &toolbox.frame_name,
+                            &toolbox.series_name,
+                            None,
+                        );
+                        job.update_event_with_data(
+                            event_seq,
+                            Some("error"),
+                            Some(&message),
+                            Some(action_data),
+                        );
                         let lowered = message.to_lowercase();
                         if lowered.contains("confirmed") || message.contains("已确认") {
                             job.add_warning(&format!("已确认记录未覆盖：{message}"));
@@ -1211,6 +1302,7 @@ impl AgentManager {
                 let parent = bound_root.parent().map(|path| path.to_path_buf());
                 let per_frame_steps = track_steps_per_frame(&config);
                 for frame_name in frames {
+                    self.wait_while_paused(&job).await;
                     if job.cancel_requested() {
                         status = "cancelled".to_string();
                         error = Some("已取消".to_string());
@@ -3005,6 +3097,136 @@ mod tests {
             .unwrap()
             .iter()
             .any(|warning| warning.as_str().unwrap().contains("已保留")));
+    }
+
+    #[tokio::test]
+    async fn pause_holds_between_steps_and_resume_completes_with_action_data() {
+        let entered = Arc::new(Semaphore::new(0));
+        let release = Arc::new(Semaphore::new(0));
+        let provider = ScriptedProvider::gated(
+            vec![
+                tool_call(
+                    "r",
+                    "render_vertebra",
+                    json!({
+                        "vertebra": "L1",
+                        "candidate": {
+                            "cx": 70, "cy": 50, "lam": 0.8, "phi_deg": 0,
+                            "template_version": 1
+                        }
+                    }),
+                ),
+                tool_call("s", "save_draft", draft_args()),
+            ],
+            1,
+            entered.clone(),
+            release.clone(),
+        );
+        let env = fixture(provider.clone());
+        let job = start(
+            &env.manager,
+            json!({
+                "subject": "0001", "series": "高剂量X线", "frame": "R01.jpg",
+                "task": "annotate_vertebra", "vertebra": "L1"
+            }),
+        );
+        let id = job["id"].as_str().unwrap().to_string();
+        tokio::time::timeout(Duration::from_secs(2), entered.acquire())
+            .await
+            .unwrap()
+            .unwrap()
+            .forget();
+        let paused = env.manager.pause_job(&id).unwrap();
+        assert_eq!(paused["paused"], true);
+        assert_eq!(paused["status"], "running");
+        release.add_permits(1);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let mid = env.manager.get_job(&id, 0).unwrap();
+        assert_eq!(mid["status"], "running", "{mid}");
+        assert_eq!(mid["paused"], true);
+        assert!(
+            mid["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|event| event["kind"] != "tool"),
+            "no tool should run while paused: {mid}"
+        );
+        let resumed = env.manager.resume_job(&id).unwrap();
+        assert_eq!(resumed["paused"], false);
+        let done = wait_job(&env.manager, &id).await;
+        assert_eq!(done["status"], "completed", "{done}");
+        let tool_events: Vec<&Value> = done["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["kind"] == "tool")
+            .collect();
+        assert_eq!(tool_events.len(), 2);
+        assert_eq!(tool_events[0]["name"], "render_vertebra");
+        assert_eq!(tool_events[0]["data"]["action"], "observe_vertebra");
+        assert_eq!(tool_events[0]["data"]["transform"]["cx"], 70.0);
+        assert_eq!(tool_events[0]["data"]["preview_version"], 1);
+        assert_eq!(tool_events[1]["name"], "save_draft");
+        assert_eq!(tool_events[1]["data"]["action"], "save_draft");
+        assert_eq!(tool_events[1]["data"]["candidates"][0]["vertebra"], "L1");
+        assert!(env
+            .manager
+            .get_preview_version(&id, Some(1))
+            .unwrap()
+            .starts_with(b"\x89PNG"));
+        assert!(env.manager.get_preview_version(&id, Some(99)).is_none());
+    }
+
+    #[tokio::test]
+    async fn cancel_while_paused_finishes_cancelled_without_running_tools() {
+        let entered = Arc::new(Semaphore::new(0));
+        let release = Arc::new(Semaphore::new(0));
+        let provider = ScriptedProvider::gated(
+            vec![tool_call(
+                "r",
+                "render_vertebra",
+                json!({
+                    "vertebra": "L1",
+                    "candidate": {
+                        "cx": 70, "cy": 50, "lam": 0.8, "phi_deg": 0,
+                        "template_version": 1
+                    }
+                }),
+            )],
+            1,
+            entered.clone(),
+            release.clone(),
+        );
+        let env = fixture(provider);
+        let job = start(
+            &env.manager,
+            json!({
+                "subject": "0001", "series": "高剂量X线", "frame": "R01.jpg",
+                "task": "annotate_vertebra", "vertebra": "L1"
+            }),
+        );
+        let id = job["id"].as_str().unwrap().to_string();
+        tokio::time::timeout(Duration::from_secs(2), entered.acquire())
+            .await
+            .unwrap()
+            .unwrap()
+            .forget();
+        assert_eq!(env.manager.pause_job(&id).unwrap()["paused"], true);
+        release.add_permits(1);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(env.manager.get_job(&id, 0).unwrap()["paused"], true);
+        let cancelled = env.manager.cancel_job(&id).unwrap();
+        assert_eq!(cancelled["status"], "running");
+        assert_eq!(cancelled["cancel_requested"], true);
+        let done = wait_job(&env.manager, &id).await;
+        assert_eq!(done["status"], "cancelled", "{done}");
+        assert_eq!(done["paused"], false);
+        assert!(done["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|event| event["kind"] != "tool"));
     }
 
 }

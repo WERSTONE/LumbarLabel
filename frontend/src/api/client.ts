@@ -975,6 +975,20 @@ export function cancelAgentJob(jobId: string): Promise<AgentJobSnapshot> {
   );
 }
 
+export function pauseAgentJob(jobId: string): Promise<AgentJobSnapshot> {
+  return request<AgentJobSnapshot>(
+    `/agent/jobs/${encodeURIComponent(jobId)}/pause`,
+    jsonInit('POST', {}),
+  );
+}
+
+export function resumeAgentJob(jobId: string): Promise<AgentJobSnapshot> {
+  return request<AgentJobSnapshot>(
+    `/agent/jobs/${encodeURIComponent(jobId)}/resume`,
+    jsonInit('POST', {}),
+  );
+}
+
 export function retryAgentJob(jobId: string): Promise<AgentJobSnapshot> {
   return request<AgentJobSnapshot>(
     `/agent/jobs/${encodeURIComponent(jobId)}/retry`,

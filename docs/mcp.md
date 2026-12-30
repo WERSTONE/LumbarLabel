@@ -53,7 +53,7 @@ Tauri 资源会随安装包携带 `src-tauri/bin/lumbarlabel-mcp(.exe)`，无需
 
 `subject` 可传对象名（从 `LUMBARLABEL_DATA_ROOT` 解析）或根目录内的绝对路径；默认拒绝根目录外路径，确需访问可显式设置 `LUMBARLABEL_ALLOW_ANY_PATH=1`。
 
-## 工具列表（21 个）
+## 工具列表（22 个）
 
 | 工具 | 作用 |
 |---|---|
@@ -71,6 +71,7 @@ Tauri 资源会随安装包携带 `src-tauri/bin/lumbarlabel-mcp(.exe)`，无需
 | `render_vertebra` | 单椎体视觉工作台：模板预览 + 局部高倍裁剪 + 候选/质心/方向箭头/网格 + 当前参数；支持 `focus_endplate=True`；可选 `repeat` 隔离已有标注 |
 | `render_candidate_sweep` | 同一候选按角度/尺度偏移生成 contact sheet，用于生成/比较假设（非自动验收） |
 | `adjust_candidate` | 对标准候选做相对微调：`dx/dy/scale_factor/rotate_deg`，返回新候选与 deltas（不写盘） |
+| `fit_template` | 在粗糙候选附近按增强图边缘自动拟合模板轮廓/终板（`search_radius`/`scale_range`/`angle_range_deg`，可返回 top 备选候选与分数，不写盘）；低剂量可配合 `temporal_window`，拟合后仍需看图确认 |
 | `propose_chain_from_seed` | 从单个较可靠种子候选按模板 atlas 相对几何推导整链粗略初值（只读模板，盲标安全） |
 | `propose_chain_from_seeds` | 从 >=2 个种子拟合相似变换并线性外推角度趋势，生成整链初值（盲标安全） |
 | `track_from_previous` | 从最近前后已标注帧做局部相似变换跟踪，返回候选与置信度/守卫信息（不写盘）；`repeat` 模式下拒绝调用 |
@@ -110,7 +111,7 @@ Tauri 资源会随安装包携带 `src-tauri/bin/lumbarlabel-mcp(.exe)`，无需
 1. **当前帧与模板**：`get_annotation_guide()` → `get_frame_context()`（盲标/盲评场景传 `include_annotations=False`）→ `list_templates` / `render_template` / `render_template_atlas` 确认模板版本与来源。
 2. **先层级、后轮廓**：用 `render_frame(grid=True)` 看整帧增强图（低剂量默认 `temporal_window=8` 时域平均，可对比 `temporal_window=0`/3–5 与 `denoise`）；用 `render_landmarks` 画 S1/L5/L4/L3/L2/L1 候选中心校验顺序（S1→L5 相邻、五节完整、无 T12/L1 错位、中心沿弯曲链）。层级不清时不要保存精修轮廓。
 3. **给每节初值**：用 `bbox` / `quad` / `endplate_points` 或粗略标准参数；有可靠种子时用 `propose_chain_from_seed(s)` 生成粗链作参照；`render_grid` 可做粗到细网格定位。整帧用 `render_frame(candidates=..., auto_crop=True)`，局部用 `render_vertebra(..., zoom=3, grid_step=10–25)`；需要精修终板时用 `focus_endplate=True` 或 `endplate_points`。
-4. **逐轮观察→微调→重渲染**：依据最新图中具体可见差异，每轮做一次小幅 `adjust_candidate`（典型 dx/dy 几 px、scale 0.95–1.05、rotate 2–5°）或修正 bbox/quad/endplate_points，然后**必须重新 render 并看图**。`render_candidate_sweep` 只生成假设，`edge_score` 区分度弱，二者都不能单独作为自动验收。
+4. **逐轮观察→拟合/微调→重渲染**：对有可见皮质/终板边缘的椎体，先传粗略候选调用 `fit_template`（可比较 `candidates`/`alternatives` 与 score），再用 `render_vertebra` 检查拟合轮廓是否贴合；之后每轮可做小幅 `adjust_candidate`（典型 dx/dy 几 px、scale 0.95–1.05、rotate 2–5°）或修正 bbox/quad/endplate_points，然后**必须重新 render 并看图**。`render_candidate_sweep` 只生成假设，`edge_score` 区分度弱，二者都不能单独作为自动验收。
 5. **停止 / 保存 / 弃权**：连续两轮无可见改善应重查层级/模板/可见性；通过标准（轮廓贴合主体四周皮质、质心在主体内、相邻顺序/间距/曲率合理、终板方向合理、模板版本正确、看过最新图）后 `save_draft` / `save_drafts` 保存草稿（始终由人工在桌面端确认）。确实出视野/遮挡/模糊/终板不可见/模板失败时用 `mark_missing(reason=...)`；证据不足时报告 unsure/needs_review，不强行补齐 6 节。
 6. **跟踪模式**：`track_from_previous` 只作初值。读取 `trusted` / `low_confidence` / `untracked` / `warnings`；`untracked` 不能保存，`low_confidence`/`trusted=false` 必须视觉核对；即使 `trusted=true` 保存前也要 render 看图。
 

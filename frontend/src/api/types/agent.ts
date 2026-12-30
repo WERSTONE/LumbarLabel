@@ -36,14 +36,62 @@ export interface AgentTestResult {
   model_available?: boolean | null;
 }
 
+export interface AgentActionCandidate {
+  vertebra: string;
+  cx: number;
+  cy: number;
+  lam: number;
+  phi_deg: number;
+  angle_deg?: number;
+  sign?: number;
+  template_version?: number | null;
+  template_source?: string | null;
+  input_mode?: string | null;
+  score?: number | null;
+}
+
+export interface AgentActionData {
+  action?: string;
+  tool?: string;
+  frame?: string | null;
+  series?: string | null;
+  vertebra?: string | null;
+  before?: Partial<AgentActionCandidate> | null;
+  transform?: AgentActionCandidate | null;
+  candidates?: AgentActionCandidate[];
+  delta?: {
+    dx?: number;
+    dy?: number;
+    scale_factor?: number;
+    rotate_deg?: number;
+  } | null;
+  preview_version?: number | null;
+  reason?: string | null;
+  note?: string | null;
+  status?: string | null;
+  message?: string | null;
+  conflict?: string | null;
+  skipped?: Array<{ vertebra: string; reason: string }>;
+  fit?: {
+    score?: number;
+    initial_score?: number;
+    improvement?: number;
+    alternatives?: unknown[];
+    [k: string]: unknown;
+  } | null;
+  [key: string]: unknown;
+}
+
 export interface AgentToolEvent {
   seq: number;
+  updated_seq?: number;
   kind: string;
   name: string;
   title: string;
   detail: string;
   status: 'running' | 'done' | 'error' | string;
   time: number;
+  data?: AgentActionData | null;
 }
 
 export interface AgentFrameSummary {
@@ -94,6 +142,7 @@ export interface AgentJobResult {
   history_recorded: boolean;
   history_label: string | null;
   frames?: AgentFrameSummary[];
+  model_note?: string | null;
 }
 
 export interface AgentJobSnapshot {
@@ -114,6 +163,7 @@ export interface AgentJobSnapshot {
   max_steps: number;
   step_limit_reached?: boolean;
   cancel_requested: boolean;
+  paused?: boolean;
   progress: number;
   events: AgentToolEvent[];
   next_seq: number;

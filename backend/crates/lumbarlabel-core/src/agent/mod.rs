@@ -6,6 +6,7 @@
 //! manager, and tracking preview modules will be added in the next stage and
 //! re-exported here following Python ``agent/__init__.py``.
 
+pub mod actions;
 pub mod config;
 pub mod jobs;
 pub mod manager;
@@ -23,6 +24,7 @@ pub use config::{
     AgentConfig, EnvMap, ProviderError, DEFAULT_BASE_URL, DEFAULT_MAX_STEPS,
     DEFAULT_TIMEOUT_S, DEFAULT_TRACK_FRAMES, MAX_JOBS, MAX_TRACK_FRAMES,
 };
+pub use actions::build_action_data;
 pub use jobs::{now_secs, AgentEvent, AgentJob};
 pub use manager::{
     AgentManager, AgentManagerError, HistoryCallback, HistorySnapshot,

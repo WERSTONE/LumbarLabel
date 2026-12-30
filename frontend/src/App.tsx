@@ -35,6 +35,7 @@ import { Toolbar } from './components/Toolbar';
 import { WorkbenchEdgeHandle } from './components/WorkbenchEdgeHandle';
 import { frameDraftEntries, type DialogState } from './dialogs';
 import { dedupeAgentWarnings, effectiveAgentStatus } from './lib/agentRun';
+import { foldAgentGhosts, latestActionEvent } from './lib/agentProcess';
 import { preloadAgentPanel, scheduleIdlePreload } from './lib/dialogPreload';
 import { buildCommandActions } from './lib/commandActions';
 import { useAgent } from './hooks/useAgent';
@@ -68,6 +69,18 @@ function AgentPanelFallback() {
   );
 }
 
+const AGENT_SHOW_PROCESS_KEY = 'lumbarlabel.agent.showProcess';
+
+function readStoredFlag(key: string, fallback: boolean): boolean {
+  try {
+    const value = window.localStorage.getItem(key);
+    if (value === null) return fallback;
+    return value !== '0' && value !== 'false';
+  } catch {
+    return fallback;
+  }
+}
+
 export default function App() {
   const state = useAppState();
   const panels = useWorkbenchPanels();
@@ -96,6 +109,19 @@ export default function App() {
   const [zoom, setZoom] = useState(1);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [reviewTotal, setReviewTotal] = useState(0);
+  const [agentShowProcess, setAgentShowProcess] = useState(() =>
+    readStoredFlag(AGENT_SHOW_PROCESS_KEY, true),
+  );
+  const [agentFollow, setAgentFollow] = useState(false);
+  const [agentStepSeq, setAgentStepSeq] = useState<number | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(AGENT_SHOW_PROCESS_KEY, agentShowProcess ? '1' : '0');
+    } catch {
+      // Storage may be unavailable in private mode / tests.
+    }
+  }, [agentShowProcess]);
 
   useEffect(() => {
     if (state.phase !== 'ready') return;
@@ -154,6 +180,241 @@ export default function App() {
     repeat: state.activeRepeat,
     onJobFinished: handleAgentFinished,
   });
+  const agentRef = useRef(agent);
+  agentRef.current = agent;
+  const followJumpRef = useRef<string | null>(null);
+
+  const agentRunning = Boolean(
+    agent.job && (agent.job.status === 'queued' || agent.job.status === 'running'),
+  );
+
+  useEffect(() => {
+    setAgentStepSeq(null);
+  }, [agent.job?.id]);
+
+  const agentGhosts = useMemo(() => {
+    const job = agent.job;
+    const subject = state.subject;
+    const series = state.series;
+    const frame = state.frame;
+    if (!job || !subject || !series || !frame) return [];
+    if (job.subject !== subject) return [];
+    if ((job.repeat ?? null) !== (state.activeRepeat ?? null)) return [];
+    const folded = foldAgentGhosts(job.events, agentStepSeq);
+    const context = state.context;
+    const detail =
+      context &&
+      context.subject === subject &&
+      context.series === series &&
+      context.frame === frame
+        ? context.frame_detail
+        : null;
+    const replaying = agentStepSeq !== null;
+    return folded.filter((ghost) => {
+      if (ghost.frame !== frame) return false;
+      if (ghost.series != null && ghost.series !== series) return false;
+      if (replaying || !detail) return true;
+      if (ghost.state === 'draft') {
+        const measurement = detail.vertebrae?.[ghost.vertebra];
+        if (
+          measurement &&
+          (measurement.source ?? '').toLowerCase().startsWith('llm')
+        ) {
+          if (!ghost.transform) return false;
+          if (measurement.transform) {
+            const t = measurement.transform;
+            if (
+              Math.abs(t.cx - ghost.transform.cx) < 0.5 &&
+              Math.abs(t.cy - ghost.transform.cy) < 0.5 &&
+              Math.abs(t.lam - ghost.transform.lam) < 0.01 &&
+              Math.abs(t.phi_deg - ghost.transform.phi_deg) < 0.2
+            ) {
+              return false;
+            }
+          } else {
+            const [mx, my] = measurement.centroid;
+            if (
+              Math.abs(mx - ghost.transform.cx) < 0.5 &&
+              Math.abs(my - ghost.transform.cy) < 0.5
+            ) {
+              return false;
+            }
+          }
+        }
+      }
+      if (ghost.state === 'missing') {
+        const record = detail.missing?.[ghost.vertebra];
+        if (record && (record.source ?? '').toLowerCase().startsWith('llm')) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [
+    agent.job,
+    agentStepSeq,
+    state.subject,
+    state.series,
+    state.frame,
+    state.activeRepeat,
+    state.context,
+  ]);
+
+  useEffect(() => {
+    const job = agent.job;
+    if (!agentFollow || !agentRunning || !job) {
+      followJumpRef.current = null;
+      return;
+    }
+    const current = stateRef.current;
+    if (current.subject !== job.subject) return;
+    if ((current.activeRepeat ?? null) !== (job.repeat ?? null)) return;
+    if (current.candidate || current.templateDraft || current.busy) return;
+    const latest = latestActionEvent(job.events);
+    const data = latest?.data;
+    const latestFrame =
+      data && typeof data.frame === 'string' && data.frame.trim()
+        ? data.frame.trim()
+        : job.frame;
+    const latestSeries =
+      data && typeof data.series === 'string' && data.series.trim()
+        ? data.series.trim()
+        : job.series;
+    if (!latestFrame) return;
+    if (latestFrame === current.frame && latestSeries === current.series) {
+      followJumpRef.current = null;
+      return;
+    }
+    const key = `${job.id}:${latestSeries}:${latestFrame}`;
+    if (followJumpRef.current === key) return;
+    followJumpRef.current = key;
+    void current.jumpToAgentResult({
+      series: latestSeries,
+      frame: latestFrame,
+      repeat: job.repeat,
+      vertebra: null,
+    });
+  }, [
+    agentFollow,
+    agentRunning,
+    agent.job,
+    state.subject,
+    state.series,
+    state.frame,
+    state.activeRepeat,
+    state.candidate,
+    state.templateDraft,
+    state.busy,
+  ]);
+
+  const liveAgentJob = (() => {
+    const active = agent.activeJob;
+    if (
+      active &&
+      active.subject === state.subject &&
+      (active.status === 'queued' || active.status === 'running')
+    ) {
+      return active;
+    }
+    const job = agent.job;
+    if (
+      job &&
+      job.subject === state.subject &&
+      (job.status === 'queued' || job.status === 'running')
+    ) {
+      return job;
+    }
+    return null;
+  })();
+  const liveAgentLatest = liveAgentJob
+    ? latestActionEvent(liveAgentJob.events)
+    : null;
+  const liveAgentFrame = (() => {
+    const latestFrame = liveAgentLatest?.data?.frame;
+    if (typeof latestFrame === 'string' && latestFrame.trim()) {
+      return latestFrame.trim();
+    }
+    return liveAgentJob?.frame ?? null;
+  })();
+  const liveAgentSeries = (() => {
+    const latestSeries = liveAgentLatest?.data?.series;
+    if (typeof latestSeries === 'string' && latestSeries.trim()) {
+      return latestSeries.trim();
+    }
+    return liveAgentJob?.series ?? null;
+  })();
+  const agentPaused = Boolean(
+    agent.job?.paused || agent.activeJob?.paused,
+  );
+
+  const handleAgentViewFrame = useCallback(
+    (job: AgentJobSnapshot, targetFrame: string, targetSeries: string) => {
+      const current = stateRef.current;
+      if (current.subject !== job.subject) {
+        current.showToast('该任务属于其他对象，请先切换对象', 'info');
+        return;
+      }
+      if (current.candidate || current.templateDraft) {
+        current.showToast('请先完成或取消当前操作，再跳转', 'error');
+        return;
+      }
+      setInspectorTab('annotate');
+      void current.jumpToAgentResult({
+        series: targetSeries,
+        frame: targetFrame,
+        repeat: job.repeat,
+        vertebra: null,
+      });
+    },
+    [],
+  );
+
+  const handleAgentTakeover = useCallback(async () => {
+    const current = stateRef.current;
+    const snapshot = agentRef.current;
+    const targetJob = snapshot.activeJob ?? snapshot.job;
+    const editing = Boolean(current.candidate || current.templateDraft);
+    const wasBusy = Boolean(current.busy);
+    const cancelError = await snapshot.cancelJob();
+    if (cancelError) {
+      current.showToast(`接管失败：${cancelError}`, 'error');
+      return;
+    }
+    if (!targetJob || targetJob.subject !== current.subject) {
+      current.showToast('已接管，AI 已停止', 'info');
+      return;
+    }
+    if (editing || wasBusy) {
+      current.showToast(
+        editing
+          ? '已接管，AI 已停止；请先完成或取消当前编辑'
+          : '已接管，AI 已停止；请稍候',
+        'info',
+      );
+      return;
+    }
+    const folded = foldAgentGhosts(targetJob.events, null);
+    const sameFrame = folded.find((ghost) => ghost.frame === current.frame);
+    const picked =
+      sameFrame ??
+      folded.find((ghost) => Boolean(ghost.transform)) ??
+      folded[folded.length - 1];
+    const targetFrame = picked?.frame ?? targetJob.frame;
+    const targetSeries = picked?.series ?? targetJob.series;
+    const rawVertebra = picked?.vertebra ?? targetJob.vertebra ?? null;
+    const targetVertebra =
+      rawVertebra && VERTEBRAE.includes(rawVertebra as Vertebra)
+        ? (rawVertebra as Vertebra)
+        : null;
+    setInspectorTab('annotate');
+    current.showToast('已接管，AI 已停止', 'info');
+    void current.jumpToAgentResult({
+      series: targetSeries,
+      frame: targetFrame,
+      repeat: targetJob.repeat,
+      vertebra: targetVertebra,
+    });
+  }, []);
 
   const handleAgentJump = useCallback(
     (finished: AgentJobSnapshot, vertebra: Vertebra, frame?: string) => {
@@ -675,8 +936,6 @@ export default function App() {
   const workflowLocked = busy || candidateActive || templateActive;
   const canBatch = !workflowLocked && hasFrame && Boolean(state.context);
   const canCarry = !workflowLocked && hasFrame && Boolean(state.context);
-  const agentRunning =
-    agent.job?.status === 'queued' || agent.job?.status === 'running';
   const canUndoAgent = Boolean(
     agent.job &&
       agent.job.result.history_recorded &&
@@ -842,6 +1101,7 @@ export default function App() {
             imageMode={state.imageMode}
             candidate={state.candidate}
             templateDraft={templateDraft}
+            agentGhosts={agentGhosts}
             activeRepeat={state.activeRepeat}
             imageNonce={state.imageNonce}
             contextLoading={state.contextLoading}
@@ -862,6 +1122,58 @@ export default function App() {
             onDraftDeleteVertex={state.deleteDraftVertex}
             onDraftPickArcVertex={state.pickDraftArcVertex}
           />
+          {liveAgentJob ? (
+            <div
+              className="agent-live-bar"
+              role="status"
+              aria-live="polite"
+              aria-label="AI 正在处理"
+            >
+              <span
+                className={`agent-live-status${liveAgentJob.paused ? ' is-paused' : ''}`}
+              >
+                <span className="agent-live-dot" aria-hidden="true" />
+                <span className="agent-live-label">
+                  {liveAgentJob.cancel_requested
+                    ? 'AI 停止中'
+                    : liveAgentJob.paused
+                      ? 'AI 已暂停'
+                      : 'AI 正在处理'}
+                </span>
+              </span>
+              {liveAgentFrame ? (
+                <span className="agent-live-frame" title={liveAgentFrame}>
+                  {liveAgentFrame}
+                </span>
+              ) : null}
+              <span className="agent-live-actions">
+                {liveAgentFrame &&
+                (liveAgentFrame !== state.frame ||
+                  (liveAgentSeries != null && liveAgentSeries !== state.series)) ? (
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    onClick={() =>
+                      handleAgentViewFrame(
+                        liveAgentJob,
+                        liveAgentFrame,
+                        liveAgentSeries ?? liveAgentJob.series,
+                      )
+                    }
+                  >
+                    查看
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  onClick={() => void handleAgentTakeover()}
+                >
+                  接管
+                </button>
+              </span>
+            </div>
+          ) : null}
         </main>
 
         <WorkbenchEdgeHandle
@@ -918,7 +1230,10 @@ export default function App() {
             >
               AI 助手
               {agentRunning ? (
-                <span className="inspector-tab-dot is-running" aria-hidden="true" />
+                <span
+                  className={`inspector-tab-dot is-running${agentPaused ? ' is-paused' : ''}`}
+                  aria-hidden="true"
+                />
               ) : null}
             </button>
           </div>
@@ -1009,6 +1324,15 @@ export default function App() {
                 onOpenReviewQueue={() => {
                   if (stateRef.current.subject) setDialog({ type: 'reviewQueue' });
                 }}
+                showProcess={agentShowProcess}
+                onToggleShowProcess={setAgentShowProcess}
+                followAgent={agentFollow}
+                onToggleFollowAgent={setAgentFollow}
+                selectedStepSeq={agentStepSeq}
+                onSelectStepSeq={setAgentStepSeq}
+                onPause={() => void agent.pauseJob()}
+                onResume={() => void agent.resumeJob()}
+                onTakeover={() => void handleAgentTakeover()}
               />
             </Suspense>
           )}

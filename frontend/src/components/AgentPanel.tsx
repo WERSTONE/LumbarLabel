@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { buildAgentPreviewUrl, fetchTrackPreflight, safeErrorMessage } from '../api/client';
 import type {
   AgentConfig,
@@ -16,9 +16,12 @@ import { fmtSigned } from '../geometry';
 import {
   dedupeAgentWarnings,
   effectiveAgentStatus,
-  foldAgentEvents,
   isAgentRunning,
 } from '../lib/agentRun';
+import {
+  actionableEvents,
+  describeAgentAction,
+} from '../lib/agentProcess';
 import { MISSING_REASON_LABELS } from '../state';
 import { Dropdown } from './Dropdown';
 import { Icon } from './Icons';
@@ -51,6 +54,16 @@ interface AgentPanelProps {
   onClearJob: () => void;
   onRetryJob?: (job: AgentJobSnapshot) => void;
   onOpenReviewQueue?: () => void;
+  showProcess?: boolean;
+  onToggleShowProcess?: (next: boolean) => void;
+  followAgent?: boolean;
+  onToggleFollowAgent?: (next: boolean) => void;
+  selectedStepSeq?: number | null;
+  onSelectStepSeq?: (seq: number | null) => void;
+  paused?: boolean;
+  onPause?: () => void;
+  onResume?: () => void;
+  onTakeover?: () => void;
 }
 
 const TRACK_COUNT_OPTIONS = [
@@ -71,6 +84,357 @@ const STATUS_LABELS: Record<string, string> = {
 
 function isRunning(job: AgentJobSnapshot | null): boolean {
   return isAgentRunning(job);
+}
+
+function conflictLabel(conflict: string): string {
+  if (conflict === 'manual_draft') return '与人工草稿冲突';
+  if (conflict === 'confirmed') return '与已确认记录冲突';
+  if (conflict === 'duplicate') return '重复写入';
+  if (conflict === 'existing') return '记录已存在';
+  return `冲突：${conflict}`;
+}
+
+function AgentRunningControls({
+  paused,
+  cancelRequested,
+  onPause,
+  onResume,
+  onCancel,
+  onTakeover,
+  stopLabel = '停止',
+  stopBusyLabel = '停止中',
+  small = false,
+}: {
+  paused: boolean;
+  cancelRequested: boolean;
+  onPause?: () => void;
+  onResume?: () => void;
+  onCancel: () => void;
+  onTakeover?: () => void;
+  stopLabel?: string;
+  stopBusyLabel?: string;
+  small?: boolean;
+}) {
+  const sizeClass = small ? 'btn btn-xs' : 'btn agent-control-btn';
+  const stopClass = small ? 'btn btn-xs' : 'btn agent-run-btn';
+  const pauseAction = paused ? onResume : onPause;
+  return (
+    <span className={`agent-running-actions${small ? ' is-small' : ''}`}>
+      {pauseAction ? (
+        <button
+          type="button"
+          className={`${sizeClass}${small ? '' : ' agent-pause-btn'}`}
+          disabled={cancelRequested}
+          title={paused ? '继续 AI 任务' : '暂停 AI 任务'}
+          onClick={pauseAction}
+        >
+          {paused ? '继续' : '暂停'}
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className={stopClass}
+        disabled={cancelRequested}
+        onClick={onCancel}
+      >
+        {!small ? <Icon name="stop" size={12} /> : null}
+        {cancelRequested ? stopBusyLabel : stopLabel}
+      </button>
+      {onTakeover ? (
+        <button
+          type="button"
+          className={`${sizeClass}${small ? '' : ' agent-takeover-btn'}`}
+          onClick={onTakeover}
+        >
+          {!small ? <Icon name="target" size={12} /> : null}
+          接管
+        </button>
+      ) : null}
+    </span>
+  );
+}
+
+interface AgentProcessTimelineProps {
+  job: AgentJobSnapshot;
+  running: boolean;
+  showProcess: boolean;
+  onToggleShowProcess?: (next: boolean) => void;
+  followAgent: boolean;
+  onToggleFollowAgent?: (next: boolean) => void;
+  selectedStepSeq: number | null;
+  onSelectStepSeq?: (seq: number | null) => void;
+}
+
+function AgentProcessTimeline({
+  job,
+  running,
+  showProcess,
+  onToggleShowProcess,
+  followAgent,
+  onToggleFollowAgent,
+  selectedStepSeq,
+  onSelectStepSeq,
+}: AgentProcessTimelineProps) {
+  const listRef = useRef<HTMLOListElement>(null);
+  const actionable = actionableEvents(job.events);
+  const steps = actionable.length > 0 ? actionable : job.events;
+  const stepCount = steps.length;
+  const selectedIndex = (() => {
+    if (selectedStepSeq == null) return stepCount - 1;
+    const index = steps.findIndex((event) => event.seq === selectedStepSeq);
+    return index >= 0 ? index : stepCount - 1;
+  })();
+  const liveMode = selectedStepSeq == null;
+  const hasRunningEvent = steps.some((event) => event.status === 'running');
+
+  useEffect(() => {
+    if (!showProcess) return;
+    const list = listRef.current;
+    if (!list) return;
+    if (liveMode) {
+      if (running) list.scrollTop = list.scrollHeight;
+      return;
+    }
+    if (selectedStepSeq == null) return;
+    const target = list.querySelector<HTMLElement>(
+      `[data-step-seq="${selectedStepSeq}"]`,
+    );
+    if (target && typeof target.scrollIntoView === 'function') {
+      try {
+        target.scrollIntoView({ block: 'nearest' });
+      } catch {
+        // jsdom or older environments may not support options.
+      }
+    }
+  }, [
+    showProcess,
+    liveMode,
+    running,
+    selectedStepSeq,
+    stepCount,
+    job.id,
+    job.events,
+  ]);
+
+  const selectStep = (seq: number | null) => {
+    onSelectStepSeq?.(seq);
+  };
+  const goPrev = () => {
+    if (selectedIndex > 0) selectStep(steps[selectedIndex - 1].seq);
+  };
+  const goNext = () => {
+    if (selectedIndex >= 0 && selectedIndex < stepCount - 1) {
+      selectStep(steps[selectedIndex + 1].seq);
+    }
+  };
+  const prevDisabled = !onSelectStepSeq || selectedIndex <= 0;
+  const nextDisabled = !onSelectStepSeq || selectedIndex >= stepCount - 1;
+  const liveDisabled = !onSelectStepSeq || liveMode;
+
+  return (
+    <section className="agent-process" aria-label="AI 操作过程">
+      <div className="agent-process-head">
+        <span className="agent-process-title">操作过程</span>
+        <div className="agent-process-switches">
+          <label className="agent-process-toggle">
+            <input
+              type="checkbox"
+              checked={showProcess}
+              onChange={(event) => onToggleShowProcess?.(event.target.checked)}
+              disabled={!onToggleShowProcess}
+            />
+            <span>显示 AI 过程</span>
+          </label>
+          <label className="agent-process-toggle">
+            <input
+              type="checkbox"
+              checked={followAgent}
+              onChange={(event) => onToggleFollowAgent?.(event.target.checked)}
+              disabled={!onToggleFollowAgent}
+            />
+            <span>跟随 AI</span>
+          </label>
+        </div>
+      </div>
+      {showProcess ? (
+        <>
+          <div className="agent-process-toolbar">
+            <div className="agent-process-playback" role="group" aria-label="步骤回放">
+              <button
+                type="button"
+                className="btn btn-xs"
+                onClick={goPrev}
+                disabled={prevDisabled}
+                title="上一步"
+              >
+                上一步
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs"
+                onClick={goNext}
+                disabled={nextDisabled}
+                title="下一步"
+              >
+                下一步
+              </button>
+              <button
+                type="button"
+                className={`btn btn-xs${liveMode ? ' is-active' : ''}`}
+                onClick={() => selectStep(null)}
+                disabled={liveDisabled}
+                aria-pressed={liveMode}
+                title="回到实时最新"
+              >
+                实时
+              </button>
+            </div>
+            <span className="agent-process-hint">
+              {liveMode
+                ? running
+                  ? '实时跟随最新步骤'
+                  : '显示最终状态'
+                : `回放第 ${selectedIndex + 1}/${stepCount} 步`}
+            </span>
+          </div>
+          <ol
+            className="agent-steps agent-process-list"
+            ref={listRef}
+            aria-label="AI 操作步骤"
+          >
+            {steps.map((event, index) => {
+              const data = event.data;
+              const title = describeAgentAction(event) || event.title;
+              const detailParts: string[] = [];
+              if (event.detail && event.detail !== title) {
+                detailParts.push(event.detail);
+              }
+              const reason =
+                typeof data?.reason === 'string' && data.reason.trim()
+                  ? data.reason.trim()
+                  : null;
+              const message =
+                typeof data?.message === 'string' && data.message.trim()
+                  ? data.message.trim()
+                  : null;
+              if (
+                reason &&
+                !title.includes(reason) &&
+                !detailParts.some((part) => part.includes(reason))
+              ) {
+                detailParts.push(reason);
+              }
+              if (
+                message &&
+                !title.includes(message) &&
+                !detailParts.some((part) => part.includes(message))
+              ) {
+                detailParts.push(message);
+              }
+              const skippedCount = Array.isArray(data?.skipped)
+                ? data.skipped.length
+                : 0;
+              if (skippedCount > 0) detailParts.push(`跳过 ${skippedCount} 项`);
+              const detail = detailParts
+                .filter(
+                  (part, partIndex, list) =>
+                    Boolean(part) && list.indexOf(part) === partIndex,
+                )
+                .join(' · ');
+              const conflict =
+                typeof data?.conflict === 'string' && data.conflict.trim()
+                  ? data.conflict.trim()
+                  : null;
+              const hasSkipped = skippedCount > 0;
+              const isError =
+                event.status === 'error' ||
+                data?.status === 'error' ||
+                Boolean(conflict);
+              const isConflictRow = Boolean(conflict) || hasSkipped;
+              const isSelected = liveMode
+                ? index === stepCount - 1
+                : event.seq === selectedStepSeq;
+              const previewVersion =
+                typeof data?.preview_version === 'number' &&
+                Number.isFinite(data.preview_version)
+                  ? data.preview_version
+                  : null;
+              const toolLabel =
+                event.name && event.name !== title ? event.name : '';
+              return (
+                <li
+                  key={`${event.seq}-${index}`}
+                  data-step-seq={event.seq}
+                  className={`agent-step-row agent-process-step is-${event.status}${
+                    isError ? ' is-error' : ''
+                  }${isConflictRow ? ' is-conflict' : ''}${
+                    isSelected ? ' is-active' : ''
+                  }`}
+                >
+                  <button
+                    type="button"
+                    className={`agent-process-step-btn${isSelected ? ' is-active' : ''}`}
+                    onClick={() => selectStep(event.seq)}
+                    aria-current={isSelected ? 'step' : undefined}
+                    title={`选择步骤：${title}`}
+                  >
+                    <span className="agent-step-icon" aria-hidden="true">
+                      {event.status === 'running' ? (
+                        <span className="spinner spinner-sm" />
+                      ) : isError ? (
+                        <Icon name="alert" size={12} />
+                      ) : (
+                        <Icon name="check" size={12} />
+                      )}
+                    </span>
+                    <span className="agent-process-body">
+                      <span className="agent-process-title-row">
+                        <span className="agent-step-title" title={title}>
+                          {title}
+                        </span>
+                        {toolLabel ? (
+                          <span className="agent-process-tool" title={event.name}>
+                            {toolLabel}
+                          </span>
+                        ) : null}
+                      </span>
+                      {detail ? (
+                        <span className="agent-step-detail" title={detail}>
+                          {detail}
+                        </span>
+                      ) : null}
+                      {conflict ? (
+                        <span className="agent-process-conflict">
+                          {conflictLabel(conflict)}
+                        </span>
+                      ) : null}
+                    </span>
+                    {previewVersion !== null ? (
+                      <img
+                        className="agent-process-thumb"
+                        src={buildAgentPreviewUrl(job.id, previewVersion)}
+                        alt={`步骤 ${event.seq} 预览`}
+                        loading="lazy"
+                        decoding="async"
+                      />
+                    ) : null}
+                  </button>
+                </li>
+              );
+            })}
+            {running && !hasRunningEvent ? (
+              <li className="agent-step-row agent-process-step is-running is-static">
+                <span className="agent-step-icon" aria-hidden="true">
+                  <span className="spinner spinner-sm" />
+                </span>
+                <span className="agent-step-title">分析中</span>
+              </li>
+            ) : null}
+          </ol>
+        </>
+      ) : null}
+    </section>
+  );
 }
 
 function taskShortLabel(job: AgentJobSnapshot): string {
@@ -140,6 +504,13 @@ function JobView({
   onUndoJob,
   onRetryJob,
   onOpenReviewQueue,
+  showProcess,
+  onToggleShowProcess,
+  followAgent,
+  onToggleFollowAgent,
+  selectedStepSeq,
+  onSelectStepSeq,
+  paused,
 }: {
   job: AgentJobSnapshot;
   currentSubject: string | null;
@@ -150,16 +521,25 @@ function JobView({
   onUndoJob: () => void;
   onRetryJob?: (job: AgentJobSnapshot) => void;
   onOpenReviewQueue?: () => void;
+  showProcess?: boolean;
+  onToggleShowProcess?: (next: boolean) => void;
+  followAgent?: boolean;
+  onToggleFollowAgent?: (next: boolean) => void;
+  selectedStepSeq?: number | null;
+  onSelectStepSeq?: (seq: number | null) => void;
+  paused?: boolean;
 }) {
   const running = isRunning(job);
   const status = effectiveAgentStatus(job);
-  const runningEvent = job.events.some((event) => event.status === 'running');
+  const jobPaused = Boolean(paused ?? job.paused);
+  const showProcessTimeline = showProcess !== false;
+  const follow = followAgent === true;
+  const stepSeq = selectedStepSeq ?? null;
   const result = job.result;
   const warnings = dedupeAgentWarnings(result.warnings);
   const counts = result.drafts.length + result.missing.length;
   const isTrack = job.task === 'track_frames';
   const trackGroups = isTrack ? groupTrackResults(job) : [];
-  const foldedEvents = foldAgentEvents(job.events);
   const showMessage =
     job.task === 'review' || (!counts && Boolean(result.message));
   const terminal = !running;
@@ -231,9 +611,13 @@ function JobView({
   return (
     <section className="agent-job" aria-label="AI 助手运行">
       <div className="agent-job-head">
-        <span className={`agent-status is-${status}`}>
+        <span className={`agent-status is-${status}${running && jobPaused ? ' is-paused' : ''}`}>
           <span className="agent-status-dot" aria-hidden="true" />
-          {job.cancel_requested && running ? '停止中…' : STATUS_LABELS[status] ?? status}
+          {job.cancel_requested && running
+            ? '停止中…'
+            : running && jobPaused
+              ? '已暂停'
+              : STATUS_LABELS[status] ?? status}
         </span>
         <span className="agent-job-head-right">
           {job.repeat ? (
@@ -257,42 +641,17 @@ function JobView({
         </span>
       </div>
 
-      {job.events.length > 0 || running ? (
-        <ol className="agent-steps" aria-live="polite">
-          {foldedEvents.map(({ event, count }) => (
-            <li
-              key={event.seq}
-              className={`agent-step-row is-${event.status}`}
-            >
-              <span className="agent-step-icon" aria-hidden="true">
-                {event.status === 'running' ? (
-                  <span className="spinner spinner-sm" />
-                ) : event.status === 'error' ? (
-                  <Icon name="alert" size={12} />
-                ) : (
-                  <Icon name="check" size={12} />
-                )}
-              </span>
-              <span className="agent-step-title" title={event.title}>
-                {event.title}
-                {count > 1 ? <span className="agent-step-count-fold"> ×{count}</span> : null}
-              </span>
-              {event.detail ? (
-                <span className="agent-step-detail" title={event.detail}>
-                  {event.detail}
-                </span>
-              ) : null}
-            </li>
-          ))}
-          {running && !runningEvent ? (
-            <li className="agent-step-row is-running">
-              <span className="agent-step-icon" aria-hidden="true">
-                <span className="spinner spinner-sm" />
-              </span>
-              <span className="agent-step-title">分析中</span>
-            </li>
-          ) : null}
-        </ol>
+      {job.events.length > 0 ? (
+        <AgentProcessTimeline
+          job={job}
+          running={running}
+          showProcess={showProcessTimeline}
+          onToggleShowProcess={onToggleShowProcess}
+          followAgent={follow}
+          onToggleFollowAgent={onToggleFollowAgent}
+          selectedStepSeq={stepSeq}
+          onSelectStepSeq={onSelectStepSeq}
+        />
       ) : null}
 
       {job.has_preview ? (
@@ -315,6 +674,10 @@ function JobView({
 
       {showMessage && result.message ? (
         <div className="agent-message">{result.message}</div>
+      ) : null}
+
+      {result.model_note ? (
+        <div className="agent-model-note">{result.model_note}</div>
       ) : null}
 
       {terminal && counts > 0 ? (
@@ -452,6 +815,16 @@ export function AgentPanel({
   onClearJob,
   onRetryJob,
   onOpenReviewQueue,
+  showProcess = true,
+  onToggleShowProcess,
+  followAgent = false,
+  onToggleFollowAgent,
+  selectedStepSeq = null,
+  onSelectStepSeq,
+  paused,
+  onPause,
+  onResume,
+  onTakeover,
 }: AgentPanelProps) {
   const [task, setTask] = useState<AgentTask>('annotate_vertebra');
   const [trackCount, setTrackCount] = useState('3');
@@ -475,9 +848,10 @@ export function AgentPanel({
   );
   const foreignActive = activeRunning && !activeSameScope ? activeJob : null;
   const running = isRunning(job) || (activeRunning && activeSameScope);
-  const activeCancelRequested = Boolean(
-    (activeSameScope ? activeJob : job)?.cancel_requested,
-  );
+  const controlJob = activeSameScope && activeJob ? activeJob : job;
+  const activeCancelRequested = Boolean(controlJob?.cancel_requested);
+  const activePaused = Boolean(paused ?? controlJob?.paused);
+  const foreignPaused = Boolean(paused ?? foreignActive?.paused);
   const trackActive = task === 'track_frames' && !repeat;
   const currentIndex = frame
     ? frames.findIndex((item) => item.name === frame || item.stem === frame)
@@ -629,6 +1003,27 @@ export function AgentPanel({
     });
   };
 
+  const foreignBanner = foreignActive ? (
+    <div className="dialog-scope-banner agent-foreign-job">
+      <span>
+        其他范围任务运行中：{foreignActive.subject} · {foreignActive.frame}
+        {foreignActive.repeat ? ` · 盲标 ${foreignActive.repeat}` : ''}
+        {foreignPaused ? ' · 已暂停' : ''}
+      </span>
+      <AgentRunningControls
+        small
+        paused={foreignPaused}
+        cancelRequested={Boolean(foreignActive.cancel_requested)}
+        onPause={onPause}
+        onResume={onResume}
+        onCancel={onCancel}
+        onTakeover={onTakeover}
+        stopLabel="停止"
+        stopBusyLabel="停止中"
+      />
+    </div>
+  ) : null;
+
   if (!configured) {
     const showActive = Boolean(job || foreignActive || running);
     return (
@@ -668,32 +1063,18 @@ export function AgentPanel({
           </div>
           {showActive ? (
             <div className="agent-controls">
-              {foreignActive ? (
-                <div className="dialog-scope-banner agent-foreign-job">
-                  <span>
-                    其他范围任务运行中：{foreignActive.subject} · {foreignActive.frame}
-                    {foreignActive.repeat ? ` · 盲标 ${foreignActive.repeat}` : ''}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-xs"
-                    disabled={Boolean(foreignActive.cancel_requested)}
-                    onClick={onCancel}
-                  >
-                    <Icon name="stop" size={12} />
-                    {foreignActive.cancel_requested ? '停止中' : '停止'}
-                  </button>
-                </div>
-              ) : running ? (
-                <button
-                  type="button"
-                  className="btn agent-run-btn"
-                  disabled={activeCancelRequested}
-                  onClick={onCancel}
-                >
-                  <Icon name="stop" size={12} />
-                  {activeCancelRequested ? '停止中' : '停止任务'}
-                </button>
+              {foreignBanner}
+              {foreignActive ? null : running ? (
+                <AgentRunningControls
+                  paused={activePaused}
+                  cancelRequested={activeCancelRequested}
+                  onPause={onPause}
+                  onResume={onResume}
+                  onCancel={onCancel}
+                  onTakeover={onTakeover}
+                  stopLabel="停止任务"
+                  stopBusyLabel="停止中"
+                />
               ) : null}
             </div>
           ) : null}
@@ -708,6 +1089,13 @@ export function AgentPanel({
               onUndoJob={onUndoJob}
               onRetryJob={onRetryJob}
               onOpenReviewQueue={onOpenReviewQueue}
+              showProcess={showProcess}
+              onToggleShowProcess={onToggleShowProcess}
+              followAgent={followAgent}
+              onToggleFollowAgent={onToggleFollowAgent}
+              selectedStepSeq={selectedStepSeq}
+              onSelectStepSeq={onSelectStepSeq}
+              paused={paused ?? job.paused}
             />
           ) : null}
         </div>
@@ -732,23 +1120,7 @@ export function AgentPanel({
         </div>
 
         <div className="agent-controls">
-          {foreignActive ? (
-            <div className="dialog-scope-banner agent-foreign-job">
-              <span>
-                其他范围任务运行中：{foreignActive.subject} · {foreignActive.frame}
-                {foreignActive.repeat ? ` · 盲标 ${foreignActive.repeat}` : ''}
-              </span>
-              <button
-                type="button"
-                className="btn btn-xs"
-                disabled={Boolean(foreignActive.cancel_requested)}
-                onClick={onCancel}
-              >
-                <Icon name="stop" size={12} />
-                {foreignActive.cancel_requested ? '停止中' : '停止'}
-              </button>
-            </div>
-          ) : null}
+          {foreignBanner}
           <Dropdown
             value={task}
             options={taskOptions}
@@ -762,15 +1134,16 @@ export function AgentPanel({
             disabled={running || starting}
           />
           {running ? (
-            <button
-              type="button"
-              className="btn agent-run-btn"
-              disabled={Boolean(job?.cancel_requested) || activeCancelRequested}
-              onClick={onCancel}
-            >
-              <Icon name="stop" size={12} />
-              {job?.cancel_requested ? '停止中' : '停止'}
-            </button>
+            <AgentRunningControls
+              paused={activePaused}
+              cancelRequested={activeCancelRequested}
+              onPause={onPause}
+              onResume={onResume}
+              onCancel={onCancel}
+              onTakeover={onTakeover}
+              stopLabel="停止"
+              stopBusyLabel="停止中"
+            />
           ) : (
             <button
               type="button"
@@ -858,6 +1231,13 @@ export function AgentPanel({
             onUndoJob={onUndoJob}
             onRetryJob={onRetryJob}
             onOpenReviewQueue={onOpenReviewQueue}
+            showProcess={showProcess}
+            onToggleShowProcess={onToggleShowProcess}
+            followAgent={followAgent}
+            onToggleFollowAgent={onToggleFollowAgent}
+            selectedStepSeq={selectedStepSeq}
+            onSelectStepSeq={onSelectStepSeq}
+            paused={paused ?? job.paused}
           />
         ) : (
           <div className="agent-idle">
@@ -890,7 +1270,9 @@ export function AgentPanel({
                     </span>
                   ) : null}
                   <span className="agent-recent-status">
-                    {STATUS_LABELS[itemStatus] ?? itemStatus}
+                    {itemStatus === 'running' && item.paused
+                      ? '已暂停'
+                      : STATUS_LABELS[itemStatus] ?? itemStatus}
                   </span>
                 </button>
               );

@@ -183,11 +183,11 @@ fn initialize_ping_and_notifications_protocol() {
 }
 
 #[test]
-fn tools_list_exposes_all_21_tools_and_expected_schemas() {
+fn tools_list_exposes_all_22_tools_and_expected_schemas() {
     let server = Server::new(None);
     let response = rpc(&server, "tools/list", json!({}));
     let tools = response["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 21);
+    assert_eq!(tools.len(), 22);
     let names: Vec<&str> = tools
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
@@ -202,6 +202,7 @@ fn tools_list_exposes_all_21_tools_and_expected_schemas() {
             "get_annotation_guide",
             "propose_chain_from_seed",
             "adjust_candidate",
+            "fit_template",
             "get_frame_context",
             "render_template",
             "propose_chain_from_seeds",
@@ -218,7 +219,7 @@ fn tools_list_exposes_all_21_tools_and_expected_schemas() {
             "get_qc_issues",
         ]
     );
-    assert_eq!(tool_definitions().len(), 21);
+    assert_eq!(tool_definitions().len(), 22);
 
     let save_draft = find_tool(tools, "save_draft");
     let props = &save_draft["inputSchema"]["properties"];
@@ -313,6 +314,15 @@ fn tools_list_exposes_all_21_tools_and_expected_schemas() {
     assert_eq!(adjust["inputSchema"]["properties"]["dx"]["default"], json!(0.0));
     assert_eq!(adjust["inputSchema"]["properties"]["scale_factor"]["default"], json!(1.0));
     assert_eq!(adjust["inputSchema"]["required"], json!(["candidate"]));
+    let fit = find_tool(tools, "fit_template");
+    assert_eq!(
+        fit["inputSchema"]["required"],
+        json!(["subject", "series", "frame", "vertebra"])
+    );
+    assert_eq!(fit["inputSchema"]["properties"]["search_radius"]["default"], json!(24.0));
+    assert_eq!(fit["inputSchema"]["properties"]["scale_range"]["default"], json!(0.12));
+    assert_eq!(fit["inputSchema"]["properties"]["angle_range_deg"]["default"], json!(10.0));
+    assert_eq!(fit["inputSchema"]["properties"]["max_candidates"]["default"], json!(3));
     let mm = find_tool(tools, "mark_missing");
     assert_eq!(mm["inputSchema"]["properties"]["reason"]["default"], json!("occluded"));
     assert_eq!(mm["inputSchema"]["properties"]["note"]["default"], json!(""));
@@ -654,6 +664,31 @@ fn stdio_protocol_end_to_end_tools_and_safety() {
     assert_eq!(adjusted["cy"], json!(57.0));
     assert_eq!(adjusted["phi_deg"], json!(5.0));
     assert_eq!(adjusted["template_version"], json!(1));
+
+    // fit_template aligns a rough candidate and returns top alternatives.
+    let fitted = tool_text_json(
+        &server,
+        "fit_template",
+        json!({
+            "subject": "S01",
+            "series": "低剂量X线序列",
+            "frame": "f0003.jpg",
+            "vertebra": "L3",
+            "candidate": {
+                "vertebra": "L3", "cx": 80, "cy": 60, "lam": 0.5, "phi_deg": 0,
+                "sign": -1, "template_version": 1
+            },
+            "search_radius": 6,
+            "max_candidates": 2,
+            "temporal_window": 0
+        }),
+    );
+    assert_eq!(fitted["ok"], json!(true));
+    assert_eq!(fitted["candidate"]["vertebra"], json!("L3"));
+    assert_eq!(fitted["candidate"]["input_mode"], json!("fit"));
+    assert!(fitted["score"].as_f64().is_some());
+    assert!(fitted["candidates"].as_array().unwrap().len() >= 1);
+    assert!(fitted["candidates"].as_array().unwrap().len() <= 2);
 
     // track_from_previous rejects repeat scope.
     assert_tool_error_contains(
