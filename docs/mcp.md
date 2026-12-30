@@ -8,26 +8,32 @@
 
 在桌面应用“设置 → MCP 服务”中点击“配置向导”，选择 Claude Desktop / Cursor / VS Code / 通用 JSON：
 
-- 可直接复制或下载对应客户端的 JSON 配置；仅写入 `LUMBARLABEL_DATA_ROOT`、可选 `LUMBARLABEL_CONFIG_DIR` 及开发模式 `PYTHONPATH`，不包含任何 API Key 或 token。客户端重启/重新加载后生效。
-- 若找到与 API sidecar 同目录的打包程序 `lumbarlabel-mcp(.exe)`，向导会使用该打包命令；否则生成开发环境 Python 命令（优先项目 `.venv` 的 Python，`-m lumbarlabel.mcp_server`）。
+- 可直接复制或下载对应客户端的 JSON 配置；仅写入 `LUMBARLABEL_DATA_ROOT` 与可选 `LUMBARLABEL_CONFIG_DIR`，不包含任何 API Key 或 token。客户端重启/重新加载后生效。
+- MCP server 为 Rust 独立二进制 `lumbarlabel-mcp(.exe)`，源码位于 `rust/crates/lumbarlabel-mcp`。桌面安装包会携带与 API sidecar 同目录的该程序；从仓库直接运行 debug API 时，也会识别同目录的 `rust/target/debug/lumbarlabel-mcp(.exe)`。若找不到该二进制，请先用 Cargo 构建（见下），或使用 `LUMBARLABEL_MCP_COMMAND`。
 - 可用环境变量 `LUMBARLABEL_MCP_COMMAND` 显式指定自定义 MCP 启动命令。
 
 ### 开发模式手动启动
 
 ```powershell
-uv sync --dev
+cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-mcp
 $env:LUMBARLABEL_DATA_ROOT = "D:\path\to\data"
-uv run python -m lumbarlabel.mcp_server
+.\rust\target\debug\lumbarlabel-mcp.exe --stdio --data-root $env:LUMBARLABEL_DATA_ROOT
 ```
 
-`mcp` 已包含在 dev 依赖组；不安装 dev 工具（pytest / PyInstaller）时可运行 `uv sync --extra mcp`。打包独立 MCP server：
+MCP 二进制支持 `--stdio` 与 `--data-root <PATH>`，并识别 `LUMBARLABEL_DATA_ROOT` / `LUMBARLABEL_CONFIG_DIR` 环境变量。也可以直接运行：
+
+```bash
+cargo run --manifest-path rust/Cargo.toml -p lumbarlabel-mcp -- --stdio --data-root "$LUMBARLABEL_DATA_ROOT"
+```
+
+打包独立 MCP server 使用与 API sidecar 相同的 Rust 构建流程：
 
 ```powershell
-uv run python scripts/build_mcp_server.py
-# 或 scripts/build_mcp_server.ps1 / .sh；输出 src-tauri/bin/lumbarlabel-mcp(.exe)
+cargo build --release --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp
+.\scripts\build_rust_binaries.ps1   # 构建 release 二进制并复制到 src-tauri/bin/lumbarlabel-mcp(.exe)
 ```
 
-脚本使用 PyInstaller 构建 `lumbarlabel-mcp` 并通过 MCP `initialize` 握手验证（可用 `--skip-verify` 跳过）；Tauri 资源会随安装包携带该程序。
+Tauri 资源会随安装包携带 `src-tauri/bin/lumbarlabel-mcp(.exe)`，无需额外语言运行时。
 
 客户端配置示例（路径按实际修改，也可直接使用应用内配置向导）：
 
@@ -35,10 +41,9 @@ uv run python scripts/build_mcp_server.py
 {
   "mcpServers": {
     "lumbarlabel": {
-      "command": "D:\\lumberlabel\\.venv\\Scripts\\python.exe",
-      "args": ["-m", "lumbarlabel.mcp_server"],
+      "command": "D:\\lumberlabel\\rust\\target\\debug\\lumbarlabel-mcp.exe",
+      "args": ["--stdio"],
       "env": {
-        "PYTHONPATH": "D:\\lumberlabel\\src",
         "LUMBARLABEL_DATA_ROOT": "D:\\lumber\\data\\raw"
       }
     }
@@ -119,4 +124,3 @@ uv run python scripts/build_mcp_server.py
 ## 评测说明
 
 - 早期多轮提示词评测为历史探索（单模型/少量帧），不适合作为当前准确率结论；相关历史结果与脚本已从仓库移除，避免提交真实参考标注派生数据。
-- 本地跟踪基准脚本 `scripts/tracker_full_bench.py` 保持只读对象数据，需显式指定 `--subject/--series/--anchor`，默认输出到系统临时目录；高 NCC/漂移风险与内置守卫说明见上节。

@@ -1,0 +1,1892 @@
+//! Whitelisted tool execution bound to a single agent job scope.
+//!
+//! Mirrors ``src/lumbarlabel/core/agent/toolbox.py``.  Every write goes through
+//! the draft-only MCP operations; confirmed records and non-LLM drafts are
+//! never overwritten, and blind/repeat scope never reads primary annotations.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::{Map, Value};
+
+use super::config::{clamp_int, AgentConfig};
+use super::jobs::AgentJob;
+use super::preview::take_render_preview;
+use super::tools::{
+    compact_meta, is_read_only_tool, is_review_tool, is_write_tool, tool_defs,
+};
+use crate::json_util::{py_float, py_i32, py_int, py_str, py_truthy};
+use crate::mcp_candidates::adjust_candidate;
+use crate::mcp_chain::{propose_chain_from_seed, propose_chain_from_seeds};
+use crate::mcp_data;
+use crate::mcp_drafts::{self, MarkMissingOptions, SaveDraftOptions};
+use crate::mcp_frame_render::{
+    render_frame, render_vertebra, RenderFrameOptions, RenderVertebraOptions,
+};
+use crate::mcp_guide::get_annotation_guide;
+use crate::mcp_render::{
+    render_grid, render_landmarks, render_template, GridOptions, LandmarksOptions,
+    TemplateRenderOptions,
+};
+use crate::mcp_tracking::track_from_previous;
+use crate::models::{frame_status, FrameAnnotation, VERTEBRAE};
+use crate::paths::resolve_path;
+use crate::series::{self, Series};
+use crate::session::Session;
+
+fn py_repr_string(value: &str) -> String {
+    let has_single = value.contains('\'');
+    let has_double = value.contains('"');
+    let quote = if has_single && !has_double { '"' } else { '\'' };
+    let mut out = String::new();
+    out.push(quote);
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
+}
+
+fn get_arg<'a>(args: &'a Value, key: &str) -> Option<&'a Value> {
+    args.get(key).filter(|value| !value.is_null())
+}
+
+fn arg_truthy_str(args: &Value, key: &str, default: &str) -> String {
+    match args.get(key) {
+        Some(value) if py_truthy(value) => py_str(value),
+        _ => default.to_string(),
+    }
+}
+
+fn arg_bool(args: &Value, key: &str, default: bool) -> bool {
+    match args.get(key) {
+        Some(value) => py_truthy(value),
+        None => default,
+    }
+}
+
+fn arg_float(args: &Value, key: &str, default: f64) -> Result<f64, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(value) => py_float(value).map_err(|_| format!("{key} must be numeric")),
+    }
+}
+
+/// Python `float(args.get(key, default) or default)` semantics.
+fn arg_float_truthy(args: &Value, key: &str, default: f64) -> Result<f64, String> {
+    match args.get(key) {
+        Some(value) if py_truthy(value) => {
+            py_float(value).map_err(|_| format!("{key} must be numeric"))
+        }
+        _ => Ok(default),
+    }
+}
+
+fn arg_opt_i32(args: &Value, key: &str) -> Result<Option<i32>, String> {
+    match get_arg(args, key) {
+        None => Ok(None),
+        Some(value) => py_i32(value).map(Some),
+    }
+}
+
+fn arg_opt_i64(args: &Value, key: &str) -> Result<Option<i64>, String> {
+    match get_arg(args, key) {
+        None => Ok(None),
+        Some(value) => py_int(value).map(Some),
+    }
+}
+
+fn arg_opt_f64(args: &Value, key: &str) -> Result<Option<f64>, String> {
+    match get_arg(args, key) {
+        None => Ok(None),
+        Some(value) => py_float(value)
+            .map(Some)
+            .map_err(|_| format!("{key} must be numeric")),
+    }
+}
+
+fn arg_opt_string(args: &Value, key: &str) -> Option<String> {
+    get_arg(args, key).map(py_str)
+}
+
+fn arg_opt_bool(args: &Value, key: &str) -> Option<bool> {
+    get_arg(args, key).map(py_truthy)
+}
+
+/// Runtime state for one job (or one frame of a batch tracking job).
+pub struct AgentToolbox {
+    pub job: Arc<AgentJob>,
+    pub config: AgentConfig,
+    pub workdir: PathBuf,
+    pub root: PathBuf,
+    pub data_root: PathBuf,
+    pub subject_name: String,
+    pub entry: Series,
+    pub series_name: String,
+    pub image_path: PathBuf,
+    pub frame_name: String,
+    pub repeat: Option<String>,
+    pub width: i32,
+    pub height: i32,
+    pub task: String,
+    pub target_vertebra: Option<String>,
+    pub allowed_write_vertebrae: Option<HashSet<String>>,
+    pub allowed: HashSet<String>,
+    pub drafts: Vec<Value>,
+    pub missing: Vec<Value>,
+    pub history_before: BTreeMap<PathBuf, Option<Vec<u8>>>,
+    pub wrote: bool,
+    pub latest_preview: Option<Vec<u8>>,
+    pub last_write_summary: String,
+    render_counter: usize,
+    written_vertebrae: HashSet<String>,
+    candidate_cache: HashMap<String, Value>,
+}
+
+impl AgentToolbox {
+    pub fn new(
+        manager_data_root: &Path,
+        job: Arc<AgentJob>,
+        config: AgentConfig,
+        workdir: PathBuf,
+        frame_name: Option<&str>,
+        allowed_vertebrae: Option<HashSet<String>>,
+    ) -> Result<Self, String> {
+        fs::create_dir_all(&workdir)
+            .map_err(|err| format!("无法创建临时目录 {}：{err}", workdir.display()))?;
+        let root = match &job.subject_root {
+            Some(path) => resolve_path(path),
+            None => {
+                mcp_data::resolve_subject(job.subject.as_str(), Some(manager_data_root))
+                    .map_err(|err| err.to_string())?
+            }
+        };
+        let data_root = root
+            .parent()
+            .map(|path| path.to_path_buf())
+            .unwrap_or_else(|| manager_data_root.to_path_buf());
+        let subject_name = root
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let entry = series::resolve_series(&root, &job.series)?;
+        let series_name = entry.name.clone();
+        let selected_frame = frame_name.unwrap_or(job.frame.as_str());
+        let image_path = series::resolve_frame(&entry, selected_frame)?;
+        let frame_name_owned = image_path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let repeat = job.repeat.clone();
+        let (width, height) = image::image_dimensions(&image_path)
+            .map_err(|err| format!("cannot open image {}: {err}", image_path.display()))?;
+        let width = width as i32;
+        let height = height as i32;
+        let task = if job.task == "track_frames" {
+            "annotate_frame".to_string()
+        } else {
+            job.task.clone()
+        };
+        let target_vertebra = if job.task != "track_frames" {
+            job.vertebra.clone()
+        } else {
+            None
+        };
+        let mut allowed: HashSet<String> = HashSet::new();
+        if task == "review" {
+            for name in super::tools::tool_names() {
+                if is_review_tool(name) {
+                    allowed.insert(name.to_string());
+                }
+            }
+        } else {
+            for name in super::tools::tool_names() {
+                if is_read_only_tool(name) || is_write_tool(name) {
+                    allowed.insert(name.to_string());
+                }
+            }
+        }
+        if repeat.is_some() {
+            allowed.remove("track_from_previous");
+            allowed.remove("get_qc_issues");
+        }
+        Ok(Self {
+            job,
+            config,
+            workdir,
+            root,
+            data_root,
+            subject_name,
+            entry,
+            series_name,
+            image_path,
+            frame_name: frame_name_owned,
+            repeat,
+            width,
+            height,
+            task,
+            target_vertebra,
+            allowed_write_vertebrae: allowed_vertebrae,
+            allowed,
+            drafts: Vec::new(),
+            missing: Vec::new(),
+            history_before: BTreeMap::new(),
+            wrote: false,
+            latest_preview: None,
+            last_write_summary: String::new(),
+            render_counter: 0,
+            written_vertebrae: HashSet::new(),
+            candidate_cache: HashMap::new(),
+        })
+    }
+
+    /// Tool schemas exposed to the model, preserving Python definition order.
+    pub fn tool_schemas(&self) -> Vec<Value> {
+        tool_defs()
+            .iter()
+            .filter(|(name, _)| self.allowed.contains(*name))
+            .map(|(_, schema)| schema.clone())
+            .collect()
+    }
+
+    fn render_path(&mut self, suffix: &str) -> PathBuf {
+        self.render_counter += 1;
+        self.workdir
+            .join(format!("render_{}.{}", self.render_counter, suffix))
+    }
+
+    /// Absolute annotation file path this job would write.
+    pub fn write_target_path(&self) -> Result<PathBuf, String> {
+        let session = Session::new(&self.root).map_err(|err| err.to_string())?;
+        match &self.repeat {
+            Some(repeat) => session
+                .store
+                .repeat_path(&self.image_path, repeat)
+                .map_err(|err| err.to_string()),
+            None => Ok(session.store.frame_path(&self.image_path)),
+        }
+    }
+
+    fn check_write_scope(&self, vertebra: &str) -> Result<(), String> {
+        if self.task == "review" {
+            return Err("review task is read-only".to_string());
+        }
+        if !VERTEBRAE.contains(&vertebra) {
+            return Err(format!("unknown vertebra: {vertebra}"));
+        }
+        if self.task == "annotate_vertebra" {
+            if let Some(target) = self.target_vertebra.as_deref() {
+                if vertebra != target {
+                    return Err(format!(
+                        "this task only allows {target}; refusing to write {vertebra}"
+                    ));
+                }
+            }
+        }
+        if let Some(allowed) = &self.allowed_write_vertebrae {
+            if !allowed.contains(vertebra) {
+                return Err(format!(
+                    "{vertebra} is not a pending target level for {}",
+                    self.frame_name
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn remember_candidates(&mut self, result: &Value) {
+        let Some(items) = result.get("candidates").and_then(Value::as_array) else {
+            return;
+        };
+        for item in items {
+            let Some(map) = item.as_object() else {
+                continue;
+            };
+            let level = match map.get("vertebra") {
+                Some(value) if py_truthy(value) => py_str(value),
+                _ => continue,
+            };
+            if !VERTEBRAE.contains(&level.as_str()) {
+                continue;
+            }
+            let mut cached = Map::new();
+            cached.insert("vertebra".to_string(), Value::String(level.clone()));
+            for key in [
+                "cx",
+                "cy",
+                "lam",
+                "phi_deg",
+                "sign",
+                "template_version",
+                "template_source",
+            ] {
+                if let Some(value) = map.get(key).filter(|value| !value.is_null()) {
+                    cached.insert(key.to_string(), value.clone());
+                }
+            }
+            let complete = ["cx", "cy", "lam", "phi_deg"]
+                .iter()
+                .all(|key| cached.contains_key(*key));
+            if complete {
+                self.candidate_cache.insert(level, Value::Object(cached));
+            }
+        }
+    }
+
+    pub fn write_complete(&self) -> bool {
+        if self.task == "annotate_vertebra" {
+            if let Some(target) = self.target_vertebra.as_deref() {
+                return self.written_vertebrae.contains(target);
+            }
+        }
+        if let Some(allowed) = &self.allowed_write_vertebrae {
+            return !allowed.is_empty()
+                && allowed.iter().all(|level| self.written_vertebrae.contains(level));
+        }
+        false
+    }
+
+    /// Take the latest rendered preview image (if any) for the job snapshot.
+    pub fn take_latest_preview(&mut self) -> Option<Vec<u8>> {
+        self.latest_preview.take()
+    }
+
+    fn same_frame_vertebra(left: &Value, right: &Value) -> bool {
+        left.get("frame") == right.get("frame")
+            && left.get("vertebra") == right.get("vertebra")
+    }
+
+    fn upsert_draft(&mut self, entry: Value) {
+        self.missing
+            .retain(|item| !Self::same_frame_vertebra(item, &entry));
+        self.drafts
+            .retain(|item| !Self::same_frame_vertebra(item, &entry));
+        self.drafts.push(entry);
+    }
+
+    fn upsert_missing(&mut self, entry: Value) {
+        self.drafts
+            .retain(|item| !Self::same_frame_vertebra(item, &entry));
+        self.missing
+            .retain(|item| !Self::same_frame_vertebra(item, &entry));
+        self.missing.push(entry);
+    }
+
+    // -- read / render tools -------------------------------------------------
+
+    fn tool_get_annotation_guide(
+        &mut self,
+        _args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        Ok((Value::String(get_annotation_guide()), Vec::new()))
+    }
+
+    fn repeat_annotation(&self) -> Result<FrameAnnotation, String> {
+        let session = Session::new(&self.root).map_err(|err| err.to_string())?;
+        let repeat = self
+            .repeat
+            .as_deref()
+            .ok_or_else(|| "repeat scope missing".to_string())?;
+        session
+            .store
+            .load_repeat(&self.image_path, repeat, self.width, self.height)
+            .map_err(|err| err.to_string())
+    }
+
+    fn tool_get_frame_context(
+        &mut self,
+        _args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        if self.repeat.is_none() {
+            let context = mcp_data::get_frame_context(
+                self.subject_name.as_str(),
+                &self.series_name,
+                &self.frame_name,
+                Some(self.data_root.as_path()),
+                20,
+                true,
+                None,
+            )?;
+            return Ok((context, Vec::new()));
+        }
+        // Repeat scope: only repeat files may be inspected; primary annotations
+        // are never read. Annotation tasks treat the repeat as blind.
+        let annotation = self.repeat_annotation()?;
+        let list_result = mcp_data::list_templates(
+            self.subject_name.as_str(),
+            None,
+            Some(self.data_root.as_path()),
+        )?;
+        let templates = list_result
+            .get("templates")
+            .cloned()
+            .unwrap_or_else(|| Value::Object(Map::new()));
+        let image_size = Value::Array(vec![
+            Value::from(self.width),
+            Value::from(self.height),
+        ]);
+        let required: Vec<Value> = VERTEBRAE
+            .iter()
+            .map(|level| Value::String((*level).to_string()))
+            .collect();
+        let mut map = Map::new();
+        map.insert("subject".to_string(), Value::String(self.subject_name.clone()));
+        map.insert("series".to_string(), Value::String(self.series_name.clone()));
+        map.insert("frame".to_string(), Value::String(self.frame_name.clone()));
+        map.insert("image_size".to_string(), image_size);
+        map.insert(
+            "blind_repeat".to_string(),
+            Value::String(self.repeat.clone().unwrap_or_default()),
+        );
+        map.insert(
+            "required_vertebrae".to_string(),
+            Value::Array(required.clone()),
+        );
+        if self.task == "annotate_vertebra" || self.task == "annotate_frame" {
+            map.insert("frame_status".to_string(), Value::String("hidden".to_string()));
+            map.insert("existing_hidden".to_string(), Value::Bool(true));
+            map.insert("unrecorded".to_string(), Value::Array(required));
+            map.insert("annotations".to_string(), Value::Object(Map::new()));
+            map.insert("missing".to_string(), Value::Object(Map::new()));
+            map.insert("previous_annotated_frames".to_string(), Value::Array(Vec::new()));
+            map.insert("next_annotated_frames".to_string(), Value::Array(Vec::new()));
+            map.insert("templates".to_string(), templates);
+            return Ok((Value::Object(map), Vec::new()));
+        }
+        let mut recorded: HashSet<String> = HashSet::new();
+        for key in annotation.vertebrae.keys() {
+            recorded.insert(key.clone());
+        }
+        for key in annotation.missing.keys() {
+            recorded.insert(key.clone());
+        }
+        let unrecorded: Vec<Value> = VERTEBRAE
+            .iter()
+            .filter(|level| !recorded.contains(**level))
+            .map(|level| Value::String((*level).to_string()))
+            .collect();
+        let mut annotations = Map::new();
+        for (level, measurement) in &annotation.vertebrae {
+            annotations.insert(level.clone(), mcp_data::measurement_summary(measurement));
+        }
+        let mut missing = Map::new();
+        for (level, record) in &annotation.missing {
+            missing.insert(level.clone(), record.to_value());
+        }
+        map.insert(
+            "frame_status".to_string(),
+            Value::String(frame_status(&annotation).to_string()),
+        );
+        map.insert("unrecorded".to_string(), Value::Array(unrecorded));
+        map.insert("annotations".to_string(), Value::Object(annotations));
+        map.insert("missing".to_string(), Value::Object(missing));
+        map.insert("previous_annotated_frames".to_string(), Value::Array(Vec::new()));
+        map.insert("next_annotated_frames".to_string(), Value::Array(Vec::new()));
+        map.insert("templates".to_string(), templates);
+        Ok((Value::Object(map), Vec::new()))
+    }
+
+    fn tool_list_templates(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        let vertebra = match get_arg(args, "vertebra") {
+            None => None,
+            Some(value) => {
+                let text = py_str(value);
+                if !VERTEBRAE.contains(&text.as_str()) {
+                    return Err(format!("unknown vertebra: {text}"));
+                }
+                if text.is_empty() {
+                    None
+                } else {
+                    Some(text)
+                }
+            }
+        };
+        let result = mcp_data::list_templates(
+            self.subject_name.as_str(),
+            vertebra.as_deref(),
+            Some(self.data_root.as_path()),
+        )?;
+        Ok((result, Vec::new()))
+    }
+
+    fn tool_get_qc_issues(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        if self.repeat.is_some() {
+            return Err("get_qc_issues is not available in blind/repeat scope".to_string());
+        }
+        let limit = clamp_int(args.get("limit"), 1, 100, 100);
+        let result = mcp_data::get_qc_issues(
+            self.subject_name.as_str(),
+            Some(self.data_root.as_path()),
+            limit,
+            None,
+            None,
+        )?;
+        Ok((result, Vec::new()))
+    }
+
+    fn tool_render_template(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        let vertebra = arg_truthy_str(args, "vertebra", "");
+        if !VERTEBRAE.contains(&vertebra.as_str()) {
+            return Err(format!("unknown vertebra: {vertebra}"));
+        }
+        let version = arg_opt_i32(args, "version")?;
+        let source = arg_opt_string(args, "source");
+        let path = self.render_path("png");
+        let meta = render_template(
+            &self.subject_name,
+            &vertebra,
+            &TemplateRenderOptions {
+                version,
+                source: source.as_deref(),
+                data_root: Some(self.data_root.as_path()),
+                output_path: Some(path.as_path()),
+            },
+        )?;
+        self.image_result(meta, &path)
+    }
+
+    fn tool_render_frame(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        let path = self.render_path("png");
+        let show_existing = arg_bool(args, "show_existing", true) && self.repeat.is_none();
+        let candidates = match args.get("candidates") {
+            None | Some(Value::Null) => None,
+            Some(value @ Value::Array(_)) | Some(value @ Value::Object(_)) => {
+                Some(value.clone())
+            }
+            Some(_) => return Err("candidates must be a list or object".to_string()),
+        };
+        let max_size = clamp_int(args.get("max_size"), 300, 1200, 1100) as u32;
+        let temporal_window = arg_opt_i64(args, "temporal_window")?;
+        let invert = arg_opt_bool(args, "invert");
+        let crop_bbox = get_arg(args, "crop_bbox").cloned();
+        let zoom = arg_opt_f64(args, "zoom")?;
+        let grid_step = arg_opt_f64(args, "grid_step")?;
+        let title = arg_truthy_str(args, "title", "");
+        let meta = render_frame(
+            &self.subject_name,
+            &self.series_name,
+            &self.frame_name,
+            &RenderFrameOptions {
+                candidates,
+                data_root: Some(self.data_root.as_path()),
+                show_existing,
+                grid: arg_bool(args, "grid", true),
+                enhance: arg_bool(args, "enhance", true),
+                denoise: arg_bool(args, "denoise", true),
+                temporal_window,
+                invert,
+                crop_bbox,
+                zoom,
+                max_size,
+                grid_step,
+                output_path: Some(path.as_path()),
+                title: &title,
+                auto_crop: arg_bool(args, "auto_crop", false),
+                repeat: self.repeat.as_deref(),
+            },
+        )?;
+        self.image_result(meta, &path)
+    }
+
+    fn tool_render_vertebra(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        let candidate_arg = match args.get("candidate") {
+            Some(value) if value.is_object() => Some(value.clone()),
+            _ => None,
+        };
+        let mut vertebra = arg_truthy_str(args, "vertebra", "");
+        if vertebra.is_empty() {
+            if let Some(value) = candidate_arg
+                .as_ref()
+                .and_then(|candidate| candidate.get("vertebra"))
+                .filter(|value| py_truthy(value))
+            {
+                vertebra = py_str(value);
+            }
+        }
+        if !VERTEBRAE.contains(&vertebra.as_str()) {
+            return Err(format!(
+                "unknown vertebra: {}; pass vertebra (L1..S1) or candidate.vertebra",
+                py_repr_string(&vertebra)
+            ));
+        }
+        let mut candidate_owned = candidate_arg;
+        if candidate_owned.is_none() {
+            if let Some(cached) = self.candidate_cache.get(&vertebra) {
+                candidate_owned = Some(cached.clone());
+            }
+        }
+        let path = self.render_path("png");
+        let show_existing = arg_bool(args, "show_existing", true) && self.repeat.is_none();
+        let template_version = arg_opt_i32(args, "template_version")?;
+        let template_source = arg_opt_string(args, "template_source");
+        let zoom = arg_float(args, "zoom", 3.0)?;
+        let grid_step = arg_float(args, "grid_step", 25.0)?;
+        let temporal_window = arg_opt_i64(args, "temporal_window")?;
+        let meta = render_vertebra(
+            &self.subject_name,
+            &self.series_name,
+            &self.frame_name,
+            &vertebra,
+            &RenderVertebraOptions {
+                candidate: candidate_owned,
+                template_version,
+                template_source: template_source.as_deref(),
+                zoom,
+                grid_step,
+                show_existing,
+                focus_endplate: arg_bool(args, "focus_endplate", false),
+                max_size: 768,
+                grid: true,
+                enhance: true,
+                denoise: arg_bool(args, "denoise", true),
+                temporal_window,
+                invert: arg_opt_bool(args, "invert"),
+                output_path: Some(path.as_path()),
+                data_root: Some(self.data_root.as_path()),
+                repeat: self.repeat.as_deref(),
+            },
+        )?;
+        self.image_result(meta, &path)
+    }
+
+    fn tool_render_grid(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        let path = self.render_path("png");
+        let rows = clamp_int(args.get("rows"), 1, 12, 4) as u32;
+        let cols = clamp_int(args.get("cols"), 1, 12, 4) as u32;
+        let max_size = clamp_int(args.get("max_size"), 300, 1200, 900) as u32;
+        let temporal_window = arg_opt_i64(args, "temporal_window")?;
+        let title = arg_truthy_str(args, "title", "");
+        let bbox = get_arg(args, "bbox").cloned();
+        let meta = render_grid(
+            &self.subject_name,
+            &self.series_name,
+            &self.frame_name,
+            &GridOptions {
+                bbox,
+                rows,
+                cols,
+                max_size,
+                enhance: true,
+                denoise: arg_bool(args, "denoise", true),
+                temporal_window,
+                invert: arg_opt_bool(args, "invert"),
+                output_path: Some(path.as_path()),
+                title: &title,
+                data_root: Some(self.data_root.as_path()),
+            },
+        )?;
+        self.image_result(meta, &path)
+    }
+
+    fn tool_render_landmarks(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        let landmarks = match get_arg(args, "landmarks") {
+            Some(Value::Array(items)) if !items.is_empty() => items.clone(),
+            _ => return Err("landmarks must be a non-empty list".to_string()),
+        };
+        let path = self.render_path("png");
+        let max_size = clamp_int(args.get("max_size"), 300, 1200, 1000) as u32;
+        let bbox = get_arg(args, "bbox").cloned();
+        let zoom = arg_opt_f64(args, "zoom")?;
+        let grid_step = arg_opt_f64(args, "grid_step")?;
+        let temporal_window = arg_opt_i64(args, "temporal_window")?;
+        let meta = render_landmarks(
+            &self.subject_name,
+            &self.series_name,
+            &self.frame_name,
+            &landmarks,
+            &LandmarksOptions {
+                bbox,
+                zoom,
+                grid: arg_bool(args, "grid", true),
+                grid_step,
+                max_size,
+                temporal_window,
+                denoise: arg_bool(args, "denoise", true),
+                output_path: Some(path.as_path()),
+                data_root: Some(self.data_root.as_path()),
+            },
+        )?;
+        self.image_result(meta, &path)
+    }
+
+    fn image_result(
+        &mut self,
+        meta: Value,
+        path: &Path,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        let data = take_render_preview(path)?;
+        self.latest_preview = Some(data.clone());
+        Ok((compact_meta(&meta), vec![data]))
+    }
+
+    fn tool_adjust_candidate(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        let candidate = get_arg(args, "candidate")
+            .filter(|value| value.is_object())
+            .ok_or_else(|| "candidate must be an object".to_string())?;
+        let dx = arg_float_truthy(args, "dx", 0.0)?;
+        let dy = arg_float_truthy(args, "dy", 0.0)?;
+        let scale_factor = arg_float_truthy(args, "scale_factor", 1.0)?;
+        let rotate_deg = arg_float_truthy(args, "rotate_deg", 0.0)?;
+        let result = adjust_candidate(candidate, dx, dy, scale_factor, rotate_deg)?;
+        Ok((result, Vec::new()))
+    }
+
+    fn tool_propose_chain_from_seed(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        let vertebra = arg_truthy_str(args, "vertebra", "");
+        if !VERTEBRAE.contains(&vertebra.as_str()) {
+            return Err(format!("unknown vertebra: {vertebra}"));
+        }
+        let candidate = get_arg(args, "candidate")
+            .filter(|value| value.is_object())
+            .cloned();
+        let cx = arg_opt_f64(args, "cx")?;
+        let cy = arg_opt_f64(args, "cy")?;
+        let lam = arg_opt_f64(args, "lam")?;
+        let phi = arg_opt_f64(args, "phi_deg")?;
+        let sign = arg_opt_i32(args, "sign")?;
+        let template_version = arg_opt_i32(args, "template_version")?;
+        let template_source = arg_opt_string(args, "template_source");
+        let result = propose_chain_from_seed(
+            self.subject_name.as_str(),
+            &self.series_name,
+            &self.frame_name,
+            &vertebra,
+            candidate.as_ref(),
+            cx,
+            cy,
+            lam,
+            phi,
+            sign,
+            template_version,
+            template_source.as_deref(),
+            Some(self.data_root.as_path()),
+        )?;
+        self.remember_candidates(&result);
+        Ok((result, Vec::new()))
+    }
+
+    fn tool_propose_chain_from_seeds(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        let seeds = match get_arg(args, "seeds") {
+            Some(Value::Array(items)) if items.len() >= 2 => items.clone(),
+            _ => return Err("seeds must be a list of at least 2 candidates".to_string()),
+        };
+        let template_version = arg_opt_i32(args, "template_version")?;
+        let template_source = arg_opt_string(args, "template_source");
+        let result = propose_chain_from_seeds(
+            self.subject_name.as_str(),
+            &self.series_name,
+            &self.frame_name,
+            &seeds,
+            template_version,
+            template_source.as_deref(),
+            Some(self.data_root.as_path()),
+        )?;
+        self.remember_candidates(&result);
+        Ok((result, Vec::new()))
+    }
+
+    fn tool_track_from_previous(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        if self.repeat.is_some() {
+            return Err("track_from_previous is not available in blind/repeat scope".to_string());
+        }
+        let vertebrae = match get_arg(args, "vertebrae") {
+            None => None,
+            Some(Value::Array(items)) => {
+                let mut out = Vec::new();
+                for item in items {
+                    let level = py_str(item);
+                    if !VERTEBRAE.contains(&level.as_str()) {
+                        return Err("vertebrae must be a list of L1..S1".to_string());
+                    }
+                    out.push(level);
+                }
+                Some(out)
+            }
+            Some(_) => return Err("vertebrae must be a list of L1..S1".to_string()),
+        };
+        let max_lookback = clamp_int(args.get("max_lookback"), 1, 60, 30);
+        let result = track_from_previous(
+            &self.subject_name,
+            &self.series_name,
+            &self.frame_name,
+            vertebrae.as_deref(),
+            Some(self.data_root.as_path()),
+            max_lookback,
+            None,
+        )?;
+        self.remember_candidates(&result);
+        Ok((result, Vec::new()))
+    }
+
+    // -- write tools ---------------------------------------------------------
+
+    fn clean_candidate(&self, raw: &Value) -> Result<Value, String> {
+        let map = raw
+            .as_object()
+            .ok_or_else(|| "candidate must be an object".to_string())?;
+        let mut candidate = Map::new();
+        for key in [
+            "vertebra",
+            "cx",
+            "cy",
+            "lam",
+            "phi_deg",
+            "sign",
+            "template_version",
+            "template_source",
+            "bbox",
+            "quad",
+            "endplate_points",
+            "endplate_angle_deg",
+        ] {
+            if let Some(value) = map.get(key).filter(|value| !value.is_null()) {
+                candidate.insert(key.to_string(), value.clone());
+            }
+        }
+        let vertebra = match candidate.get("vertebra") {
+            Some(value) if py_truthy(value) => py_str(value),
+            _ => String::new(),
+        };
+        self.check_write_scope(&vertebra)?;
+        candidate.remove("overwrite_confirmed");
+        Ok(Value::Object(candidate))
+    }
+
+    fn manual_draft_conflict(
+        annotation: &FrameAnnotation,
+        vertebra: &str,
+    ) -> Option<String> {
+        let mut messages = Vec::new();
+        if let Some(measurement) = annotation.vertebrae.get(vertebra) {
+            if measurement.review_state == "draft"
+                && !measurement.source.to_lowercase().starts_with("llm")
+            {
+                let source = if measurement.source.is_empty() {
+                    "unknown".to_string()
+                } else {
+                    measurement.source.clone()
+                };
+                messages.push(format!(
+                    "{vertebra}: existing non-LLM measurement draft (source={source})"
+                ));
+            }
+        }
+        if let Some(record) = annotation.missing.get(vertebra) {
+            if record.review_state == "draft"
+                && !record.source.to_lowercase().starts_with("llm")
+            {
+                let source = if record.source.is_empty() {
+                    "unknown".to_string()
+                } else {
+                    record.source.clone()
+                };
+                messages.push(format!(
+                    "{vertebra}: existing non-LLM missing draft (source={source})"
+                ));
+            }
+        }
+        messages.into_iter().next()
+    }
+
+    fn load_annotation_for_write(&self) -> Result<FrameAnnotation, String> {
+        let mut session = Session::new(&self.root).map_err(|err| err.to_string())?;
+        match &self.repeat {
+            Some(repeat) => session
+                .open_repeat(&self.image_path, repeat, self.width, self.height)
+                .map_err(|err| err.to_string()),
+            None => Ok(session.open_image(&self.image_path, self.width, self.height)),
+        }
+    }
+
+    fn save_candidates(&mut self, raw_candidates: &[Value]) -> Result<Value, String> {
+        if raw_candidates.is_empty() {
+            return Err("candidates must not be empty".to_string());
+        }
+        if raw_candidates.len() > 6 {
+            return Err("at most 6 candidates per call".to_string());
+        }
+        let mut candidates = Vec::with_capacity(raw_candidates.len());
+        for raw in raw_candidates {
+            candidates.push(self.clean_candidate(raw)?);
+        }
+        for candidate in &candidates {
+            let vertebra = candidate
+                .get("vertebra")
+                .map(py_str)
+                .unwrap_or_default();
+            if self.written_vertebrae.contains(&vertebra) {
+                return Err(format!(
+                    "{vertebra} was already saved or marked missing in this run; do not write the same vertebra twice"
+                ));
+            }
+        }
+        let annotation = self.load_annotation_for_write()?;
+        let mut kept: Vec<Value> = Vec::new();
+        let mut skipped: Vec<Value> = Vec::new();
+        let mut manual_messages: Vec<String> = Vec::new();
+        for candidate in &candidates {
+            let level = candidate
+                .get("vertebra")
+                .map(py_str)
+                .unwrap_or_default();
+            if let Some(message) = Self::manual_draft_conflict(&annotation, &level) {
+                manual_messages.push(message.clone());
+                let mut entry = Map::new();
+                entry.insert("vertebra".to_string(), Value::String(level));
+                entry.insert("reason".to_string(), Value::String(message));
+                skipped.push(Value::Object(entry));
+            } else {
+                kept.push(candidate.clone());
+            }
+        }
+        if kept.is_empty() {
+            return Err(format!(
+                "refusing to overwrite manual draft(s): {}; the agent may only replace its own llm drafts",
+                manual_messages.join(", ")
+            ));
+        }
+        if !manual_messages.is_empty() {
+            self.job.add_warning(&format!(
+                "人工草稿未覆盖：{}",
+                manual_messages.join("; ")
+            ));
+        }
+        let options = SaveDraftOptions {
+            source: "llm",
+            overwrite_confirmed: false,
+            data_root: Some(self.data_root.as_path()),
+            repeat: self.repeat.as_deref(),
+        };
+        let mut result = mcp_drafts::save_drafts(
+            &self.subject_name,
+            &self.series_name,
+            &self.frame_name,
+            &kept,
+            &options,
+        )?;
+        if !skipped.is_empty() {
+            if let Some(map) = result.as_object_mut() {
+                map.insert("skipped".to_string(), Value::Array(skipped));
+            }
+        }
+        let rows: Vec<Value> = result
+            .get("results")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut saved_levels: Vec<String> = Vec::new();
+        for row in &rows {
+            let level = row.get("vertebra").map(py_str).unwrap_or_default();
+            let mut entry = Map::new();
+            entry.insert("vertebra".to_string(), Value::String(level.clone()));
+            let frame_value = row
+                .get("frame")
+                .filter(|value| py_truthy(value))
+                .map(py_str)
+                .unwrap_or_else(|| self.frame_name.clone());
+            entry.insert("frame".to_string(), Value::String(frame_value));
+            let series_value = row
+                .get("series")
+                .filter(|value| py_truthy(value))
+                .map(py_str)
+                .unwrap_or_else(|| self.series_name.clone());
+            entry.insert("series".to_string(), Value::String(series_value));
+            for key in ["angle_deg", "lam", "cx", "cy"] {
+                entry.insert(
+                    key.to_string(),
+                    row.get(key).cloned().unwrap_or(Value::Null),
+                );
+            }
+            for (key, default) in [
+                ("review_state", "draft"),
+                ("source", "llm"),
+            ] {
+                let value = match row.get(key) {
+                    Some(value) => value.clone(),
+                    None => Value::String(default.to_string()),
+                };
+                entry.insert(key.to_string(), value);
+            }
+            for key in ["template_version", "template_source", "edge_score", "input_mode"] {
+                entry.insert(
+                    key.to_string(),
+                    row.get(key).cloned().unwrap_or(Value::Null),
+                );
+            }
+            self.upsert_draft(Value::Object(entry));
+            self.written_vertebrae.insert(level.clone());
+            saved_levels.push(level);
+        }
+        self.last_write_summary = format!("已保存 {} 草稿", saved_levels.join("、"));
+        self.wrote = true;
+        Ok(result)
+    }
+
+    fn tool_save_draft(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        let result = self.save_candidates(std::slice::from_ref(args))?;
+        let saved = result
+            .get("results")
+            .and_then(Value::as_array)
+            .and_then(|items| items.first())
+            .cloned()
+            .unwrap_or(Value::Null);
+        let frame_value = result
+            .get("frame_status")
+            .cloned()
+            .unwrap_or(Value::Null);
+        let mut map = Map::new();
+        map.insert("ok".to_string(), Value::Bool(true));
+        map.insert("saved".to_string(), Value::Bool(true));
+        map.insert("result".to_string(), saved);
+        map.insert("frame_status".to_string(), frame_value);
+        Ok((Value::Object(map), Vec::new()))
+    }
+
+    fn tool_save_drafts(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        let raw = match args.get("candidates") {
+            Some(Value::Array(items)) => items.clone(),
+            _ => return Err("candidates must be a list".to_string()),
+        };
+        let candidates: Vec<Value> = raw
+            .into_iter()
+            .filter(|item| item.is_object())
+            .collect();
+        let result = self.save_candidates(&candidates)?;
+        let mut map = Map::new();
+        map.insert("ok".to_string(), Value::Bool(true));
+        map.insert(
+            "saved".to_string(),
+            result
+                .get("saved")
+                .cloned()
+                .unwrap_or_else(|| Value::from(0)),
+        );
+        map.insert(
+            "results".to_string(),
+            result
+                .get("results")
+                .cloned()
+                .unwrap_or_else(|| Value::Array(Vec::new())),
+        );
+        map.insert(
+            "frame_status".to_string(),
+            result.get("frame_status").cloned().unwrap_or(Value::Null),
+        );
+        if let Some(skipped) = result.get("skipped").filter(|value| py_truthy(value)) {
+            map.insert("skipped".to_string(), skipped.clone());
+        }
+        Ok((Value::Object(map), Vec::new()))
+    }
+
+    fn tool_mark_missing(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        let vertebra = arg_truthy_str(args, "vertebra", "");
+        self.check_write_scope(&vertebra)?;
+        if self.written_vertebrae.contains(&vertebra) {
+            return Err(format!(
+                "{vertebra} was already saved or marked missing in this run; do not write the same vertebra twice"
+            ));
+        }
+        let reason = arg_truthy_str(args, "reason", "occluded");
+        let note_full = arg_truthy_str(args, "note", "");
+        let note: String = note_full.chars().take(240).collect();
+        if !mcp_drafts::MISSING_REASONS.contains(&reason.as_str()) {
+            return Err(format!("unknown missing reason: {reason}"));
+        }
+        let annotation = self.load_annotation_for_write()?;
+        if let Some(message) = Self::manual_draft_conflict(&annotation, &vertebra) {
+            return Err(format!(
+                "refusing to overwrite manual draft: {message}; the agent may only replace its own llm drafts"
+            ));
+        }
+        let options = MarkMissingOptions {
+            reason: &reason,
+            note: &note,
+            overwrite_confirmed: false,
+            source: "llm",
+            data_root: Some(self.data_root.as_path()),
+            repeat: self.repeat.as_deref(),
+        };
+        let result = mcp_drafts::mark_missing(
+            &self.subject_name,
+            &self.series_name,
+            &self.frame_name,
+            &vertebra,
+            &options,
+        )?;
+        let mut entry = Map::new();
+        let pick = |key: &str, default: Value| {
+            result.get(key).cloned().unwrap_or(default)
+        };
+        let result_vertebra = pick("vertebra", Value::String(vertebra.clone()));
+        let result_reason = pick("reason", Value::String(reason.clone()));
+        let result_note = pick("note", Value::String(note.clone()));
+        let result_review = pick("review_state", Value::String("draft".to_string()));
+        let result_source = pick("source", Value::String("llm".to_string()));
+        entry.insert("vertebra".to_string(), result_vertebra);
+        entry.insert("frame".to_string(), Value::String(self.frame_name.clone()));
+        entry.insert("reason".to_string(), result_reason);
+        entry.insert("note".to_string(), result_note);
+        entry.insert("review_state".to_string(), result_review);
+        entry.insert("source".to_string(), result_source);
+        self.upsert_missing(Value::Object(entry));
+        self.written_vertebrae.insert(vertebra.clone());
+        self.last_write_summary = format!("已标记 {vertebra} 缺失");
+        self.wrote = true;
+        Ok((result, Vec::new()))
+    }
+
+    /// Execute one whitelisted tool call.
+    pub fn execute(
+        &mut self,
+        name: &str,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        if !self.allowed.contains(name) || !is_known_tool(name) {
+            return Err(format!("tool not available: {name}"));
+        }
+        if !args.is_object() {
+            return Err("tool arguments must be an object".to_string());
+        }
+        match name {
+            "get_annotation_guide" => self.tool_get_annotation_guide(args),
+            "get_frame_context" => self.tool_get_frame_context(args),
+            "list_templates" => self.tool_list_templates(args),
+            "get_qc_issues" => self.tool_get_qc_issues(args),
+            "render_template" => self.tool_render_template(args),
+            "render_frame" => self.tool_render_frame(args),
+            "render_vertebra" => self.tool_render_vertebra(args),
+            "render_grid" => self.tool_render_grid(args),
+            "render_landmarks" => self.tool_render_landmarks(args),
+            "adjust_candidate" => self.tool_adjust_candidate(args),
+            "propose_chain_from_seed" => self.tool_propose_chain_from_seed(args),
+            "propose_chain_from_seeds" => self.tool_propose_chain_from_seeds(args),
+            "track_from_previous" => self.tool_track_from_previous(args),
+            "save_draft" => self.tool_save_draft(args),
+            "save_drafts" => self.tool_save_drafts(args),
+            "mark_missing" => self.tool_mark_missing(args),
+            other => Err(format!("tool not available: {other}")),
+        }
+    }
+}
+
+fn is_known_tool(name: &str) -> bool {
+    tool_defs().iter().any(|(tool_name, _)| *tool_name == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{Measurement, MissingRecord, Template, Transform};
+    use crate::store::SubjectStore;
+    use serde_json::json;
+    use tempfile::tempdir;
+
+    fn make_image(path: &Path) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        let mut img = image::GrayImage::new(160, 120);
+        for y in 0..120u32 {
+            for x in 0..160u32 {
+                let v = (110.0
+                    + 30.0 * ((x as f32) / 7.0).sin() * ((y as f32) / 5.0).cos())
+                    .clamp(0.0, 255.0) as u8;
+                img.put_pixel(x, y, image::Luma([v]));
+            }
+        }
+        img.save(path).unwrap();
+    }
+
+    struct Fixture {
+        _temp: tempfile::TempDir,
+        data_root: PathBuf,
+        subject_root: PathBuf,
+        image_path: PathBuf,
+    }
+
+    fn make_fixture() -> Fixture {
+        let temp = tempdir().unwrap();
+        let data_root = temp.path().join("data");
+        let subject_root = data_root.join("0001");
+        let series_dir = subject_root.join("高剂量X线");
+        for name in ["R01.jpg", "R02.jpg", "R03.jpg"] {
+            make_image(&series_dir.join(name));
+        }
+        let mut session = Session::new(&subject_root).unwrap();
+        for vertebra in ["L1", "L2"] {
+            let mut template = Template::build(
+                vertebra,
+                &[[20.0, 20.0], [70.0, 20.0], [70.0, 80.0], [20.0, 80.0]],
+                &[0, 1],
+                "高剂量X线/R01.jpg",
+                1,
+                1.0,
+            )
+            .unwrap();
+            session.save_template(&mut template).unwrap();
+        }
+        let image_path = series_dir.join("R01.jpg");
+        Fixture {
+            _temp: temp,
+            data_root,
+            subject_root,
+            image_path,
+        }
+    }
+
+    fn make_job(
+        fixture: &Fixture,
+        task: &str,
+        vertebra: Option<&str>,
+        repeat: Option<&str>,
+    ) -> Arc<AgentJob> {
+        Arc::new(
+            AgentJob::new(
+                "agent_test",
+                "0001",
+                "高剂量X线",
+                "R01.jpg",
+                repeat,
+                task,
+                vertebra,
+                1000.0,
+                12,
+            )
+            .with_subject_root(Some(fixture.subject_root.clone()))
+            .with_frame_count(1),
+        )
+    }
+
+    fn make_toolbox(
+        fixture: &Fixture,
+        job: Arc<AgentJob>,
+        allowed_vertebrae: Option<HashSet<String>>,
+    ) -> AgentToolbox {
+        let workdir = fixture.data_root.join("work").join("tb");
+        let config = AgentConfig::default();
+        AgentToolbox::new(
+            &fixture.data_root,
+            job,
+            config,
+            workdir,
+            None,
+            allowed_vertebrae,
+        )
+        .unwrap()
+    }
+
+    fn draft_args() -> Value {
+        json!({
+            "vertebra": "L1",
+            "cx": 70,
+            "cy": 50,
+            "lam": 0.8,
+            "phi_deg": 0,
+            "template_version": 1,
+        })
+    }
+
+    #[test]
+    fn tool_schemas_and_policy_follow_task_and_repeat_scope() {
+        let fixture = make_fixture();
+        let mut review = make_toolbox(&fixture, make_job(&fixture, "review", None, None), None);
+        let names: Vec<String> = review
+            .tool_schemas()
+            .iter()
+            .map(|schema| schema["function"]["name"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "get_annotation_guide",
+                "get_frame_context",
+                "list_templates",
+                "get_qc_issues"
+            ]
+        );
+        assert_eq!(
+            review.execute("save_draft", &draft_args()).unwrap_err(),
+            "tool not available: save_draft"
+        );
+        assert_eq!(
+            review.execute("unknown", &json!({})).unwrap_err(),
+            "tool not available: unknown"
+        );
+        assert_eq!(
+            review.execute("get_frame_context", &json!([])).unwrap_err(),
+            "tool arguments must be an object"
+        );
+
+        let repeat = make_toolbox(
+            &fixture,
+            make_job(&fixture, "review", None, Some("R2")),
+            None,
+        );
+        let repeat_names: Vec<String> = repeat
+            .tool_schemas()
+            .iter()
+            .map(|schema| schema["function"]["name"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            repeat_names,
+            vec!["get_annotation_guide", "get_frame_context", "list_templates"]
+        );
+
+        let annotate = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_vertebra", Some("L1"), None),
+            None,
+        );
+        assert_eq!(annotate.tool_schemas().len(), 16);
+        let repeat_annotate = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_vertebra", Some("L1"), Some("R2")),
+            None,
+        );
+        let names: Vec<String> = repeat_annotate
+            .tool_schemas()
+            .iter()
+            .filter_map(|schema| {
+                schema["function"]["name"].as_str().map(str::to_string)
+            })
+            .collect();
+        assert!(!names.contains(&"track_from_previous".to_string()));
+        assert!(!names.contains(&"get_qc_issues".to_string()));
+        assert!(names.contains(&"save_draft".to_string()));
+    }
+
+    #[test]
+    fn blind_context_hides_primary_annotations_in_repeat_scope() {
+        let fixture = make_fixture();
+        // Put a confirmed primary L1 annotation.
+        let mut session = Session::new(&fixture.subject_root).unwrap();
+        let template = session.template("L1").unwrap().clone();
+        let mut measurement = Measurement::from_template(
+            &template,
+            &Transform {
+                cx: 66.0,
+                cy: 46.0,
+                lam: 0.9,
+                phi_deg: 0.0,
+            },
+        );
+        measurement.vertebra = "L1".to_string();
+        measurement.review_state = "confirmed".to_string();
+        measurement.source = "human".to_string();
+        session.open_image(&fixture.image_path, 160, 120);
+        session.add_measurement(measurement).unwrap();
+
+        // Primary context includes the annotation.
+        let mut primary = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_vertebra", Some("L1"), None),
+            None,
+        );
+        let (primary_ctx, _) = primary
+            .execute("get_frame_context", &json!({}))
+            .unwrap();
+        assert!(primary_ctx["annotations"].get("L1").is_some());
+
+        // Repeated blind context hides it completely.
+        let mut blind = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_vertebra", Some("L1"), Some("R2")),
+            None,
+        );
+        let (ctx, _) = blind.execute("get_frame_context", &json!({})).unwrap();
+        assert_eq!(ctx["existing_hidden"], true);
+        assert_eq!(ctx["frame_status"], "hidden");
+        assert_eq!(ctx["annotations"], json!({}));
+        assert_eq!(ctx["blind_repeat"], "R2");
+        assert_eq!(ctx["unrecorded"], json!(VERTEBRAE));
+        assert!(ctx["templates"]["L1"].is_array());
+        assert!(!ctx.to_string().contains("66"));
+    }
+
+    #[test]
+    fn render_controls_and_preview_bytes_are_tracked() {
+        let fixture = make_fixture();
+        let mut toolbox = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_frame", None, None),
+            None,
+        );
+        let (result, images) = toolbox
+            .execute(
+                "render_vertebra",
+                &json!({
+                    "vertebra": "L1",
+                    "candidate": {
+                        "vertebra": "L1",
+                        "cx": 70,
+                        "cy": 50,
+                        "lam": 0.8,
+                        "phi_deg": 0,
+                    },
+                }),
+            )
+            .unwrap();
+        assert_eq!(images.len(), 1);
+        assert!(images[0].starts_with(b"\x89PNG"));
+        assert!(result.get("path").is_none());
+        assert!(result.get("contour").is_none());
+        assert_eq!(result["vertebra"], "L1");
+        assert_eq!(result["candidate"]["input_mode"], "transform");
+        assert_eq!(toolbox.take_latest_preview().unwrap(), images[0]);
+        assert!(toolbox.take_latest_preview().is_none());
+        assert_eq!(toolbox.render_counter, 1);
+        assert!(!fixture
+            .data_root
+            .join("work")
+            .join("tb")
+            .join("render_1.png")
+            .exists());
+
+        // Candidate cache allows rendering by vertebra without re-sending.
+        let chain = toolbox
+            .execute(
+                "propose_chain_from_seed",
+                &json!({
+                    "vertebra": "L1",
+                    "cx": 70, "cy": 50, "lam": 0.8, "phi_deg": 0,
+                }),
+            )
+            .unwrap();
+        assert_eq!(chain.0["found"], true);
+        let cached = toolbox.candidate_cache.get("L1").cloned().unwrap();
+        assert!(cached.get("cx").is_some());
+
+        // Non-preview tools return no images.
+        let (grid, grid_images) = toolbox
+            .execute("render_grid", &json!({"rows": 2, "cols": 2}))
+            .unwrap_or_else(|err| panic!("render_grid failed: {err}"));
+        assert_eq!(grid_images.len(), 1);
+        assert_eq!(grid["rows"], 2);
+
+        let (guide, no_images) = toolbox
+            .execute("get_annotation_guide", &json!({}))
+            .unwrap();
+        assert!(guide.as_str().unwrap().contains("标注指南"));
+        assert!(no_images.is_empty());
+    }
+
+    #[test]
+    fn render_argument_validation_matches_python_messages() {
+        let fixture = make_fixture();
+        let mut toolbox = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_frame", None, None),
+            None,
+        );
+        assert_eq!(
+            toolbox
+                .execute("render_template", &json!({"vertebra": "XX"}))
+                .unwrap_err(),
+            "unknown vertebra: XX"
+        );
+        assert_eq!(
+            toolbox
+                .execute("render_vertebra", &json!({"vertebra": "XX"}))
+                .unwrap_err(),
+            "unknown vertebra: 'XX'; pass vertebra (L1..S1) or candidate.vertebra"
+        );
+        assert_eq!(
+            toolbox
+                .execute("render_frame", &json!({"candidates": "bad"}))
+                .unwrap_err(),
+            "candidates must be a list or object"
+        );
+        assert_eq!(
+            toolbox
+                .execute("render_landmarks", &json!({"landmarks": []}))
+                .unwrap_err(),
+            "landmarks must be a non-empty list"
+        );
+        assert_eq!(
+            toolbox
+                .execute("list_templates", &json!({"vertebra": "XX"}))
+                .unwrap_err(),
+            "unknown vertebra: XX"
+        );
+        assert_eq!(
+            toolbox
+                .execute("adjust_candidate", &json!({"candidate": "x"}))
+                .unwrap_err(),
+            "candidate must be an object"
+        );
+        assert_eq!(
+            toolbox
+                .execute("propose_chain_from_seeds", &json!({"seeds": [{"vertebra":"L1"}]}))
+                .unwrap_err(),
+            "seeds must be a list of at least 2 candidates"
+        );
+        assert_eq!(
+            toolbox
+                .execute("track_from_previous", &json!({"vertebrae": ["XX"]}))
+                .unwrap_err(),
+            "vertebrae must be a list of L1..S1"
+        );
+        assert_eq!(
+            toolbox
+                .execute("mark_missing", &json!({"vertebra": "L1", "reason": "weird"}))
+                .unwrap_err(),
+            "unknown missing reason: weird"
+        );
+    }
+
+    #[test]
+    fn save_draft_writes_llm_draft_and_rejects_duplicates_and_manual_drafts() {
+        let fixture = make_fixture();
+        let mut toolbox = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_vertebra", Some("L1"), None),
+            None,
+        );
+        let (tool_result, images) = toolbox
+            .execute("save_draft", &draft_args())
+            .unwrap();
+        assert!(images.is_empty());
+        assert_eq!(tool_result["ok"], true);
+        assert_eq!(tool_result["saved"], true);
+        assert_eq!(tool_result["result"]["vertebra"], "L1");
+        assert_eq!(tool_result["result"]["review_state"], "draft");
+        assert_eq!(tool_result["result"]["source"], "llm");
+        assert_eq!(tool_result["result"]["frame"], "R01.jpg");
+        assert_eq!(toolbox.drafts.len(), 1);
+        assert_eq!(toolbox.drafts[0]["vertebra"], "L1");
+        assert_eq!(toolbox.wrote, true);
+        assert_eq!(toolbox.last_write_summary, "已保存 L1 草稿");
+        assert!(toolbox.write_complete());
+        // Annotation file now exists with draft.
+        let target = toolbox.write_target_path().unwrap();
+        assert!(target.exists());
+        let store = SubjectStore::new(&fixture.subject_root).unwrap();
+        let saved = store.load_frame(&fixture.image_path, 160, 120);
+        assert_eq!(saved.vertebrae["L1"].review_state, "draft");
+        assert_eq!(saved.vertebrae["L1"].source, "llm");
+        // Same vertebra twice in same run refused.
+        let err = toolbox.execute("save_draft", &draft_args()).unwrap_err();
+        assert!(err.contains("already saved or marked missing in this run"), "{err}");
+
+        // Another task: manual human draft is never overwritten and is skipped.
+        let fixture2 = make_fixture();
+        let mut session = Session::new(&fixture2.subject_root).unwrap();
+        let template = session.template("L1").unwrap().clone();
+        let mut human = Measurement::from_template(
+            &template,
+            &Transform {
+                cx: 60.0,
+                cy: 45.0,
+                lam: 0.8,
+                phi_deg: 0.0,
+            },
+        );
+        human.vertebra = "L1".to_string();
+        human.review_state = "draft".to_string();
+        human.source = "human".to_string();
+        session.open_image(&fixture2.image_path, 160, 120);
+        session.add_measurement(human).unwrap();
+        let mut toolbox = make_toolbox(
+            &fixture2,
+            make_job(&fixture2, "annotate_frame", None, None),
+            None,
+        );
+        let mut two = draft_args();
+        two["vertebra"] = json!("L1");
+        // All manual -> error.
+        let err = toolbox.execute("save_draft", &two).unwrap_err();
+        assert!(err.contains("refusing to overwrite manual draft(s)"), "{err}");
+        assert!(err.contains("existing non-LLM measurement draft") || err.contains("existing non-LLM"));
+        // Batch with one clean L2 + one manual L1 saves L2 and warns.
+        let (batch, _) = toolbox
+            .execute(
+                "save_drafts",
+                &json!({
+                    "candidates": [
+                        draft_args(),
+                        {
+                            "vertebra": "L2",
+                            "cx": 70, "cy": 50, "lam": 0.8, "phi_deg": 0,
+                            "template_version": 1
+                        }
+                    ]
+                }),
+            )
+            .unwrap();
+        assert_eq!(batch["ok"], true);
+        assert_eq!(batch["saved"], 1);
+        assert_eq!(batch["skipped"].as_array().unwrap().len(), 1);
+        assert!(toolbox
+            .job
+            .warnings()
+            .iter()
+            .any(|warning| warning.contains("人工草稿未覆盖")));
+        let saved = SubjectStore::new(&fixture2.subject_root)
+            .unwrap()
+            .load_frame(&fixture2.image_path, 160, 120);
+        assert_eq!(saved.vertebrae["L1"].source, "human");
+        assert_eq!(saved.vertebrae["L1"].centroid, [60.0, 45.0]);
+        assert_eq!(saved.vertebrae["L2"].source, "llm");
+    }
+
+    #[test]
+    fn confirmed_records_are_rejected_and_target_scope_enforced() {
+        let fixture = make_fixture();
+        let mut session = Session::new(&fixture.subject_root).unwrap();
+        let template = session.template("L1").unwrap().clone();
+        let mut confirmed = Measurement::from_template(
+            &template,
+            &Transform {
+                cx: 68.0,
+                cy: 48.0,
+                lam: 0.9,
+                phi_deg: 1.0,
+            },
+        );
+        confirmed.vertebra = "L1".to_string();
+        confirmed.review_state = "confirmed".to_string();
+        confirmed.source = "human".to_string();
+        session.open_image(&fixture.image_path, 160, 120);
+        session.add_measurement(confirmed).unwrap();
+
+        let mut toolbox = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_vertebra", Some("L1"), None),
+            None,
+        );
+        let err = toolbox.execute("save_draft", &draft_args()).unwrap_err();
+        assert!(err.contains("confirmed"), "{err}");
+        // Target scope refuses L2 before even reaching draft write.
+        let mut l2 = draft_args();
+        l2["vertebra"] = json!("L2");
+        let err = toolbox.execute("save_draft", &l2).unwrap_err();
+        assert!(err.contains("this task only allows L1"), "{err}");
+        // Review task refuses writes (not even available).
+        let mut review = make_toolbox(
+            &fixture,
+            make_job(&fixture, "review", None, None),
+            None,
+        );
+        assert_eq!(
+            review.execute("mark_missing", &json!({"vertebra": "L1"})).unwrap_err(),
+            "tool not available: mark_missing"
+        );
+
+        // Allowed pending vertebrae subset enforced.
+        let fixture2 = make_fixture();
+        let mut allowed = HashSet::new();
+        allowed.insert("L1".to_string());
+        let mut pending = make_toolbox(
+            &fixture2,
+            make_job(&fixture2, "track_frames", None, None),
+            Some(allowed),
+        );
+        let err = pending.execute("save_draft", &l2).unwrap_err();
+        assert!(err.contains("L2 is not a pending target level for R01.jpg"), "{err}");
+        let (saved, _) = pending.execute("save_draft", &draft_args()).unwrap();
+        assert_eq!(saved["ok"], true);
+        assert!(pending.write_complete());
+    }
+
+    #[test]
+    fn mark_missing_writes_draft_and_repeat_writes_stay_isolated() {
+        let fixture = make_fixture();
+        // Primary confirmed L1.
+        let mut session = Session::new(&fixture.subject_root).unwrap();
+        let template = session.template("L1").unwrap().clone();
+        let mut primary = Measurement::from_template(
+            &template,
+            &Transform {
+                cx: 66.0,
+                cy: 46.0,
+                lam: 0.9,
+                phi_deg: 0.0,
+            },
+        );
+        primary.vertebra = "L1".to_string();
+        primary.review_state = "confirmed".to_string();
+        primary.source = "human".to_string();
+        session.open_image(&fixture.image_path, 160, 120);
+        session.add_measurement(primary).unwrap();
+
+        let mut toolbox = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_frame", None, None),
+            None,
+        );
+        let (missing, _) = toolbox
+            .execute(
+                "mark_missing",
+                &json!({"vertebra": "L2", "reason": "occluded", "note": "重叠"}),
+            )
+            .unwrap();
+        assert_eq!(missing["ok"], true);
+        assert_eq!(missing["review_state"], "draft");
+        assert_eq!(missing["source"], "llm");
+        assert_eq!(missing["reason"], "occluded");
+        assert_eq!(toolbox.missing.len(), 1);
+        assert_eq!(toolbox.missing[0]["note"], "重叠");
+        assert_eq!(toolbox.last_write_summary, "已标记 L2 缺失");
+        assert!(toolbox.wrote);
+
+        // Repeat job is blind and writes only repeat-scoped draft.
+        let mut blind = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_vertebra", Some("L1"), Some("R2")),
+            None,
+        );
+        let (saved, _) = blind.execute("save_draft", &draft_args()).unwrap();
+        assert_eq!(saved["ok"], true);
+        let repeat_target = blind.write_target_path().unwrap();
+        assert!(repeat_target.exists());
+        let repeat_frame = SubjectStore::new(&fixture.subject_root)
+            .unwrap()
+            .load_repeat(&fixture.image_path, "R2", 160, 120)
+            .unwrap();
+        assert_eq!(repeat_frame.vertebrae["L1"].review_state, "draft");
+        assert_eq!(repeat_frame.vertebrae["L1"].source, "llm");
+        // Primary annotation untouched.
+        let primary_frame = SubjectStore::new(&fixture.subject_root)
+            .unwrap()
+            .load_frame(&fixture.image_path, 160, 120);
+        assert_eq!(primary_frame.vertebrae["L1"].review_state, "confirmed");
+        assert_eq!(primary_frame.vertebrae["L1"].source, "human");
+
+        // mark_missing with existing confirmed repeat record is rejected.
+        let mut repeat_confirmed = Session::new(&fixture.subject_root).unwrap();
+        let mut missing_record = MissingRecord::new("L1");
+        missing_record.review_state = "confirmed".to_string();
+        missing_record.source = "human".to_string();
+        repeat_confirmed
+            .open_repeat(&fixture.image_path, "R3", 160, 120)
+            .unwrap();
+        repeat_confirmed.mark_missing(missing_record).unwrap();
+        let mut blind2 = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_vertebra", Some("L1"), Some("R3")),
+            None,
+        );
+        let err = blind2
+            .execute("mark_missing", &json!({"vertebra": "L1"}))
+            .unwrap_err();
+        assert!(err.contains("confirmed"), "{err}");
+        // Blind get_qc_issues is unavailable.
+        let err = blind2.execute("get_qc_issues", &json!({})).unwrap_err();
+        assert_eq!(err, "tool not available: get_qc_issues");
+        // Repeat track_from_previous is excluded from schema/dispatch.
+        let err = blind2
+            .execute("track_from_previous", &json!({}))
+            .unwrap_err();
+        assert_eq!(err, "tool not available: track_from_previous");
+    }
+
+    #[test]
+    fn adjust_and_batch_validation_edges() {
+        let fixture = make_fixture();
+        let mut toolbox = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_frame", None, None),
+            None,
+        );
+        let (adjusted, _) = toolbox
+            .execute(
+                "adjust_candidate",
+                &json!({
+                    "candidate": {
+                        "vertebra": "L1",
+                        "cx": 70, "cy": 50, "lam": 0.8, "phi_deg": 0
+                    },
+                    "dx": 2.0, "dy": -1.0, "scale_factor": 1.1, "rotate_deg": 3.0
+                }),
+            )
+            .unwrap();
+        assert_eq!(adjusted["cx"], 72.0);
+        assert_eq!(adjusted["cy"], 49.0);
+        assert_eq!(adjusted["lam"], 0.88);
+        assert_eq!(adjusted["phi_deg"], 3.0);
+
+        assert_eq!(
+            toolbox
+                .execute("save_drafts", &json!({"candidates": "bad"}))
+                .unwrap_err(),
+            "candidates must be a list"
+        );
+        assert_eq!(
+            toolbox
+                .execute("save_drafts", &json!({"candidates": []}))
+                .unwrap_err(),
+            "candidates must not be empty"
+        );
+        let too_many: Vec<Value> = (0..7).map(|_| draft_args()).collect();
+        let err = toolbox
+            .execute("save_drafts", &json!({"candidates": too_many}))
+            .unwrap_err();
+        assert_eq!(err, "at most 6 candidates per call");
+
+        let (templates, _) = toolbox
+            .execute("list_templates", &json!({"vertebra": "L1"}))
+            .unwrap();
+        assert!(templates["templates"]["L1"].is_array());
+        let (ctx, _) = toolbox.execute("get_frame_context", &json!({})).unwrap();
+        assert_eq!(ctx["subject"], "0001");
+        assert_eq!(ctx["frame"], "R01.jpg");
+        let (track, _) = toolbox
+            .execute("track_from_previous", &json!({"vertebrae": ["L1"]}))
+            .unwrap();
+        assert_eq!(track["found"], false);
+    }
+}

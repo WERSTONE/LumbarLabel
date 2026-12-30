@@ -3,24 +3,21 @@
   Run the LumbarLabel Tauri v2 desktop shell in development mode.
 
 .DESCRIPTION
-  Checks for npm and Cargo, installs frontend/node_modules if missing (unless -NoInstall),
-  exports sidecar environment variables (LUMBARLABEL_REPO_ROOT, PYTHONPATH, optional
-  LUMBARLABEL_DATA_ROOT / LUMBARLABEL_PYTHON), then runs the Tauri CLI `dev` from
-  src-tauri.
+  Checks for npm and Cargo, builds the Rust API and MCP binaries, installs
+  frontend/node_modules if missing (unless -NoInstall), sets LUMBARLABEL_REPO_ROOT,
+  LUMBARLABEL_API_SIDECAR (debug Rust API binary) and optional LUMBARLABEL_DATA_ROOT,
+  then runs the Tauri CLI `dev` from src-tauri.
 
   Tauri CLI resolution order:
     1. Local npm CLI at frontend/node_modules/.bin/tauri(.cmd) (if @tauri-apps/cli is installed)
     2. cargo tauri (requires: cargo install tauri-cli --version "^2")
 
   The Tauri CLI runs `npm --prefix frontend run dev` and starts the Rust app,
-  which spawns its own Python API sidecar on a free loopback port (preferring 8765)
+  which spawns its own Rust API sidecar on a free loopback port (preferring 8765)
   with a fresh per-launch token; it never reuses an existing server.
 
 .PARAMETER DataRoot
   Sets LUMBARLABEL_DATA_ROOT for the sidecar (default: saved data directory, otherwise Documents/LumbarLabel).
-
-.PARAMETER Python
-  Sets LUMBARLABEL_PYTHON for the sidecar. Must be an existing executable path.
 
 .PARAMETER NoInstall
   Do not run `npm --prefix frontend install` when frontend/node_modules is missing.
@@ -33,7 +30,6 @@
 #>
 param(
     [string]$DataRoot = "",
-    [string]$Python = "",
     [switch]$NoInstall
 )
 
@@ -66,29 +62,22 @@ if (-not (Test-Path (Join-Path $frontend "node_modules"))) {
     throw "frontend/node_modules is missing. Run: npm --prefix frontend install"
 }
 
-$env:LUMBARLABEL_REPO_ROOT = $root
-$env:PYTHONPATH = Join-Path $root "src"
-if ($DataRoot) { $env:LUMBARLABEL_DATA_ROOT = $DataRoot }
-if ($Python) {
-    if (-not (Test-Path $Python)) { throw "Python not found: $Python" }
-    $env:LUMBARLABEL_PYTHON = $Python
-} else {
-    $venvPython = Join-Path $root ".venv\Scripts\python.exe"
-    if (-not (Test-Path $venvPython)) {
-        if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
-            throw "Python .venv not found and uv is not installed. Install uv and run: uv sync"
-        }
-        Write-Host "[run-tauri] Syncing Python environment (uv sync)..."
-        Push-Location $root
-        try {
-            & uv sync
-            if ($LASTEXITCODE -ne 0) { throw "uv sync failed with exit code $LASTEXITCODE" }
-        } finally {
-            Pop-Location
-        }
-    }
-    if (Test-Path $venvPython) { $env:LUMBARLABEL_PYTHON = $venvPython }
+Write-Host "[run-tauri] Building Rust API and MCP binaries (cargo build)..."
+& cargo build --manifest-path (Join-Path $root "rust\Cargo.toml") -p lumbarlabel-api -p lumbarlabel-mcp
+if ($LASTEXITCODE -ne 0) {
+    throw "cargo build failed with exit code $LASTEXITCODE. Run: cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp"
 }
+$apiExe = Join-Path $root "rust\target\debug\lumbarlabel-api.exe"
+if (-not (Test-Path $apiExe)) {
+    $apiExe = Join-Path $root "rust\target\debug\lumbarlabel-api"
+}
+if (-not (Test-Path $apiExe)) {
+    throw "Rust API binary not found after build under rust\target\debug. Run: cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-api"
+}
+
+$env:LUMBARLABEL_REPO_ROOT = $root
+$env:LUMBARLABEL_API_SIDECAR = $apiExe
+if ($DataRoot) { $env:LUMBARLABEL_DATA_ROOT = $DataRoot }
 
 $localTauriCmd = Join-Path $frontend "node_modules\.bin\tauri.cmd"
 $localTauriSh = Join-Path $frontend "node_modules\.bin\tauri"

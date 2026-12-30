@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Run LumbarLabel as a local browser app (Python API + built frontend or Vite dev server).
+# Run LumbarLabel as a local browser app (Rust API + built frontend or Vite dev server).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PORT="${LUMBARLABEL_PORT:-8765}"
 DATA_ROOT="${LUMBARLABEL_DATA_ROOT:-}"
-PYTHON_PATH="${LUMBARLABEL_PYTHON:-}"
 DEV=0
 BUILD=0
 NO_BROWSER=0
@@ -15,34 +14,29 @@ while [ $# -gt 0 ]; do
     --no-browser) NO_BROWSER=1; shift ;;
     --port) PORT="${2:?missing port}"; shift 2 ;;
     --data-root) DATA_ROOT="${2:?missing path}"; shift 2 ;;
-    --python) PYTHON_PATH="${2:?missing path}"; shift 2 ;;
     -h|--help)
-      echo "Usage: ./run-web.sh [--dev] [--build] [--port N] [--data-root DIR] [--python PATH] [--no-browser]"
+      echo "Usage: ./run-web.sh [--dev] [--build] [--port N] [--data-root DIR] [--no-browser]"
       exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
-if [ ! -x "$ROOT/.venv/bin/python" ] && [ ! -x "$ROOT/.venv/Scripts/python.exe" ]; then
-  if command -v uv >/dev/null 2>&1; then
-    echo "[run-web] Syncing Python environment (uv sync)..."
-    (cd "$ROOT" && uv sync --dev)
-  fi
+
+export PATH="$HOME/.cargo/bin:$PATH"
+if ! command -v cargo >/dev/null 2>&1; then
+  echo "cargo not found. Install Rust stable from https://rustup.rs/." >&2
+  exit 1
 fi
-export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
-export PYTHONNOUSERSITE=1
-if [ -z "$PYTHON_PATH" ]; then
-  if [ -x "$ROOT/.venv/bin/python" ]; then
-    PYTHON_PATH="$ROOT/.venv/bin/python"
-  elif [ -x "$ROOT/.venv/Scripts/python.exe" ]; then
-    PYTHON_PATH="$ROOT/.venv/Scripts/python.exe"
-  elif command -v python3 >/dev/null 2>&1; then
-    PYTHON_PATH="$(command -v python3)"
-  else
-    PYTHON_PATH="$(command -v python || true)"
-  fi
+echo "[run-web] Building Rust API and MCP server (cargo build -p lumbarlabel-api -p lumbarlabel-mcp)..."
+if ! cargo build --manifest-path "$ROOT/rust/Cargo.toml" -p lumbarlabel-api -p lumbarlabel-mcp; then
+  echo "cargo build failed. Run: cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp" >&2
+  exit 1
 fi
-if [ -z "$PYTHON_PATH" ]; then
-  echo "Python not found. Run uv sync --dev in the repository root." >&2
+API_BIN="$ROOT/rust/target/debug/lumbarlabel-api"
+if [ ! -x "$API_BIN" ] && [ -x "$ROOT/rust/target/debug/lumbarlabel-api.exe" ]; then
+  API_BIN="$ROOT/rust/target/debug/lumbarlabel-api.exe"
+fi
+if [ ! -x "$API_BIN" ]; then
+  echo "Rust API binary not found after build under rust/target/debug. Run: cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp" >&2
   exit 1
 fi
 if [ ! -d "$ROOT/frontend/node_modules" ]; then
@@ -64,7 +58,7 @@ fi
 if [ "$DEV" = "1" ]; then
   export LUMBARLABEL_API_PORT="$PORT"
   LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/lumbarlabel-web.XXXXXX")"
-  "$PYTHON_PATH" -m lumbarlabel.api --host 127.0.0.1 --port "$PORT" "${DATA_ARGS[@]}" \
+  "$API_BIN" --host 127.0.0.1 --port "$PORT" "${DATA_ARGS[@]}" \
     >"$LOG_DIR/api.out.log" 2>"$LOG_DIR/api.err.log" &
   API_PID=$!
   cleanup() {
@@ -85,4 +79,4 @@ if [ "$BUILD" = "1" ] || [ ! -f "$ROOT/frontend/dist/index.html" ]; then
 fi
 open_browser "http://127.0.0.1:$PORT/"
 echo "[run-web] Serving LumbarLabel at http://127.0.0.1:$PORT/ (Ctrl+C to stop)"
-exec "$PYTHON_PATH" -m lumbarlabel.api --host 127.0.0.1 --port "$PORT" "${DATA_ARGS[@]}" --static "$ROOT/frontend/dist"
+exec "$API_BIN" --host 127.0.0.1 --port "$PORT" "${DATA_ARGS[@]}" --static "$ROOT/frontend/dist"

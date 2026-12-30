@@ -17,7 +17,7 @@
   <img src="docs/images/demo.gif" alt="LumbarLabel 界面演示：主标注、待复核队列、盲标对比与结果导出" width="100%">
 </p>
 
-LumbarLabel 把模板化椎体标注、人工确认与复核、盲标重复性评估和结果导出放在同一个本地桌面应用里。桌面端基于 Tauri v2 + React/TypeScript，本地 Python API 进程负责几何、存储、导出与模型调用；数据与标注文件始终保存在本机。
+LumbarLabel 把模板化椎体标注、人工确认与复核、盲标重复性评估和结果导出放在同一个本地桌面应用里。桌面端基于 Tauri v2 + React/TypeScript，本地 Rust API 进程负责几何、存储、导出与模型调用；数据与标注文件始终保存在本机。
 
 ## 特性
 
@@ -32,7 +32,7 @@ LumbarLabel 把模板化椎体标注、人工确认与复核、盲标重复性�
 </tr>
 <tr>
 <td width="50%" valign="top"><b>AI 助手</b><br>连接 OpenAI 兼容视觉模型，支持当前椎体、当前帧标注、只读复核与批量跟踪；仅生成草稿。</td>
-<td width="50%" valign="top"><b>MCP</b><br>提供 21 个视觉标注工具，支持候选与盲标作用域；应用内配置向导可生成 Claude Desktop / Cursor / VS Code 配置；支持打包独立 MCP server。</td>
+<td width="50%" valign="top"><b>MCP</b><br>提供 21 个视觉标注工具，支持候选与盲标作用域；应用内配置向导可生成 Claude Desktop / Cursor / VS Code 配置；独立 MCP server 为 Rust 二进制并随桌面安装包分发。</td>
 </tr>
 </table>
 
@@ -57,53 +57,56 @@ LumbarLabel 把模板化椎体标注、人工确认与复核、盲标重复性�
 
 ## 开发与测试
 
-需要 Python 3.11（使用 uv）、Node.js 20+；桌面开发还需要 Rust stable、VS Build Tools 2022（Windows）或 Linux 系统依赖。
+需要 Rust stable 与 Node.js 20+；桌面开发还需要 VS Build Tools 2022（Windows）或 Linux 系统依赖。后端为 Rust workspace（`rust/Cargo.toml`）：
+
+- `rust/crates/lumbarlabel-core` — 几何、存储、导出、QC、跟踪、AI 助手与 MCP 操作
+- `rust/crates/lumbarlabel-api` — 本地 HTTP API sidecar（`lumbarlabel-api`）
+- `rust/crates/lumbarlabel-mcp` — 独立 MCP stdio server（`lumbarlabel-mcp`）
+- `src-tauri/` — Tauri v2 桌面外壳，启动并守护本机 API sidecar
 
 ```powershell
 # Windows PowerShell
-uv sync --dev
+cargo test --manifest-path rust/Cargo.toml --workspace
 npm --prefix frontend install
-uv run pytest
 npm --prefix frontend run test
 npm --prefix frontend run build
 
-.\run-web.ps1      # 浏览器模式
-.\run-tauri.ps1    # 桌面开发模式
+.\run-web.ps1      # 浏览器模式（自动构建并启动 Rust API）
+.\run-tauri.ps1    # 桌面开发模式（自动构建 Rust API/MCP）
 ```
 
 ```bash
 # Linux
-uv sync --dev
+cargo test --manifest-path rust/Cargo.toml --workspace
 npm --prefix frontend install
-uv run pytest
 npm --prefix frontend run test
 npm --prefix frontend run build
 
-./run-web.sh       # 浏览器模式
-./run-tauri.sh     # 桌面开发模式
+./run-web.sh       # 浏览器模式（自动构建 Rust API/MCP 并启动）
+./run-tauri.sh     # 桌面开发模式（自动构建 Rust API/MCP）
 ```
+
+`run-web` 使用 `rust/target/debug/lumbarlabel-api(.exe)`；`run-tauri` 会先执行 `cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp`，再通过 `LUMBARLABEL_API_SIDECAR` 指向 debug API 二进制启动桌面壳。
 
 ### 本地打包
 
-在 `tauri build` 之前必须同时构建 API sidecar 和 MCP server（`lumbarlabel-mcp` / `lumbarlabel-mcp.exe`），否则缺少打包资源会导致构建失败。
+在 `tauri build` 之前必须同时构建发布模式的 API sidecar 和 MCP server（`lumbarlabel-api(.exe)` / `lumbarlabel-mcp(.exe)`），并把它们放到 `src-tauri/bin`，否则缺少打包资源会导致构建失败。
 
 ```powershell
 # Windows x64
-.\scripts\build_sidecar.ps1
-.\scripts\build_mcp_server.ps1
+.\scripts\build_rust_binaries.ps1
 cd src-tauri
 ..\frontend\node_modules\.bin\tauri.cmd build --bundles nsis
 ```
 
 ```bash
 # Linux x64（Ubuntu 需先安装 libwebkit2gtk-4.1-dev、librsvg2-dev、libayatana-appindicator3-dev 等依赖）
-./scripts/build_sidecar.sh
-./scripts/build_mcp_server.sh
+./scripts/build_rust_binaries.sh
 cd src-tauri
 ../frontend/node_modules/.bin/tauri build --bundles deb,appimage
 ```
 
-也可以直接运行 `uv run python scripts/build_sidecar.py` 与 `uv run python scripts/build_mcp_server.py`。
+`build_rust_binaries` 脚本等价于执行 `cargo build --release --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp` 并将产物复制到 `src-tauri/bin`（Linux 同时 `chmod +x`）。
 
 ## 文档
 

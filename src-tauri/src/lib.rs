@@ -64,10 +64,10 @@ fn choose_free_port() -> Option<u16> {
     Some(port)
 }
 
-/// Windows Job Object with KILL_ON_JOB_CLOSE so the PyInstaller onefile
-/// bootloader *and* its child server process are terminated when the app exits
-/// (even on forced termination). Without this, killing the bootloader can leave
-/// the onefile child alive holding port 8765.
+/// Windows Job Object with KILL_ON_JOB_CLOSE so the API sidecar and any child
+/// processes are terminated when the app exits (even on forced termination).
+/// Without this, killing the launcher could leave a child process alive
+/// holding the API port.
 #[cfg(windows)]
 mod job {
     use std::io;
@@ -182,7 +182,6 @@ impl SidecarProcess {
         #[cfg(windows)]
         if !terminated_by_job {
             // Fallback when job assignment failed: kill the whole process tree.
-            // Needed for PyInstaller onefile whose server runs in a child process.
             use std::os::windows::process::CommandExt;
             let mut command = Command::new("taskkill");
             command
@@ -199,7 +198,7 @@ impl SidecarProcess {
         #[cfg(unix)]
         {
             // The child was started as a process-group leader. Signal the whole
-            // group so PyInstaller onefile's server child exits with it.
+            // group so any child processes exit with it.
             if let Ok(pid) = i32::try_from(self.child.id()) {
                 unsafe {
                     libc::kill(-pid, libc::SIGTERM);
@@ -228,21 +227,23 @@ struct SidecarState {
 
 /// How the local API sidecar will be launched.
 enum Sidecar {
-    /// Standalone PyInstaller executable (explicit env path or bundled Tauri resource).
+    /// Standalone executable (explicit env path or bundled Tauri resource).
     Bundled { exe: PathBuf },
-    /// Development fallback: `<repo>/.venv` Python running `-m lumbarlabel.api`.
-    Python { repo_root: PathBuf, python: OsString },
+    /// Development fallback: Rust API binary under `rust/target/{debug,release}`.
+    Development { exe: PathBuf },
 }
 
 impl Sidecar {
+    fn exe(&self) -> &Path {
+        match self {
+            Sidecar::Bundled { exe } | Sidecar::Development { exe } => exe,
+        }
+    }
+
     fn describe(&self) -> String {
         match self {
             Sidecar::Bundled { exe } => format!("bundled exe={}", exe.display()),
-            Sidecar::Python { repo_root, python } => format!(
-                "python={} -m lumbarlabel.api (repo={})",
-                python.to_string_lossy(),
-                repo_root.display()
-            ),
+            Sidecar::Development { exe } => format!("dev exe={}", exe.display()),
         }
     }
 }
@@ -277,13 +278,19 @@ fn api_healthy(port: u16, timeout: Duration) -> bool {
     status_line.contains(" 200")
 }
 
-/// Locate the repository root containing `src/lumbarlabel` (dev fallback only).
+fn is_repo_root(dir: &Path) -> bool {
+    dir.join("rust").join("Cargo.toml").is_file()
+        && (dir.join("src-tauri").is_dir() || dir.join("frontend").is_dir())
+}
+
+/// Locate the repository root containing `rust/Cargo.toml` and `src-tauri` or
+/// `frontend` (dev fallback only).
 /// Order: LUMBARLABEL_REPO_ROOT, ancestors of the current exe, ancestors of cwd.
 fn resolve_repo_root() -> Option<PathBuf> {
     if let Some(value) = env::var_os("LUMBARLABEL_REPO_ROOT") {
         if !value.is_empty() {
             let candidate = PathBuf::from(value);
-            if candidate.join("src").join("lumbarlabel").is_dir() {
+            if is_repo_root(&candidate) {
                 return Some(candidate);
             }
         }
@@ -302,9 +309,7 @@ fn resolve_repo_root() -> Option<PathBuf> {
     for start in starts {
         let mut current: Option<&Path> = Some(start.as_path());
         while let Some(dir) = current {
-            if dir.join("src").join("lumbarlabel").is_dir()
-                && (dir.join("src-tauri").is_dir() || dir.join("pyproject.toml").is_file())
-            {
+            if is_repo_root(dir) {
                 return Some(dir.to_path_buf());
             }
             current = dir.parent();
@@ -313,36 +318,19 @@ fn resolve_repo_root() -> Option<PathBuf> {
     None
 }
 
-/// Resolve the dev Python interpreter: LUMBARLABEL_PYTHON, then the uv-managed
-/// repo `.venv` (create it with `uv sync`), then `python` / `python3` from PATH.
-fn resolve_python(repo_root: &Path) -> OsString {
-    if let Some(value) = env::var_os("LUMBARLABEL_PYTHON") {
-        if !value.is_empty() {
-            return value;
+/// Locate the development Rust API binary in the repository checkout.
+/// Order: `rust/target/debug`, then `rust/target/release`.
+fn resolve_dev_sidecar(repo_root: &Path) -> Option<PathBuf> {
+    let target_dir = repo_root.join("rust").join("target");
+    for profile in ["debug", "release"] {
+        for name in sidecar_file_names() {
+            let candidate = target_dir.join(profile).join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
     }
-
-    let candidates: Vec<PathBuf> = vec![
-        repo_root
-            .join(".venv")
-            .join("Scripts")
-            .join("python.exe"),
-        repo_root.join(".venv").join("bin").join("python"),
-    ];
-    for candidate in &candidates {
-        if candidate.is_file() {
-            return candidate.clone().into_os_string();
-        }
-    }
-
-    #[cfg(windows)]
-    {
-        OsString::from("python")
-    }
-    #[cfg(not(windows))]
-    {
-        OsString::from("python3")
-    }
+    None
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -406,17 +394,6 @@ fn resolve_data_root() -> OsString {
     }
 }
 
-fn build_pythonpath(repo_root: &Path) -> OsString {
-    let src = repo_root.join("src");
-    let mut parts = vec![src.clone()];
-    if let Some(existing) = env::var_os("PYTHONPATH") {
-        if !existing.is_empty() {
-            parts.extend(env::split_paths(&existing));
-        }
-    }
-    env::join_paths(parts).unwrap_or_else(|_| src.into_os_string())
-}
-
 fn sidecar_file_names() -> &'static [&'static str] {
     #[cfg(windows)]
     {
@@ -467,7 +444,8 @@ fn find_bundled_sidecar(resource_dir: Option<&Path>) -> Option<PathBuf> {
 /// Sidecar resolution order:
 /// 1. `LUMBARLABEL_API_SIDECAR` explicit executable path;
 /// 2. bundled resource executable next to the app binary / in resource_dir;
-/// 3. dev fallback: repo `.venv` Python running `-m lumbarlabel.api`.
+/// 3. dev fallback: Rust API binary in the repo checkout (`rust/target/debug`
+///    preferred, then `rust/target/release`).
 fn resolve_sidecar(resource_dir: Option<&Path>) -> Option<Sidecar> {
     if let Some(value) = env::var_os(SIDECAR_ENV) {
         if !value.is_empty() {
@@ -488,8 +466,8 @@ fn resolve_sidecar(resource_dir: Option<&Path>) -> Option<Sidecar> {
     }
 
     let repo_root = resolve_repo_root()?;
-    let python = resolve_python(&repo_root);
-    Some(Sidecar::Python { repo_root, python })
+    let exe = resolve_dev_sidecar(&repo_root)?;
+    Some(Sidecar::Development { exe })
 }
 
 fn apply_spawn_options(command: &mut Command) {
@@ -525,9 +503,6 @@ fn spawn_bundled_sidecar(
         .arg("--data-root")
         .arg(data_root)
         .env("LUMBARLABEL_API_TOKEN", token)
-        .env_remove("PYTHONPATH")
-        .env_remove("PYTHONHOME")
-        .env("PYTHONIOENCODING", "utf-8")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -536,47 +511,7 @@ fn spawn_bundled_sidecar(
     }
     apply_spawn_options(&mut command);
     command.spawn().map_err(|err| {
-        format!(
-            "failed to spawn bundled API sidecar ({}): {}",
-            exe.display(),
-            err
-        )
-    })
-}
-
-fn spawn_python_sidecar(
-    repo_root: &Path,
-    python: &OsString,
-    port: u16,
-    token: &str,
-    data_root: &OsString,
-) -> Result<Child, String> {
-    let mut command = Command::new(python);
-    command
-        .arg("-m")
-        .arg("lumbarlabel.api")
-        .arg("--host")
-        .arg(API_HOST)
-        .arg("--port")
-        .arg(port.to_string())
-        .arg("--data-root")
-        .arg(data_root)
-        .env("LUMBARLABEL_API_TOKEN", token)
-        .current_dir(repo_root)
-        .env("PYTHONPATH", build_pythonpath(repo_root))
-        .env("PYTHONNOUSERSITE", "1")
-        .env("PYTHONIOENCODING", "utf-8")
-        .env("PYTHONUNBUFFERED", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    apply_spawn_options(&mut command);
-    command.spawn().map_err(|err| {
-        format!(
-            "failed to spawn Python API sidecar ({}): {}",
-            python.to_string_lossy(),
-            err
-        )
+        format!("failed to spawn API sidecar ({}): {}", exe.display(), err)
     })
 }
 
@@ -599,17 +534,12 @@ fn launch_sidecar(
     let data_root = resolve_data_root();
     let Some(sidecar) = resolve_sidecar(resource_dir) else {
         eprintln!(
-            "[lumbarlabel] no API sidecar found (set LUMBARLABEL_API_SIDECAR, bundle lumbarlabel-api, or use a repo checkout with `uv sync`); API not started"
+            "[lumbarlabel] no API sidecar found (set LUMBARLABEL_API_SIDECAR, bundle lumbarlabel-api, or run `cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-api` in the repo checkout); API not started"
         );
         return None;
     };
 
-    let result = match &sidecar {
-        Sidecar::Bundled { exe } => spawn_bundled_sidecar(exe, port, token, &data_root),
-        Sidecar::Python { repo_root, python } => {
-            spawn_python_sidecar(repo_root, python, port, token, &data_root)
-        }
-    };
+    let result = spawn_bundled_sidecar(sidecar.exe(), port, token, &data_root);
 
     match result {
         Ok(mut child) => {

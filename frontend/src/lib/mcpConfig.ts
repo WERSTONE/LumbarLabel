@@ -96,6 +96,11 @@ export function downloadTextFile(
   anchor.click();
   anchor.remove();
   if (revoke && typeof URL.revokeObjectURL === 'function') {
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const revokeObjectURL = URL.revokeObjectURL;
+    window.setTimeout(() => {
+      if (typeof revokeObjectURL === 'function') {
+        revokeObjectURL.call(URL, url);
+      }
+    }, 1000);
   }
 }

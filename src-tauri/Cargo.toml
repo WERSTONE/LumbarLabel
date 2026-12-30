@@ -1,7 +1,7 @@
 [package]
 name = "lumbarlabel"
 version = "0.1.1"
-description = "LumbarLabel desktop shell (Tauri v2 + React/TS frontend + Python API sidecar)"
+description = "LumbarLabel desktop shell (Tauri v2 + React/TS frontend + Rust API sidecar)"
 authors = ["LumbarLabel"]
 edition = "2021"
 

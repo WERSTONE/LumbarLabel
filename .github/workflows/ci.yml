@@ -7,31 +7,22 @@ on:
   workflow_dispatch:
 
 jobs:
-  python:
-    runs-on: windows-latest
+  rust:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
         with:
-          enable-cache: true
-          python-version: "3.11"
-      - name: Install Python dependencies
-        run: uv sync --dev
-      - name: Run pytest
-        run: uv run pytest
-
-  python-linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          enable-cache: true
-          python-version: "3.11"
-      - name: Install Python dependencies
-        run: uv sync --dev
-      - name: Run pytest
-        run: uv run pytest
+          workspaces: "rust -> target"
+      - name: Cargo check
+        run: cargo check --manifest-path rust/Cargo.toml --workspace
+      - name: Cargo test
+        run: cargo test --manifest-path rust/Cargo.toml --workspace
 
   frontend:
     runs-on: ubuntu-latest

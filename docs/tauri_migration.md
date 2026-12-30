@@ -3,21 +3,27 @@
 ## Topology
 
 ```text
-frontend/ (React 19 + TS + Vite) --HTTP /api--> src/lumbarlabel/api/ (stdlib HTTP sidecar)
+frontend/ (React 19 + TS + Vite) --HTTP /api--> rust/crates/lumbarlabel-api/ (Rust HTTP sidecar)
                                                      │ reuses core, short-lived Session
                                                      ▼
-src/lumbarlabel/core/ (geometry, models, store, session, imaging, export, qc, tracking, mcp_* modules) + api/handlers_* + core/agent/*
+rust/crates/lumbarlabel-core/ (geometry, models, store, session, imaging, export, qc, tracking, mcp_ops, agent modules)
+rust/crates/lumbarlabel-mcp/ (standalone stdio MCP server over core)
 src-tauri/ (Tauri v2 shell: serves frontend/dist, spawns/cleans sidecar)
 ```
 
+The backend was migrated from the former Python implementation to this Rust workspace; the HTTP
+contract below stays unchanged.
+
 - Frontend: React 19 + TypeScript + Vite, dark desktop UI, custom traffic-light titlebar,
-  API base `/api` (overridable via `VITE_API_BASE`). Geometry TS mirrors Python:
+  API base `/api` (overridable via `VITE_API_BASE`). Geometry TS mirrors the Rust core:
   `p' = (cx,cy) + lam * R(phi) * (p - template.centroid)`, angle `wrap(template.angle_deg + phi_deg)`,
   area `template.area_px2 * lam^2`.
-- Python API: binds `127.0.0.1` only; stdlib HTTP server (no extra framework); UTF-8 JSON; errors
+- Rust API (`lumbarlabel-api`): binds `127.0.0.1` only; tokio/axum HTTP server; UTF-8 JSON; errors
   `{ "error": "...", "detail": "..." }` with 4xx/5xx. When `LUMBARLABEL_API_TOKEN` is set, every
   `/api/*` request except `/api/health` requires `X-LumbarLabel-Token` or `?token=` (constant-time
   check, 401 on failure). CORS reflects only loopback/Tauri origins.
+- MCP server (`lumbarlabel-mcp`): standalone Rust stdio binary reusing `lumbarlabel-core`; see
+  [`mcp.md`](mcp.md).
 - Tauri shell: window controls only (custom titlebar); generates a random per-launch token and
   chooses a free loopback port, spawns the sidecar with `LUMBARLABEL_API_TOKEN`, exposes
   `get_api_config` to the frontend, forwards logs and kills its sidecar tree on exit (Job Object).
@@ -26,13 +32,15 @@ src-tauri/ (Tauri v2 shell: serves frontend/dist, spawns/cleans sidecar)
 ## Sidecar CLI and static serving
 
 ```text
-python -m lumbarlabel.api --host 127.0.0.1 --port 8765 --data-root <dir> [--static frontend/dist]
+rust/target/release/lumbarlabel-api(.exe) --host 127.0.0.1 --port 8765 --data-root <dir> [--static frontend/dist] [--log-level INFO]
 ```
 
-With `--static`, the server serves `frontend/dist` and SPA fallback at `/`. Data root lookup for
-the Python API and Tauri shell is `LUMBARLABEL_DATA_ROOT` first; otherwise the directory selected
-in Settings (persisted in `~/.lumbarlabel/settings.json`); otherwise `~/Documents/LumbarLabel`
-on both Windows and Linux. `run-web.ps1` / `run-web.sh` use `LUMBARLABEL_DATA_ROOT` or the same
+For development, build/run `rust/target/debug/lumbarlabel-api(.exe)` (or
+`cargo run --manifest-path rust/Cargo.toml -p lumbarlabel-api -- ...`). With `--static`, the server
+serves `frontend/dist` and SPA fallback at `/`. Data root lookup for the Rust API and Tauri shell is
+`LUMBARLABEL_DATA_ROOT` first; otherwise the directory selected in Settings (persisted in
+`~/.lumbarlabel/settings.json`); otherwise `~/Documents/LumbarLabel` on both Windows and Linux.
+`run-web.ps1` / `run-web.sh` build the debug Rust API and use `LUMBARLABEL_DATA_ROOT` or the same
 documents default; the installed app can switch the root at runtime through
 `POST /api/settings/data_root` (see `/api/settings/data_root`). Subjects must reside under the
 data root unless `LUMBARLABEL_ALLOW_ANY_PATH=1`. Source images are never modified; annotation persistence goes

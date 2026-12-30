@@ -1,26 +1,22 @@
 <#
 .SYNOPSIS
-  Run LumbarLabel as a local web app (Python API + React/TS frontend).
+  Run LumbarLabel as a local web app (Rust API + React/TS frontend).
 
 .DESCRIPTION
   Default mode builds frontend/dist if needed (or with -Build) and serves it from the
-  Python API server at http://127.0.0.1:<Port>/.
+  Rust API server at http://127.0.0.1:<Port>/.
   -Dev starts the API server in the background and runs the Vite dev server
   (http://localhost:5173/) in the foreground.
 
-  The Python API binds 127.0.0.1 only. Ctrl+C stops the foreground process; in -Dev
+  The Rust API binds 127.0.0.1 only. Ctrl+C stops the foreground process; in -Dev
   mode the background API server is stopped in a finally block.
 
 .PARAMETER Port
-  API port used by the Python server (default 8765). In -Dev mode it is also passed
+  API port used by the Rust server (default 8765). In -Dev mode it is also passed
   to the Vite proxy via LUMBARLABEL_API_PORT.
 
 .PARAMETER DataRoot
   Subject data root. Defaults to $env:LUMBARLABEL_DATA_ROOT, then the saved/default directory.
-
-.PARAMETER Python
-  Python executable. Defaults to $env:LUMBARLABEL_PYTHON, repo .venv (created with
-  `uv sync`), then python on PATH. If .venv is missing, `uv sync` is run automatically.
 
 .PARAMETER Dev
   Run Vite dev server alongside the API instead of serving frontend/dist.
@@ -45,7 +41,6 @@
 param(
     [int]$Port = 8765,
     [string]$DataRoot = "",
-    [string]$Python = "",
     [switch]$Dev,
     [switch]$Build,
     [switch]$NoBrowser
@@ -56,40 +51,29 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $frontend = Join-Path $root "frontend"
 $dist = Join-Path $frontend "dist"
 
-$env:PYTHONPATH = Join-Path $root "src"
-$env:PYTHONNOUSERSITE = "1"
+function Ensure-Cargo {
+    $cargo = Get-Command cargo -ErrorAction SilentlyContinue
+    if (-not $cargo) {
+        throw "Rust/Cargo not found on PATH. Install Rust stable from https://rustup.rs/."
+    }
+    return $cargo.Source
+}
 
-function Resolve-Python {
-    param([string]$Requested)
-    if ($Requested) {
-        if (-not (Test-Path $Requested)) { throw "Python not found: $Requested" }
-        return $Requested
+function Build-RustApi {
+    $cargo = Ensure-Cargo
+    Write-Host "[run-web] Building Rust API and MCP server (cargo build -p lumbarlabel-api -p lumbarlabel-mcp)..."
+    & $cargo build --manifest-path (Join-Path $root "rust\Cargo.toml") -p lumbarlabel-api -p lumbarlabel-mcp
+    if ($LASTEXITCODE -ne 0) {
+        throw "cargo build failed with exit code $LASTEXITCODE. Run: cargo build --manifest-path rust/Cargo.toml -p lumbarlabel-api -p lumbarlabel-mcp"
     }
-    if ($env:LUMBARLABEL_PYTHON) {
-        if (-not (Test-Path $env:LUMBARLABEL_PYTHON)) {
-            throw "LUMBARLABEL_PYTHON not found: $($env:LUMBARLABEL_PYTHON)"
-        }
-        return $env:LUMBARLABEL_PYTHON
+    $candidates = @(
+        (Join-Path $root "rust\target\debug\lumbarlabel-api.exe"),
+        (Join-Path $root "rust\target\debug\lumbarlabel-api")
+    )
+    foreach ($candidate in $candidates) {
+        if (Test-Path $candidate) { return $candidate }
     }
-    $venvPython = Join-Path $root ".venv\Scripts\python.exe"
-    if (-not (Test-Path $venvPython)) {
-        $uv = Get-Command uv -ErrorAction SilentlyContinue
-        if (-not $uv) {
-            throw "Python .venv not found and uv is not installed. Install uv (https://docs.astral.sh/uv/) and run: uv sync"
-        }
-        Write-Host "[run-web] Syncing Python environment (uv sync)..."
-        Push-Location $root
-        try {
-            & uv sync
-            if ($LASTEXITCODE -ne 0) { throw "uv sync failed with exit code $LASTEXITCODE" }
-        } finally {
-            Pop-Location
-        }
-    }
-    if (Test-Path $venvPython) { return $venvPython }
-    $cmd = Get-Command python -ErrorAction SilentlyContinue
-    if ($cmd) { return $cmd.Source }
-    throw "Python not found. Run `uv sync` in the repository root, or set LUMBARLABEL_PYTHON / pass -Python."
+    throw "Rust API binary not found after build under rust\target\debug."
 }
 
 function Resolve-DataRoot {
@@ -139,7 +123,7 @@ function Build-Frontend {
     if ($LASTEXITCODE -ne 0) { throw "frontend build failed with exit code $LASTEXITCODE" }
 }
 
-$py = Resolve-Python $Python
+$apiExe = Build-RustApi
 $data = Resolve-DataRoot
 
 if ($Dev) {
@@ -152,9 +136,9 @@ if ($Dev) {
 
     # Start-Process joins ArgumentList with spaces; quote the only free-form path.
     $dataArg = if ($data) { "--data-root `"$data`"" } else { "" }
-    $apiArgLine = "-m lumbarlabel.api --host 127.0.0.1 --port $Port $dataArg"
+    $apiArgLine = "--host 127.0.0.1 --port $Port $dataArg"
     Write-Host "[run-web] Starting API server in background on http://127.0.0.1:$Port (PID log: $apiOut)"
-    $apiProc = Start-Process -FilePath $py -ArgumentList $apiArgLine -WorkingDirectory $root `
+    $apiProc = Start-Process -FilePath $apiExe -ArgumentList $apiArgLine -WorkingDirectory $root `
         -RedirectStandardOutput $apiOut -RedirectStandardError $apiErr -WindowStyle Hidden -PassThru
     try {
         Open-BrowserUrl "http://localhost:5173/"
@@ -180,12 +164,12 @@ if (-not (Test-Path (Join-Path $dist "index.html"))) {
 $url = "http://127.0.0.1:$Port/"
 Open-BrowserUrl $url
 Write-Host "[run-web] API + static frontend: $url"
-$dataLabel = if ($data) { $data } else { "默认/已保存目录" }
+$dataLabel = if ($data) { $data } else { "default/saved directory" }
 Write-Host "[run-web] Data root: $dataLabel"
 Write-Host "[run-web] Press Ctrl+C to stop."
 if ($data) {
-    & $py -m lumbarlabel.api --host 127.0.0.1 --port $Port --data-root $data --static $dist
+    & $apiExe --host 127.0.0.1 --port $Port --data-root $data --static $dist
 } else {
-    & $py -m lumbarlabel.api --host 127.0.0.1 --port $Port --static $dist
+    & $apiExe --host 127.0.0.1 --port $Port --static $dist
 }
 exit $LASTEXITCODE
