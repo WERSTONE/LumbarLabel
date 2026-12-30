@@ -288,6 +288,32 @@ fn build_tool_defs() -> Vec<(&'static str, Value)> {
         ),
     );
     push(
+        "fit_template",
+        tool(
+            "fit_template",
+            "Refine a rough candidate by aligning the template contour/endplate to image edges (read-only). Provide vertebra plus candidate (cx/cy/lam/phi_deg or bbox/quad/endplate_points) or explicit cx/cy/lam/phi_deg. Returns best fitted candidate, score, improvement and top alternatives; inspect with render_vertebra before saving. Prefer this over guessing precise cx/cy/lam/phi_deg by eye.",
+            Some(json!({
+                "vertebra": vertebra_prop(),
+                "candidate": {"type": "object", "properties": candidate_props()},
+                "cx": {"type": "number"},
+                "cy": {"type": "number"},
+                "lam": {"type": "number"},
+                "phi_deg": {"type": "number"},
+                "sign": {"type": "integer", "enum": [1, -1]},
+                "template_version": {"type": "integer"},
+                "template_source": {"type": "string"},
+                "search_radius": {"type": "number", "minimum": 0, "maximum": 200, "description": "Translation search radius in pixels (default 24)."},
+                "scale_range": {"type": "number", "minimum": 0, "maximum": 0.5, "description": "Relative lam search range (default 0.12)."},
+                "angle_range_deg": {"type": "number", "minimum": 0, "maximum": 45, "description": "Rotation search range in degrees (default 10)."},
+                "max_candidates": {"type": "integer", "minimum": 1, "maximum": 5, "description": "Number of refined alternatives to return (default 3)."},
+                "temporal_window": {"type": "integer", "minimum": 0, "maximum": 30, "description": "Optional temporal averaging window (default 0 for speed)."},
+                "denoise": {"type": "boolean", "description": "Apply display denoise before edge scoring (default true)."},
+                "invert": {"type": "boolean", "description": "Override automatic inversion."}
+            })),
+            Some(&["vertebra"]),
+        ),
+    );
+    push(
         "propose_chain_from_seed",
         tool(
             "propose_chain_from_seed",
@@ -436,6 +462,7 @@ pub const READ_ONLY_TOOLS: &[&str] = &[
     "render_grid",
     "render_landmarks",
     "adjust_candidate",
+    "fit_template",
     "propose_chain_from_seed",
     "propose_chain_from_seeds",
     "track_from_previous",
@@ -454,6 +481,7 @@ pub const TOOL_TITLES: &[(&str, &str)] = &[
     ("render_grid", "渲染网格"),
     ("render_landmarks", "校验层级点位"),
     ("adjust_candidate", "调整候选"),
+    ("fit_template", "拟合模板"),
     ("propose_chain_from_seed", "生成链式初值"),
     ("propose_chain_from_seeds", "生成链式初值"),
     ("track_from_previous", "跟踪上一帧初值"),
@@ -514,7 +542,7 @@ fn truthy_str(value: Option<&Value>) -> String {
 /// Build the short human-readable detail shown in the job event log.
 pub fn tool_event_detail(name: &str, args: &Value) -> String {
     match name {
-        "render_vertebra" => truthy_str(args.get("vertebra")),
+        "render_vertebra" | "fit_template" => truthy_str(args.get("vertebra")),
         "mark_missing" => {
             let parts = [
                 truthy_str(args.get("vertebra")),
@@ -572,7 +600,7 @@ pub fn tool_event_detail(name: &str, args: &Value) -> String {
 mod tests {
     use super::*;
 
-    const EXPECTED_TOOLS: [&str; 16] = [
+    const EXPECTED_TOOLS: [&str; 17] = [
         "get_annotation_guide",
         "get_frame_context",
         "list_templates",
@@ -583,6 +611,7 @@ mod tests {
         "render_grid",
         "render_landmarks",
         "adjust_candidate",
+        "fit_template",
         "propose_chain_from_seed",
         "propose_chain_from_seeds",
         "track_from_previous",
@@ -634,6 +663,7 @@ mod tests {
         assert!(required("render_grid").is_empty());
         assert_eq!(required("render_landmarks"), vec!["landmarks"]);
         assert_eq!(required("adjust_candidate"), vec!["candidate"]);
+        assert_eq!(required("fit_template"), vec!["vertebra"]);
         assert_eq!(required("propose_chain_from_seed"), vec!["vertebra"]);
         assert_eq!(required("propose_chain_from_seeds"), vec!["seeds"]);
         assert!(required("track_from_previous").is_empty());
@@ -783,7 +813,7 @@ mod tests {
                 "get_qc_issues"
             ]
         );
-        assert_eq!(READ_ONLY_TOOLS.len(), 13);
+        assert_eq!(READ_ONLY_TOOLS.len(), 14);
         assert_eq!(WRITE_TOOLS, &["save_draft", "save_drafts", "mark_missing"]);
         for name in READ_ONLY_TOOLS {
             assert!(!WRITE_TOOLS.contains(name), "{name} in both sets");
@@ -840,6 +870,10 @@ mod tests {
         assert_eq!(
             tool_event_detail("render_vertebra", &json!({"vertebra": "L1"})),
             "L1"
+        );
+        assert_eq!(
+            tool_event_detail("fit_template", &json!({"vertebra": "L4"})),
+            "L4"
         );
         assert_eq!(
             tool_event_detail(

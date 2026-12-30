@@ -10,7 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { buildImageUrl } from '../api/client';
-import type { ContextResponse, Point, Vertebra } from '../api/types';
+import type { ContextResponse, Point, TemplateVariant, Vertebra } from '../api/types';
 import {
   clamp,
   handlePositions,
@@ -28,9 +28,11 @@ import {
   type LabelMode,
   type TemplateDraft,
 } from '../state';
+import type { AgentGhost } from '../lib/agentProcess';
 import { Icon } from './Icons';
 import {
   RAD,
+  drawAgentGhost,
   drawCandidate,
   drawMeasurement,
   drawOnionMeasurement,
@@ -40,6 +42,25 @@ import {
 
 const MIN_SCALE = 0.02;
 const MAX_SCALE = 40;
+const EMPTY_AGENT_GHOSTS: AgentGhost[] = [];
+
+function selectGhostTemplate(
+  variants: readonly TemplateVariant[] | undefined,
+  ghost: AgentGhost,
+): TemplateVariant | null {
+  if (!variants || variants.length === 0) return null;
+  const matches = (variant: TemplateVariant) =>
+    (ghost.templateVersion == null || variant.version === ghost.templateVersion) &&
+    (ghost.templateSource == null || variant.source_image === ghost.templateSource);
+  let found = variants.find(matches);
+  if (!found && ghost.templateSource != null) {
+    found = variants.find((variant) => variant.source_image === ghost.templateSource);
+  }
+  if (!found && ghost.templateVersion != null) {
+    found = variants.find((variant) => variant.version === ghost.templateVersion);
+  }
+  return found ?? variants.find((variant) => variant.active) ?? variants[0] ?? null;
+}
 
 export interface CanvasHandle {
   fit: () => void;
@@ -75,6 +96,7 @@ interface CanvasProps {
   imageMode: ImageMode;
   candidate: Candidate | null;
   templateDraft: TemplateDraft | null;
+  agentGhosts?: AgentGhost[];
   activeRepeat: string | null;
   imageNonce: number;
   contextLoading: boolean;
@@ -108,6 +130,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     imageMode,
     candidate,
     templateDraft,
+    agentGhosts = EMPTY_AGENT_GHOSTS,
     activeRepeat,
     imageNonce,
     contextLoading,
@@ -175,6 +198,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   candidateRef.current = candidate;
   const templateDraftRef = useRef(templateDraft);
   templateDraftRef.current = templateDraft;
+  const agentGhostsRef = useRef(agentGhosts);
+  agentGhostsRef.current = agentGhosts;
 
   const scheduleDraw = useCallback(() => {
     if (rafRef.current !== null) return;
@@ -568,6 +593,32 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     }
 
     const cand = candidateRef.current;
+    const ghosts = agentGhostsRef.current;
+    if (overlay && ctxData && ghosts.length > 0) {
+      const visibleFrame = frame;
+      const visibleSeries = series;
+      for (const ghost of ghosts) {
+        if (ghost.frame !== visibleFrame) continue;
+        if (
+          ghost.series != null &&
+          visibleSeries != null &&
+          ghost.series !== visibleSeries
+        ) {
+          continue;
+        }
+        if (cand && cand.vertebra === ghost.vertebra) continue;
+        if (draft && draft.vertebra === ghost.vertebra) continue;
+        const template = selectGhostTemplate(
+          ctxData.templates?.[ghost.vertebra],
+          ghost,
+        );
+        const anchor =
+          ctxData.frame_detail?.missing?.[ghost.vertebra]?.anchor ??
+          ctxData.frame_detail?.vertebrae?.[ghost.vertebra]?.centroid ??
+          null;
+        drawAgentGhost(ctx, ghost, template, currentView, project, { anchor });
+      }
+    }
     if (cand && ctxData && !draft) {
       drawCandidate(ctx, cand, currentView, project);
     }
@@ -587,6 +638,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     labelMode,
     candidate,
     templateDraft,
+    agentGhosts,
+    frame,
+    series,
     view,
     size,
     imageInfo,

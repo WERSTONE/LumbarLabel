@@ -1,13 +1,13 @@
-//! Implementations of the 21 MCP tools backed by `lumbarlabel_core::mcp_ops`.
+//! Implementations of the 22 MCP tools backed by `lumbarlabel_core::mcp_ops`.
 
 use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
 use lumbarlabel_core::mcp_ops::{
-    self, CandidateSweepOptions, GridOptions, LandmarksOptions, MarkMissingOptions,
-    RenderFrameOptions, RenderVertebraOptions, SaveDraftOptions, TemplateAtlasOptions,
-    TemplateRenderOptions,
+    self, CandidateSweepOptions, FitOptions, GridOptions, LandmarksOptions,
+    MarkMissingOptions, RenderFrameOptions, RenderVertebraOptions, SaveDraftOptions,
+    TemplateAtlasOptions, TemplateRenderOptions,
 };
 
 /// Result of a successful tool call.
@@ -340,6 +340,46 @@ pub fn call_tool(
                 dy,
                 scale_factor,
                 rotate_deg,
+            )?;
+            Ok(ToolResult::Json(value))
+        }
+        "fit_template" => {
+            let subject = req_string(args, "subject")?;
+            let series = req_string(args, "series")?;
+            let frame = req_string(args, "frame")?;
+            let vertebra = req_string(args, "vertebra")?;
+            let candidate = opt_object_value(args, "candidate")?;
+            let cx = opt_f64(args, "cx")?;
+            let cy = opt_f64(args, "cy")?;
+            let lam = opt_f64(args, "lam")?;
+            let phi_deg = opt_f64(args, "phi_deg")?;
+            let sign = opt_i32(args, "sign")?;
+            let template_version = opt_i32(args, "template_version")?;
+            let template_source = opt_string(args, "template_source")?;
+            let options = FitOptions {
+                search_radius: f64_default(args, "search_radius", 24.0)?,
+                scale_range: f64_default(args, "scale_range", 0.12)?,
+                angle_range_deg: f64_default(args, "angle_range_deg", 10.0)?,
+                max_candidates: i64_default(args, "max_candidates", 3)?.clamp(1, 5) as usize,
+                temporal_window: opt_i64(args, "temporal_window")?.unwrap_or(0),
+                denoise: bool_default(args, "denoise", true)?,
+                invert: opt_bool(args, "invert")?,
+            };
+            let value = mcp_ops::fit_template(
+                &subject,
+                &series,
+                &frame,
+                &vertebra,
+                candidate.as_ref(),
+                cx,
+                cy,
+                lam,
+                phi_deg,
+                sign,
+                template_version,
+                template_source.as_deref(),
+                &options,
+                data_root,
             )?;
             Ok(ToolResult::Json(value))
         }

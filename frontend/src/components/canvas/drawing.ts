@@ -1,4 +1,5 @@
-import type { Measurement, Point } from '../../api/types';
+import type { Measurement, Point, TemplateVariant } from '../../api/types';
+import type { AgentGhost } from '../../lib/agentProcess';
 import {
   boundingBox,
   buildTemplateDraftGeometry,
@@ -692,4 +693,261 @@ export function drawTemplateDraft(
   }
   const pos = labelPosition(ctx, contour, view, 12);
   drawChip(ctx, pos.x, pos.yTop, label, color, 12);
+}
+
+
+export interface AgentGhostDrawOptions {
+  /** Image-space fallback anchor (e.g. existing missing record anchor). */
+  anchor?: [number, number] | null;
+}
+
+const C_GHOST_CANDIDATE = '#bf5af2';
+const C_GHOST_DRAFT = '#ffd60a';
+const C_GHOST_MISSING = '#ff9f0a';
+const C_GHOST_CONFLICT = '#ff453a';
+
+function ghostAngleText(angle: number): string {
+  const rounded = Number(angle.toFixed(1));
+  return `${Object.is(rounded, -0) ? 0 : rounded}°`;
+}
+
+function truncateGhostText(value: string, max: number): string {
+  return value.length > max ? `${value.slice(0, Math.max(1, max - 1))}…` : value;
+}
+
+function ghostActionVerb(action: string | null | undefined): string {
+  if (action === 'fit') return '拟合';
+  if (action === 'transform') return '调整';
+  if (action === 'observe_vertebra' || action === 'observe_frame') return '放置';
+  if (action === 'propose' || action === 'track') return '放置';
+  return '候选';
+}
+
+function sameGhostTransform(
+  a: { cx: number; cy: number; lam: number; phi_deg: number },
+  b: { cx: number; cy: number; lam: number; phi_deg: number },
+): boolean {
+  return (
+    Math.abs(a.cx - b.cx) < 0.5 &&
+    Math.abs(a.cy - b.cy) < 0.5 &&
+    Math.abs(a.lam - b.lam) < 0.005 &&
+    Math.abs(a.phi_deg - b.phi_deg) < 0.05
+  );
+}
+
+function traceProjectedContour(
+  ctx: CanvasRenderingContext2D,
+  points: readonly Point[],
+  close: boolean,
+): void {
+  ctx.beginPath();
+  points.forEach(([x, y], index) => {
+    if (index === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  if (close) ctx.closePath();
+}
+
+export function drawAgentGhost(
+  ctx: CanvasRenderingContext2D,
+  ghost: AgentGhost,
+  template: TemplateVariant | null,
+  view: Viewport,
+  project: (x: number, y: number) => [number, number],
+  options: AgentGhostDrawOptions = {},
+): void {
+  const transform = ghost.transform;
+  const geom =
+    transform && template
+      ? transformTemplateGeometry(template, {
+          cx: transform.cx,
+          cy: transform.cy,
+          lam: transform.lam,
+          phi_deg: transform.phi_deg,
+        })
+      : null;
+  const fallbackPoint = transform
+    ? ([transform.cx, transform.cy] as Point)
+    : options.anchor ?? null;
+  const fallbackPos = fallbackPoint ? project(fallbackPoint[0], fallbackPoint[1]) : null;
+
+  if (ghost.state === 'missing') {
+    if (!fallbackPos) return;
+    const [x, y] = fallbackPos;
+    const radius = 22;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = STROKE_CASING;
+    ctx.lineWidth = 4.4;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = C_GHOST_MISSING;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const arm = radius * 0.46;
+    const traceCross = () => {
+      ctx.beginPath();
+      ctx.moveTo(x - arm, y - arm);
+      ctx.lineTo(x + arm, y + arm);
+      ctx.moveTo(x + arm, y - arm);
+      ctx.lineTo(x - arm, y + arm);
+    };
+    traceCross();
+    ctx.strokeStyle = STROKE_CASING;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    traceCross();
+    ctx.strokeStyle = C_GHOST_MISSING;
+    ctx.lineWidth = 1.9;
+    ctx.stroke();
+    ctx.restore();
+    const reason = ghost.reason
+      ? ` · ${truncateGhostText(ghost.reason, 28)}`
+      : '';
+    drawChip(
+      ctx,
+      x + radius + 6,
+      y - 12,
+      `AI 缺失 · ${ghost.vertebra}${reason}`,
+      C_GHOST_MISSING,
+      11,
+    );
+    return;
+  }
+
+  const color =
+    ghost.state === 'draft'
+      ? C_GHOST_DRAFT
+      : ghost.state === 'conflict'
+        ? C_GHOST_CONFLICT
+        : C_GHOST_CANDIDATE;
+
+  if (geom && geom.contour.length >= 2) {
+    const points = geom.contour.map(([x, y]) => project(x, y));
+    const [cx, cy] = project(geom.centroid[0], geom.centroid[1]);
+
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    traceProjectedContour(ctx, points, true);
+    ctx.fillStyle = withAlpha(color, ghost.state === 'conflict' ? 0.07 : 0.045);
+    ctx.fill();
+    ctx.setLineDash(ghost.state === 'conflict' ? [3, 3] : [6, 4]);
+    ctx.strokeStyle = STROKE_CASING;
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+    traceProjectedContour(ctx, points, true);
+    ctx.strokeStyle = withAlpha(color, 0.92);
+    ctx.lineWidth = ghost.state === 'draft' ? 2.1 : 1.8;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    if (geom.endplate_points.length >= 2) {
+      const endplate = geom.endplate_points.map(([x, y]) => project(x, y));
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      traceProjectedContour(ctx, endplate, false);
+      ctx.strokeStyle = STROKE_CASING;
+      ctx.lineWidth = 3.4;
+      ctx.stroke();
+      traceProjectedContour(ctx, endplate, false);
+      ctx.strokeStyle = withAlpha(color, 0.88);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (ghost.state === 'candidate' && ghost.beforeTransform && transform) {
+      if (!sameGhostTransform(ghost.beforeTransform, transform)) {
+        const beforePos = project(
+          ghost.beforeTransform.cx,
+          ghost.beforeTransform.cy,
+        );
+        ctx.save();
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(beforePos[0], beforePos[1]);
+        ctx.lineTo(cx, cy);
+        ctx.strokeStyle = STROKE_CASING;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(beforePos[0], beforePos[1]);
+        ctx.lineTo(cx, cy);
+        ctx.strokeStyle = withAlpha(color, 0.8);
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(beforePos[0], beforePos[1], 3.2, 0, Math.PI * 2);
+        ctx.strokeStyle = withAlpha(color, 0.85);
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    drawDotCross(ctx, cx, cy, color);
+
+    const pos = labelPosition(ctx, geom.contour, view, 12);
+    let label: string;
+    if (ghost.state === 'draft') {
+      label = `AI 草稿 · ${ghost.vertebra}`;
+    } else if (ghost.state === 'conflict') {
+      const reason = ghost.reason
+        ? `：${truncateGhostText(ghost.reason, 24)}`
+        : '';
+      label = `AI 冲突 · ${ghost.vertebra}${reason}`;
+    } else {
+      const angle = transform?.angle_deg ?? transform?.phi_deg ?? 0;
+      const lam = transform?.lam ?? 1;
+      const parts = [
+        `AI ${ghost.vertebra}`,
+        `×${lam.toFixed(2)}`,
+        ghostAngleText(angle),
+        `· ${ghostActionVerb(ghost.action)}`,
+      ];
+      if (typeof ghost.score === 'number' && Number.isFinite(ghost.score)) {
+        parts.push(`score ${ghost.score.toFixed(2)}`);
+      }
+      label = parts.join(' ');
+    }
+    drawChip(ctx, pos.x, pos.yTop, label, color, 12, true, ghost.state === 'candidate');
+    return;
+  }
+
+  if (!fallbackPos) return;
+  const [px, py] = fallbackPos;
+  if (ghost.state === 'conflict') {
+    ctx.save();
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.arc(px, py, 20, 0, Math.PI * 2);
+    ctx.strokeStyle = withAlpha(color, 0.9);
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
+  drawDotCross(ctx, px, py, color);
+  let fallbackLabel: string;
+  if (ghost.state === 'draft') {
+    fallbackLabel = `AI 草稿 · ${ghost.vertebra}`;
+  } else if (ghost.state === 'conflict') {
+    const reason = ghost.reason
+      ? `：${truncateGhostText(ghost.reason, 24)}`
+      : '';
+    fallbackLabel = `AI 冲突 · ${ghost.vertebra}${reason}`;
+  } else {
+    const angle = transform?.angle_deg ?? transform?.phi_deg ?? 0;
+    const lam = transform?.lam ?? 1;
+    fallbackLabel = `AI ${ghost.vertebra} ×${lam.toFixed(2)} ${ghostAngleText(angle)} · ${ghostActionVerb(ghost.action)}`;
+  }
+  drawChip(ctx, px + 10, py - 24, fallbackLabel, color, 11.5);
 }

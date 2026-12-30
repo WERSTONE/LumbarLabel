@@ -36,3 +36,4 @@ pub mod mcp_render;
 pub mod mcp_frame_render;
 
 pub mod mcp_tracking;
+pub mod template_fit;

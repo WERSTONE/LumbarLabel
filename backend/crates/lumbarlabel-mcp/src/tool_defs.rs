@@ -1,6 +1,6 @@
 //! MCP tool definitions (names, descriptions and JSON Schemas).
 //!
-//! Mirrors the 21 tools registered by Python ``lumbarlabel.mcp_server``.
+//! Mirrors the original Python MCP tool set plus the Rust-side fitting helper.
 
 use serde_json::{json, Value};
 
@@ -174,7 +174,7 @@ fn repeat_prop() -> Value {
     opt_string("Optional blind repeat id; scopes reads/writes strictly to that repeat file and hides primary annotations.")
 }
 
-/// Build the ordered list of 21 MCP tools.
+/// Build the ordered list of 22 MCP tools.
 pub fn tool_definitions() -> Vec<Value> {
     let list_subjects = tool(
         "list_subjects",
@@ -254,6 +254,33 @@ pub fn tool_definitions() -> Vec<Value> {
             "rotate_deg": {"type": "number", "default": 0.0, "description": "Additional rotation in degrees."}
         }),
         &["candidate"],
+    );
+
+    let fit_template = tool(
+        "fit_template",
+        "Refine a rough candidate by aligning the template contour/endplate to image edges (read-only). Provide vertebra plus candidate (cx/cy/lam/phi_deg or bbox/quad/endplate_points) or explicit cx/cy/lam/phi_deg. Returns best fitted candidate, score, improvement and top alternatives; inspect with render_vertebra before saving.",
+        json!({
+            "subject": subject_prop(),
+            "series": series_prop(),
+            "frame": frame_prop(),
+            "vertebra": vertebra_prop("Vertebra level to fit."),
+            "candidate": opt_object("Rough candidate object: cx/cy/lam/phi_deg or bbox/quad/endplate_points with optional template_version/template_source/sign."),
+            "cx": opt_number("Explicit initial centroid x (when candidate is omitted)."),
+            "cy": opt_number("Explicit initial centroid y (when candidate is omitted)."),
+            "lam": opt_number("Explicit initial linear scale (when candidate is omitted)."),
+            "phi_deg": opt_number("Explicit initial rotation in degrees (when candidate is omitted)."),
+            "sign": opt_int("Optional direction sign (+1/-1)."),
+            "template_version": opt_int("Optional explicit template variant version."),
+            "template_source": opt_string("Optional explicit template source image reference."),
+            "search_radius": {"type": "number", "minimum": 0, "maximum": 200, "default": 24.0, "description": "Translation search radius in pixels."},
+            "scale_range": {"type": "number", "minimum": 0, "maximum": 0.5, "default": 0.12, "description": "Relative lam search range."},
+            "angle_range_deg": {"type": "number", "minimum": 0, "maximum": 45, "default": 10.0, "description": "Rotation search range in degrees."},
+            "max_candidates": {"type": "integer", "minimum": 1, "maximum": 5, "default": 3, "description": "Number of refined candidates to return."},
+            "temporal_window": opt_int("Optional temporal averaging window (0..30, default 0)."),
+            "denoise": {"type": "boolean", "default": true, "description": "Apply display denoise before edge scoring."},
+            "invert": opt_bool("Override automatic inversion.")
+        }),
+        &["subject", "series", "frame", "vertebra"],
     );
 
     let get_frame_context = tool(
@@ -504,6 +531,7 @@ pub fn tool_definitions() -> Vec<Value> {
         get_annotation_guide,
         propose_chain_from_seed,
         adjust_candidate,
+        fit_template,
         get_frame_context,
         render_template,
         propose_chain_from_seeds,
@@ -530,6 +558,7 @@ pub fn tool_names() -> Vec<&'static str> {
         "get_annotation_guide",
         "propose_chain_from_seed",
         "adjust_candidate",
+        "fit_template",
         "get_frame_context",
         "render_template",
         "propose_chain_from_seeds",
@@ -554,7 +583,7 @@ mod tests {
     #[test]
     fn tool_list_matches_expected_order_and_names() {
         let defs = tool_definitions();
-        assert_eq!(defs.len(), 21);
+        assert_eq!(defs.len(), 22);
         let names: Vec<&str> = defs
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())

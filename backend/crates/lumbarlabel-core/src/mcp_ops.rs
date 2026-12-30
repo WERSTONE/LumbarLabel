@@ -40,6 +40,8 @@ pub use crate::mcp_candidates::{
     adjust_candidate,
 };
 
+pub use crate::template_fit::{fit_template, FitOptions};
+
 pub use crate::mcp_chain::{
     propose_chain_from_seed, propose_chain_from_seeds, propose_chain_from_seeds_value,
 };

@@ -38,7 +38,9 @@ import {
   fetchRepeats,
   fetchSubjects,
   markMissing,
+  pauseAgentJob,
   redoHistory,
+  resumeAgentJob,
   safeErrorMessage,
   saveBranch,
   saveMeasurement,
@@ -755,6 +757,16 @@ describe('agent API surface', () => {
     const [cancelUrl, cancelInit] = fetchMock.mock.calls[7] as unknown as [string, RequestInit];
     expect(cancelUrl).toBe('/api/agent/jobs/agent_1/cancel');
     expect(cancelInit.method).toBe('POST');
+
+    await pauseAgentJob('agent_1');
+    const [pauseUrl, pauseInit] = fetchMock.mock.calls[8] as unknown as [string, RequestInit];
+    expect(pauseUrl).toBe('/api/agent/jobs/agent_1/pause');
+    expect(pauseInit.method).toBe('POST');
+
+    await resumeAgentJob('agent_1');
+    const [resumeUrl, resumeInit] = fetchMock.mock.calls[9] as unknown as [string, RequestInit];
+    expect(resumeUrl).toBe('/api/agent/jobs/agent_1/resume');
+    expect(resumeInit.method).toBe('POST');
 
     const preview = buildAgentPreviewUrl('agent_1', 3);
     expect(preview).toBe('/api/agent/jobs/agent_1/preview?v=3');

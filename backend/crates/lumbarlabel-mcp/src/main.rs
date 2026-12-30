@@ -32,7 +32,7 @@ ENVIRONMENT:
     LUMBARLABEL_CONFIG_DIR     Config directory (settings.json)
     LUMBARLABEL_ALLOW_ANY_PATH Allow subjects outside the data root (1/true/yes/on)
 
-TOOLS (21):
+TOOLS (22):
     {tools}
 
 All writes create review_state="draft" (source="llm") and never auto-confirm.

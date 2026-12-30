@@ -32,7 +32,7 @@ LumbarLabel 把模板化椎体标注、人工确认与复核、盲标重复性�
 </tr>
 <tr>
 <td width="50%" valign="top"><b>AI 助手</b><br>连接 OpenAI 兼容视觉模型，支持当前椎体、当前帧标注、只读复核与批量跟踪；仅生成草稿。</td>
-<td width="50%" valign="top"><b>MCP</b><br>提供 21 个视觉标注工具，支持候选与盲标作用域；应用内配置向导可生成 Claude Desktop / Cursor / VS Code 配置；独立 MCP server 为 Rust 二进制并随桌面安装包分发。</td>
+<td width="50%" valign="top"><b>MCP</b><br>提供 22 个视觉标注工具（含模板边缘自动拟合），支持候选与盲标作用域；应用内配置向导可生成 Claude Desktop / Cursor / VS Code 配置；独立 MCP server 为 Rust 二进制并随桌面安装包分发。</td>
 </tr>
 </table>
 
