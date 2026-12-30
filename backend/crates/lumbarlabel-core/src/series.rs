@@ -643,10 +643,22 @@ pub fn resolve_frame(series: &Series, frame: &str) -> Result<PathBuf, String> {
         return Ok(matches[0].clone());
     }
     if matches.len() > 1 {
-        let names: Vec<String> = matches.iter().map(|p| file_name_string(p)).collect();
+        let repr_name = |value: &str| -> String {
+            if value.contains('\'') && !value.contains('"') {
+                format!("\"{value}\"")
+            } else {
+                format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
+            }
+        };
+        let names: Vec<String> = matches
+            .iter()
+            .map(|p| repr_name(&file_name_string(p)))
+            .collect();
         return Err(format!(
-            "ambiguous frame stem {stem:?} in {}: {names:?}",
-            series.name
+            "ambiguous frame stem {} in {}: [{}]",
+            repr_name(&stem),
+            series.name,
+            names.join(", ")
         ));
     }
     Err(format!("frame not found in {}: {raw}", series.name))

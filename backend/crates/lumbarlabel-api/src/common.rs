@@ -16,11 +16,14 @@ pub struct ApiError {
 impl ApiError {
     pub fn new(status: u16, message: impl Into<String>, detail: impl Into<String>) -> Self {
         let message = message.into();
-        let detail = detail.into();
+        let mut detail = detail.into();
+        if detail.is_empty() {
+            detail = message.clone();
+        }
         Self {
             status,
             message,
-            detail: if detail.is_empty() { String::new() } else { detail },
+            detail,
         }
     }
     pub fn bad_request(message: impl Into<String>, detail: impl Into<String>) -> Self {
@@ -481,7 +484,13 @@ pub fn content_disposition(filename: &str) -> String {
         .filter(|ch| ch.is_ascii())
         .collect::<String>();
     let fallback = if fallback.is_empty() { "export.zip".to_string() } else { fallback };
-    let quoted: String = url::form_urlencoded::byte_serialize(filename.as_bytes()).collect();
+    const ENCODE_SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+    let quoted: String =
+        percent_encoding::utf8_percent_encode(filename, ENCODE_SET).to_string();
     format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{quoted}")
 }
 
@@ -496,6 +505,8 @@ pub fn content_type_for_image(path: &Path) -> String {
         Some("png") => "image/png".to_string(),
         Some("bmp") => "image/bmp".to_string(),
         Some("webp") => "image/webp".to_string(),
+        Some("gif") => "image/gif".to_string(),
+        Some("avif") => "image/avif".to_string(),
         Some("tif") | Some("tiff") => "image/tiff".to_string(),
         _ => "application/octet-stream".to_string(),
     }
@@ -514,6 +525,9 @@ pub fn content_type_for_static(path: &Path) -> String {
         Some("json") | Some("map") => "application/json; charset=utf-8".to_string(),
         Some("svg") => "image/svg+xml".to_string(),
         Some("txt") => "text/plain; charset=utf-8".to_string(),
+        Some("xml") => "text/xml; charset=utf-8".to_string(),
+        Some("pdf") => "application/pdf".to_string(),
+        Some("webmanifest") => "application/manifest+json".to_string(),
         Some("wasm") => "application/wasm".to_string(),
         Some("ico") => "image/x-icon".to_string(),
         Some("png") => "image/png".to_string(),
@@ -554,8 +568,14 @@ pub fn map_store_error(err: lumbarlabel_core::store::StoreError) -> ApiError {
     let message = err.to_string();
     match err {
         StoreError::InvalidRepeatId(_) => ApiError::bad_request(message.clone(), message),
-        StoreError::ExternalModified(_) => ApiError::conflict(message.clone(), message),
-        StoreError::Io(_) | StoreError::Json(_) | StoreError::Message(_) | StoreError::Path(_) => {
+        StoreError::ExternalModified(_) => ApiError::conflict(
+            message.clone(),
+            "annotation file changed externally; reload the frame and retry",
+        ),
+        StoreError::Io(_) | StoreError::Path(_) => {
+            ApiError::internal(message.clone(), "internal I/O error")
+        }
+        StoreError::Json(_) | StoreError::Message(_) => {
             ApiError::internal(message.clone(), message)
         }
     }
@@ -565,21 +585,35 @@ pub fn map_path_error(err: lumbarlabel_core::paths::PathError) -> ApiError {
     use lumbarlabel_core::paths::PathError;
     let message = err.to_string();
     match err {
-        PathError::NotFound(_) => ApiError::not_found(message.clone(), message),
+        PathError::NotFound(_) => ApiError::not_found(message.clone(), "resource not found"),
         PathError::Invalid(_) | PathError::OutsideRoot(_) => {
-            ApiError::bad_request(message.clone(), message)
+            ApiError::bad_request(message.clone(), "invalid request")
         }
     }
 }
 
 pub fn map_core_error(err: String) -> ApiError {
     let lower = err.to_lowercase();
-    if lower.contains("not found") || lower.contains("未找到") || lower.contains("no such file") {
-        ApiError::not_found(err.clone(), err)
-    } else if lower.contains("已被外部修改") || lower.contains("external") {
-        ApiError::conflict(err.clone(), err)
+    if err.starts_with("no image series found")
+        || err.starts_with("frame not found")
+        || err.starts_with("subject not found")
+    {
+        ApiError::not_found(err.clone(), "resource not found")
+    } else if err.contains("已被外部修改") || lower.contains("external") {
+        ApiError::conflict(
+            err.clone(),
+            "annotation file changed externally; reload the frame and retry",
+        )
+    } else if err.starts_with("series not found")
+        || err.starts_with("ambiguous frame stem")
+        || err.starts_with("invalid ")
+        || err.starts_with("unknown ")
+    {
+        ApiError::bad_request(err.clone(), "invalid request")
+    } else if lower.contains("not found") || lower.contains("未找到") || lower.contains("no such file") {
+        ApiError::not_found(err.clone(), "resource not found")
     } else {
-        ApiError::bad_request(err.clone(), err)
+        ApiError::bad_request(err.clone(), "invalid request")
     }
 }
 
@@ -666,5 +700,44 @@ pub fn body_optional_object<'a>(body: &'a Body, name: &str) -> ApiResult<Option<
             format!("field '{name}' must be an object"),
             format!("got {}", type_name(value)),
         )),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn core_error_status_mapping_matches_python() {
+        let empty = map_core_error("no image series found in D:\\data\\S".to_string());
+        assert_eq!(empty.status, 404);
+        let unknown = map_core_error("series not found: nope; available: low_dose".to_string());
+        assert_eq!(unknown.status, 400);
+        let missing_frame = map_core_error("frame not found in low_dose: f9.jpg".to_string());
+        assert_eq!(missing_frame.status, 404);
+        let ambiguous = map_core_error("ambiguous frame stem \"a\" in low_dose: [\"a.jpg\", \"a.png\"]".to_string());
+        assert_eq!(ambiguous.status, 400);
+        let external = map_core_error("标注文件已被外部修改".to_string());
+        assert_eq!(external.status, 409);
+    }
+
+    #[test]
+    fn content_disposition_uses_rfc5987_percent_encoding() {
+        let header = content_disposition("患者 A_all.zip");
+        assert!(header.contains("filename*=UTF-8''"), "{header}");
+        assert!(header.contains("%20A_all.zip"), "{header}");
+        assert!(!header.contains('+'), "{header}");
+        let ascii = content_disposition("0001_measurements.csv.zip");
+        assert_eq!(
+            ascii,
+            "attachment; filename=\"0001_measurements.csv.zip\""
+        );
+    }
+
+    #[test]
+    fn api_error_empty_detail_falls_back_to_message() {
+        let err = ApiError::new(400, "bad input", "");
+        assert_eq!(err.detail, "bad input");
     }
 }
