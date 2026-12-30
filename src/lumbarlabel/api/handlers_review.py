@@ -628,7 +628,7 @@ tbody tr:nth-child(even) {{ background: #f8fafc; }}
 </body>
 </html>
 """
-    filename = f"{root.name}_qc_report.html"
+    filename = export_history.export_filename(root.name, "qc_report")
     try:
         export_history.append_entry(
             subject=root.name,
@@ -711,7 +711,9 @@ def _export_response(
                     archive.write(
                         path, path.relative_to(out_dir).as_posix()
                     )
-        filename = f"{root.name}_export.zip"
+        filename = export_history.export_filename(
+            root.name, format_name, confirmed_only
+        )
         try:
             export_history.append_entry(
                 subject=root.name,

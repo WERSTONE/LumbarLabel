@@ -119,6 +119,19 @@ export function reviewStateLabel(state: ReviewState): string {
   return state === 'draft' ? '草稿' : '已确认';
 }
 
+export function formatCurvePointAriaLabel(
+  point: Pick<CurvePoint, 'frame' | 'vertebra' | 'value' | 'reviewState'>,
+  metric: CurveMetric,
+  issueLabels: readonly string[] = [],
+): string {
+  const valueText = `${metricLabel(metric)} ${formatMetricValue(point.value, metric)}`;
+  const issueText =
+    issueLabels.length > 0 ? issueLabels.join('、') : '无';
+  return `${point.frame} · ${point.vertebra} · ${valueText} · ${reviewStateLabel(
+    point.reviewState,
+  )} · 质控疑点：${issueText}`;
+}
+
 export function buildCurveSeries(
   frames: readonly CurveFramePoint[],
   vertebrae: readonly string[] | null | undefined,

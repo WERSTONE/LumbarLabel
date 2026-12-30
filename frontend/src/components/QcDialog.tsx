@@ -21,6 +21,7 @@ import {
   qcKindLabel,
   qcValueColumnLabel,
 } from '../state';
+import { formatHistoryTime } from '../lib/history';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Dropdown } from './Dropdown';
 import { Icon } from './Icons';
@@ -316,6 +317,7 @@ export function QcDialog({
       setSettings(result);
       setDraft(draftsFromSettings(result));
       setSettingsNotice('已保存规则');
+      setIgnoreNotice(null);
       void load();
     } catch (err) {
       setSettingsActionError(safeErrorMessage(err));
@@ -333,6 +335,8 @@ export function QcDialog({
       const result = await clearIgnoredQcIssues({ subject });
       setSettings(result);
       setSettingsNotice('已清除全部忽略');
+      setIgnoreNotice(null);
+      setIgnoreError(null);
       void load();
     } catch (err) {
       setSettingsActionError(safeErrorMessage(err));
@@ -515,6 +519,33 @@ export function QcDialog({
                       </label>
                     );
                   })}
+                </div>
+                <div className="qc-ignored-block">
+                  <div className="qc-ignored-head">
+                    <span className="qc-ignored-title">已忽略条目</span>
+                    <span className="qc-ignored-count">{ignoredList.length}</span>
+                  </div>
+                  {ignoredList.length === 0 ? (
+                    <div className="qc-ignored-empty">暂无忽略条目</div>
+                  ) : (
+                    <ul className="qc-ignored-list" aria-label="已忽略条目">
+                      {ignoredList.map((item, index) => (
+                        <li
+                          key={`${item.series}-${item.frame}-${item.vertebra}-${item.kind}-${index}`}
+                          className="qc-ignored-item"
+                          title={item.note || undefined}
+                        >
+                          <span className="qc-ignored-main">
+                            {item.series} · {item.frame} · {item.vertebra} ·{' '}
+                            {qcKindLabel(item.kind)}
+                          </span>
+                          <span className="qc-ignored-time">
+                            {formatHistoryTime(item.created_at)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
                 {settingsActionError ? (
                   <div className="dialog-error qc-settings-error" role="alert">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ContextResponse, FrameInfo, TemplateVariant } from './api/types';
+import type { ContextResponse, FrameInfo, TemplateVariant } from '../api/types';
 import {
   branchColor,
   branchLabel,
@@ -21,7 +21,7 @@ import {
   resolveTemplateVariant,
   updateFrameStatus,
   variantLabel,
-} from './state';
+} from '../state';
 
 function makeTemplate(overrides: Partial<TemplateVariant> = {}): TemplateVariant {
   return {

@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initializeApiConfig } from './api/client';
+import { initializeApiConfig } from '../api/client';
 import type {
   BackupCreateResponse,
   BackupRestoreResponse,
   BackupStatusResponse,
   ExportSummary,
-} from './api/types';
-import { BackupDialog } from './components/BackupDialog';
-import { ExportDialog } from './components/ExportDialog';
-import { Titlebar } from './components/Titlebar';
+} from '../api/types';
+import { BackupDialog } from '../components/BackupDialog';
+import { ExportDialog } from '../components/ExportDialog';
+import { Titlebar } from '../components/Titlebar';
 import {
   click,
   findButton,
@@ -110,6 +110,67 @@ describe('BackupDialog health, backup and restore', () => {
     expect(document.body.textContent).toContain('最近备份');
     expect(document.body.textContent).toContain('backup-20250102.zip');
     expect(document.body.textContent).toContain('2.0 KB');
+    unmount();
+  });
+
+  it('reports backup status after initial and silent status loads, but not on errors', async () => {
+    let statusCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(requestUrl(input), 'http://localhost');
+        if (url.pathname === '/api/backup' && (!init?.method || init.method === 'GET')) {
+          statusCalls += 1;
+          if (statusCalls === 1) return mockResponse({ error: '状态读取失败' }, 500);
+          if (statusCalls === 2) return mockResponse(baseStatus);
+          return mockResponse({
+            ...baseStatus,
+            last_backup: '2025-01-02T03:04:05Z',
+            backups: [
+              { name: 'manual-1.zip', created_at: '2025-01-02T03:04:05Z', size_bytes: 2048 },
+            ],
+          });
+        }
+        if (url.pathname === '/api/backup/create') {
+          return mockResponse({
+            ok: true,
+            subject: '0001',
+            backup: {
+              name: 'manual-1.zip',
+              created_at: '2025-01-02T03:04:05Z',
+              size_bytes: 2048,
+              files_count: 1,
+            },
+          });
+        }
+        return mockResponse({});
+      }),
+    );
+    const onStatusChange = vi.fn();
+    const { unmount } = render(
+      <BackupDialog
+        subject="0001"
+        onClose={vi.fn()}
+        onRestored={vi.fn()}
+        onStatusChange={onStatusChange}
+      />,
+    );
+    await flush();
+    expect(onStatusChange).not.toHaveBeenCalled();
+    click(findButton('重试'));
+    await flush(3);
+    expect(onStatusChange).toHaveBeenCalledTimes(1);
+    expect(onStatusChange.mock.calls[0][0]).toMatchObject({
+      subject: '0001',
+      backups: [],
+    });
+    click(findButton('立即备份'));
+    await flush(4);
+    expect(onStatusChange).toHaveBeenCalledTimes(2);
+    expect(onStatusChange.mock.calls[1][0]).toMatchObject({
+      subject: '0001',
+      last_backup: '2025-01-02T03:04:05Z',
+    });
     unmount();
   });
 

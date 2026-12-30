@@ -1,15 +1,15 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initializeApiConfig } from './api/client';
-import { ExportDialog } from './components/ExportDialog';
-import { MissingDialog } from './components/MissingDialog';
-import { Modal } from './components/Modal';
-import { Dropdown } from './components/Dropdown';
-import { QcDialog } from './components/QcDialog';
-import { SettingsDialog } from './components/SettingsDialog';
-import { Toast } from './components/Toast';
-import { RepeatsDialog } from './components/RepeatDialogs';
-import type { AgentConfig, ExportSummary, QCResponse } from './api/types';
+import { initializeApiConfig } from '../api/client';
+import { ExportDialog } from '../components/ExportDialog';
+import { MissingDialog } from '../components/MissingDialog';
+import { Modal } from '../components/Modal';
+import { Dropdown } from '../components/Dropdown';
+import { QcDialog } from '../components/QcDialog';
+import { SettingsDialog } from '../components/SettingsDialog';
+import { Toast } from '../components/Toast';
+import { RepeatsDialog } from '../components/RepeatDialogs';
+import type { AgentConfig, ExportSummary, QCResponse } from '../api/types';
 import {
   click,
   findButton,
@@ -245,7 +245,8 @@ describe('ExportDialog isolation and disabled states', () => {
     await flush();
     expect(document.body.textContent).toContain('统计失败');
     let options = Array.from(document.querySelectorAll<HTMLButtonElement>('.export-option'));
-    expect(options.every((option) => option.disabled)).toBe(true);
+    expect(options.slice(0, 4).every((option) => option.disabled)).toBe(true);
+    expect(options[4].disabled).toBe(false);
     click(findButtonContaining('重试'));
     await flush();
     expect(onLoadSummary).toHaveBeenCalledTimes(2);

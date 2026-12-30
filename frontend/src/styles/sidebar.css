@@ -352,3 +352,20 @@
   animation: shimmer 1.6s ease-in-out infinite;
 }
 
+
+@media (max-width: 1100px) {
+  .search-row {
+    flex-wrap: wrap;
+    row-gap: 5px;
+  }
+
+  .search-row .search-field {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .search-row .filter-toggle {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}

@@ -9,6 +9,7 @@ import {
   FILM_CELLS_HEIGHT,
   FILM_STEP,
   FILM_THUMBNAIL_MAX_SIZE,
+  isFarFilmstripJump,
 } from '../lib/filmstripVirtual';
 import {
   branchColor,
@@ -90,7 +91,8 @@ function LazyThumb({
             FILM_THUMBNAIL_MAX_SIZE,
           )}
           alt=""
-          loading="lazy"
+          loading={active ? 'eager' : 'lazy'}
+          fetchPriority={active ? 'high' : 'auto'}
           decoding="async"
           draggable={false}
           className={loaded ? 'is-loaded' : ''}
@@ -229,12 +231,23 @@ export function Filmstrip({
       const reduce =
         typeof window.matchMedia === 'function' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (typeof container.scrollTo === 'function') {
-        container.scrollTo({ left: target, behavior: reduce ? 'auto' : 'smooth' });
+      const instant =
+        reduce ||
+        isFarFilmstripJump(target - container.scrollLeft, viewport);
+      if (instant) {
+        if (typeof container.scrollTo === 'function') {
+          container.scrollTo({ left: target, behavior: 'auto' });
+        }
+        container.scrollLeft = target;
+        setScrollLeft(target);
+      } else if (typeof container.scrollTo === 'function') {
+        // Let scroll events drive the virtual window during smooth scrolling so
+        // the rendered slice stays aligned with the visible viewport.
+        container.scrollTo({ left: target, behavior: 'smooth' });
       } else {
         container.scrollLeft = target;
+        setScrollLeft(target);
       }
-      setScrollLeft(target);
     }
   }, [currentFrame, frames, frameIndex, collapsed, viewportWidth]);
 

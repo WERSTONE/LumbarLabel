@@ -22,6 +22,7 @@ interface ToolbarProps {
   canSaveTemplate: boolean;
   canToggleArcLong: boolean;
   canSaveDraft: boolean;
+  saveDraftDisabledReason?: string;
   canConfirm: boolean;
   canDelete: boolean;
   canMissing: boolean;
@@ -77,6 +78,7 @@ export function Toolbar({
   canSaveTemplate,
   canToggleArcLong,
   canSaveDraft,
+  saveDraftDisabledReason,
   canConfirm,
   canDelete,
   canMissing,
@@ -115,6 +117,10 @@ export function Toolbar({
   const locked = Boolean(busy);
   const mod = modifierLabel();
   const templatesLocked = Boolean(repeatId);
+  const saveDraftTitle =
+    !canSaveDraft && saveDraftDisabledReason
+      ? saveDraftDisabledReason
+      : '保存草稿（不确认）';
 
   return (
     <div className="toolbar" role="toolbar" aria-label="标注工具栏">
@@ -185,7 +191,7 @@ export function Toolbar({
           <>
             <button
               type="button"
-              className="btn"
+              className="btn toolbar-place-btn"
               disabled={!hasFrame || !hasTemplate || locked}
               title={hasTemplate ? '放置模板（T），再单击定位中心' : '当前椎体还没有模板'}
               onClick={onPlaceTemplate}
@@ -315,7 +321,7 @@ export function Toolbar({
         </button>
         <button
           type="button"
-          className="btn"
+          className="btn toolbar-fit-btn"
           disabled={!hasFrame}
           title={`适合窗口（${mod}+0）`}
           onClick={onFit}
@@ -365,7 +371,7 @@ export function Toolbar({
             type="button"
             className="btn"
             disabled={!canSaveDraft || locked}
-            title="保存草稿（不确认）"
+            title={saveDraftTitle}
             onClick={onSaveDraft}
           >
             <Icon name="save" size={15} />

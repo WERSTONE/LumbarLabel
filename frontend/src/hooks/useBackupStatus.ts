@@ -37,10 +37,16 @@ export function useBackupStatus(subject: string | null) {
     refreshBackupStatus();
   }, [subject, refreshBackupStatus]);
 
+  const applyBackupStatus = useCallback((response: BackupStatusResponse) => {
+    if (subjectRef.current !== response.subject) return;
+    tokenRef.current += 1;
+    setBackupStatus(response);
+  }, []);
+
   const backupIssueCount =
     subject && backupStatus?.subject === subject
       ? backupStatus.health?.issue_count ?? backupStatus.health?.issues?.length ?? 0
       : 0;
 
-  return { backupStatus, backupIssueCount, refreshBackupStatus };
+  return { backupStatus, backupIssueCount, refreshBackupStatus, applyBackupStatus };
 }

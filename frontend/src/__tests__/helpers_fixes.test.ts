@@ -5,19 +5,19 @@ import {
   fetchQc,
   initializeApiConfig,
   safeErrorMessage,
-} from './api/client';
+} from '../api/client';
 import {
   dedupeAgentWarnings,
   effectiveAgentStatus,
   foldAgentEvents,
-} from './lib/agentRun';
+} from '../lib/agentRun';
 import {
   formatQcMessage,
   formatQcReference,
   qcValueColumnLabel,
   validateRepeatId,
-} from './state';
-import type { AgentJobSnapshot } from './api/types';
+} from '../state';
+import type { AgentJobSnapshot } from '../api/types';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 

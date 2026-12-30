@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { safeErrorMessage } from '../api/client';
 import type { BatchPreviewResponse, Vertebra } from '../api/types';
-import { parseBatchCount } from '../lib/batchPreview';
+import {
+  batchPreviewOverwrittenTotal,
+  parseBatchCount,
+} from '../lib/batchPreview';
 import { BatchPreviewPanel } from './BatchPreviewPanel';
 import { Dropdown } from './Dropdown';
 import { Icon } from './Icons';
@@ -11,9 +14,17 @@ interface BatchDialogProps {
   vertebra: Vertebra;
   repeatId?: string | null;
   defaultCount?: number;
-  onPreview?: (count: number, allTemplates: boolean) => Promise<BatchPreviewResponse>;
+  onPreview?: (
+    count: number,
+    allTemplates: boolean,
+    overwriteDrafts: boolean,
+  ) => Promise<BatchPreviewResponse>;
   onClose: () => void;
-  onSubmit: (count: number, allTemplates: boolean) => Promise<string | null>;
+  onSubmit: (
+    count: number,
+    allTemplates: boolean,
+    overwriteDrafts: boolean,
+  ) => Promise<string | null>;
 }
 
 export function BatchDialog({
@@ -26,6 +37,7 @@ export function BatchDialog({
 }: BatchDialogProps) {
   const [count, setCount] = useState(String(defaultCount));
   const [scope, setScope] = useState<'vertebra' | 'all'>('vertebra');
+  const [overwriteDrafts, setOverwriteDrafts] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<BatchPreviewResponse | null>(null);
@@ -34,6 +46,7 @@ export function BatchDialog({
   const [previewNonce, setPreviewNonce] = useState(0);
   const onPreviewRef = useRef(onPreview);
   onPreviewRef.current = onPreview;
+  const overwriteId = useId();
   const hasPreview = Boolean(onPreview);
 
   const parsedCount = parseBatchCount(count);
@@ -51,7 +64,9 @@ export function BatchDialog({
     setPreviewLoading(true);
     setPreviewError(null);
     void Promise.resolve()
-      .then(() => onPreviewRef.current?.(countValue, scope === 'all'))
+      .then(() =>
+        onPreviewRef.current?.(countValue, scope === 'all', overwriteDrafts),
+      )
       .then((response) => {
         if (cancelled || !response) return;
         setPreview(response);
@@ -66,15 +81,18 @@ export function BatchDialog({
     return () => {
       cancelled = true;
     };
-  }, [hasPreview, countValue, scope, previewNonce]);
+  }, [hasPreview, countValue, scope, overwriteDrafts, previewNonce]);
 
+  const previewHasAction = preview
+    ? preview.total_planned + batchPreviewOverwrittenTotal(preview) > 0
+    : false;
   const previewBlocking =
     hasPreview &&
     (validationError !== null ||
       previewLoading ||
       Boolean(previewError) ||
       !preview ||
-      preview.total_planned === 0);
+      !previewHasAction);
   const submitDisabled = submitting || previewBlocking;
 
   const handleSubmit = async (event: FormEvent) => {
@@ -86,7 +104,11 @@ export function BatchDialog({
     }
     setSubmitting(true);
     setError(null);
-    const result = await onSubmit(countValue, scope === 'all');
+    const result = await onSubmit(
+      countValue,
+      scope === 'all',
+      overwriteDrafts,
+    );
     setSubmitting(false);
     if (result) {
       setError(result);
@@ -158,6 +180,19 @@ export function BatchDialog({
             </span>
           ) : null}
         </div>
+        <label className="batch-overwrite-row" htmlFor={overwriteId}>
+          <input
+            id={overwriteId}
+            type="checkbox"
+            checked={overwriteDrafts}
+            disabled={submitting}
+            onChange={(event) => {
+              setOverwriteDrafts(event.target.checked);
+              setError(null);
+            }}
+          />
+          <span>覆盖已有草稿（已确认记录与缺失记录仍跳过）</span>
+        </label>
         {hasPreview ? (
           <BatchPreviewPanel
             preview={preview}

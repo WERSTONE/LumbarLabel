@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initializeApiConfig } from './api/client';
-import { fetchReviewQueue } from './api/client';
+import { initializeApiConfig } from '../api/client';
+import { fetchReviewQueue } from '../api/client';
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),

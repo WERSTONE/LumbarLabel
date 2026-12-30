@@ -66,6 +66,18 @@
     display: inline;
   }
 
+  .toolbar .btn.toolbar-place-btn,
+  .toolbar .btn.toolbar-fit-btn {
+    width: auto;
+    padding: 0 9px;
+    gap: 5px;
+  }
+
+  .toolbar .btn.toolbar-place-btn .btn-label,
+  .toolbar .btn.toolbar-fit-btn .btn-label {
+    display: inline;
+  }
+
   .tool-divider {
     margin: 0 1px;
   }

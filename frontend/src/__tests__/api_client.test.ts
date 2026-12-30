@@ -47,7 +47,7 @@ import {
   trySelectTemplate,
   undoHistory,
   updateAgentConfig,
-} from './client';
+} from '../api/client';
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
@@ -185,7 +185,7 @@ describe('API requests', () => {
     }
   });
 
-  it('maps network errors to a friendly ApiError', async () => {
+  it('maps network errors to a friendly ApiError with the current relative base', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
     try {
       await fetchSubjects();
@@ -194,9 +194,60 @@ describe('API requests', () => {
       expect(error).toBeInstanceOf(ApiError);
       const apiError = error as ApiError;
       expect(apiError.status).toBe(0);
-      expect(apiError.message).toContain('无法连接本地 API 服务');
+      expect(apiError.message).toBe('无法连接本地 API 服务，请确认服务已启动。');
+      expect(apiError.message).not.toContain('8765');
       expect(errorMessage(apiError)).toContain('无法连接本地 API 服务');
     }
+  });
+
+  it('shows the actual API host for absolute Tauri bases on network failures and downloads', async () => {
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.mocked(invoke).mockResolvedValueOnce({
+      api_base: 'http://127.0.0.1:43210/api',
+      token: null,
+    });
+    await initializeApiConfig();
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+    await expect(fetchSubjects()).rejects.toMatchObject({
+      status: 0,
+      message: '无法连接本地 API 服务（127.0.0.1:43210），请确认服务已启动。',
+    });
+    await expect(downloadExport('0001', 'csv')).rejects.toMatchObject({
+      status: 0,
+      message: expect.stringContaining('127.0.0.1:43210'),
+    });
+    try {
+      await downloadExport('0001', 'csv');
+    } catch (error) {
+      expect((error as ApiError).message).toContain('无法连接本地 API 服务');
+      expect((error as ApiError).message).toContain('无法导出结果');
+      expect((error as ApiError).message).not.toContain('8765');
+    }
+  });
+
+  it('translates raw WinError and Errno messages while preserving status mappings', () => {
+    expect(
+      errorMessage(new Error('[WinError 183] 当文件已存在时，无法创建该文件。')),
+    ).toContain('目标文件已存在');
+    expect(errorMessage(new Error('[WinError 183] Please check'))).not.toContain('WinError');
+    const errno = new ApiError(500, '[Errno 10061] No connection could be made because the target machine actively refused it', '');
+    expect(safeErrorMessage(errno)).toContain('无法连接本地 API 服务');
+    expect(safeErrorMessage(errno)).not.toContain('Errno');
+    expect(safeErrorMessage(new ApiError(500, '[WinError 5] Access is denied', ''))).toContain(
+      '没有访问权限',
+    );
+    expect(safeErrorMessage(new ApiError(409, '文件已被外部修改', 'stale'))).toContain(
+      '外部修改',
+    );
+    expect(safeErrorMessage(new ApiError(400, 'bad request'))).toBe(
+      '请求参数无效：bad request',
+    );
+    expect(safeErrorMessage(new ApiError(404, 'not found'))).toBe(
+      '目标不存在：not found',
+    );
+    const winErrno = new ApiError(400, '[WinError 32] file in use', '');
+    expect(safeErrorMessage(winErrno)).toContain('请求参数无效');
+    expect(safeErrorMessage(winErrno)).toContain('文件正被其他程序占用');
   });
 
   it('handles missing optional template-select endpoint without throwing', async () => {

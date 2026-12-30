@@ -275,13 +275,13 @@ def test_export_summary_payload_scope_and_errors(tmp_path: Path):
 
 def test_export_history_append_filter_limit_and_recovery(tmp_path: Path):
     first = export_history.append_entry(
-        "0001", "csv", "0001_export.zip", series="low_dose"
+        "0001", "csv", "0001_measurements.csv.zip", series="low_dose"
     )
     second = export_history.append_entry(
-        "0002", "labelme", "0002_export.zip", confirmed_only=True
+        "0002", "labelme", "0002_confirmed_labelme.zip", confirmed_only=True
     )
     third = export_history.append_entry(
-        "0001", "all", "0001_export.zip", frame_start="f0001"
+        "0001", "all", "0001_all.zip", frame_start="f0001"
     )
     assert first["id"] and first["created_at"]
     entries = export_history.list_entries()
@@ -324,7 +324,7 @@ def test_api_export_records_history_and_failures_do_not_record(tmp_path: Path):
             "frame_end": ["f0003"],
         },
     )
-    assert filename == "0001_export.zip"
+    assert filename == "0001_measurements.csv.zip"
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         rows = list(
             csv.DictReader(
@@ -340,7 +340,7 @@ def test_api_export_records_history_and_failures_do_not_record(tmp_path: Path):
     entry = history["entries"][0]
     assert entry["subject"] == "0001"
     assert entry["format"] == "csv"
-    assert entry["filename"] == "0001_export.zip"
+    assert entry["filename"] == "0001_measurements.csv.zip"
     assert entry["confirmed_only"] is False
     assert entry["series"] == "low_dose"
     assert entry["frame_start"] == "f0002"
@@ -385,7 +385,7 @@ def test_api_export_records_history_and_failures_do_not_record(tmp_path: Path):
         )
     finally:
         handlers_review.export_history.append_entry = original_append
-    assert recovered_name == "0001_export.zip"
+    assert recovered_name == "0001_measurements.csv.zip"
     assert zipfile.is_zipfile(io.BytesIO(recovered_data))
     assert _export_history_payload(state, {})["total"] == 1
 
@@ -412,3 +412,55 @@ def test_qc_report_records_full_subject_history(tmp_path: Path):
     assert entry["series"] is None
     assert entry["frame_start"] is None
     assert entry["frame_end"] is None
+
+
+def test_export_filename_rules_match_frontend_safe_subject():
+    safe = export_history.safe_subject_name
+    assert safe("0001") == "0001"
+    assert safe('a\\b/c:d*e?f"g<h>i|j\x00\x1fk') == "a_b_c_d_e_f_g_h_i_j_k"
+    assert safe("  ..name..  ") == "name"
+    assert safe("...") == "export"
+    assert safe("") == "export"
+
+    name = export_history.export_filename
+    assert name("0001", "csv") == "0001_measurements.csv.zip"
+    assert name("0001", "csv", True) == "0001_confirmed_measurements.csv.zip"
+    assert name("0001", "labelme") == "0001_labelme.zip"
+    assert name("0001", "labelme", True) == "0001_confirmed_labelme.zip"
+    assert name("0001", "branches") == "0001_branches.csv.zip"
+    assert name("0001", "branches", True) == "0001_confirmed_branches.csv.zip"
+    assert name("0001", "all") == "0001_all.zip"
+    assert name("0001", "all", True) == "0001_confirmed_all.zip"
+    assert name("0001", "qc_report") == "0001_qc_report.html"
+    assert name("0001", "qc_report", True) == "0001_qc_report.html"
+    assert name("..a:b..", "csv") == "a_b_measurements.csv.zip"
+
+
+def test_export_response_and_history_share_confirmed_filenames(tmp_path: Path):
+    data_root, _ = _build_subject(tmp_path)
+    state = ApiState(data_root=data_root)
+    expected = {
+        "csv": "0001_confirmed_measurements.csv.zip",
+        "labelme": "0001_confirmed_labelme.zip",
+        "branches": "0001_confirmed_branches.csv.zip",
+        "all": "0001_confirmed_all.zip",
+    }
+    for format_name, filename in expected.items():
+        data, response_name = _export_response(
+            state,
+            {
+                "subject": ["0001"],
+                "format": [format_name],
+                "confirmed_only": ["1"],
+            },
+        )
+        assert response_name == filename
+        assert export_history.export_filename("0001", format_name, True) == filename
+        assert zipfile.is_zipfile(io.BytesIO(data))
+        history = _export_history_payload(
+            state, {"subject": ["0001"], "limit": ["1"]}
+        )
+        entry = history["entries"][0]
+        assert entry["format"] == format_name
+        assert entry["filename"] == filename
+        assert entry["confirmed_only"] is True

@@ -78,6 +78,8 @@ def test_history_log_reflects_undo_and_redo(history_env):
         "applied",
     ]
     assert all(entry["created_at"] for entry in log["entries"])
+    assert all(entry["series"] is None for entry in log["entries"])
+    assert all(entry["frame"] is None for entry in log["entries"])
 
     undo = _history_step_payload(state, {"subject": "0001"}, "undo")
     assert set(undo) == {"ok", "subject", "action", "history"}
@@ -196,3 +198,32 @@ def test_history_jump_external_modification_returns_409_and_keeps_history(
         "applied",
     ]
     assert frame_path.read_text(encoding="utf-8") == '{"tampered": true}'
+
+
+def test_history_log_records_optional_series_and_frame(history_env):
+    state, root, image = history_env
+    frame_path = Session(root).store.frame_path(image)
+    before = _capture_history_files([frame_path])
+    session = Session(root)
+    session.open_image(image, 160, 120)
+    session.add_measurement(_measurement("L4", 40.0))
+    assert _record_history(
+        state,
+        root,
+        "带上下文操作",
+        before,
+        series="low_dose",
+        frame="f0001.jpg",
+    ) is True
+    log = _history_log_payload(state, {"subject": ["0001"]})
+    latest = log["entries"][log["position"] - 1]
+    assert latest["label"] == "带上下文操作"
+    assert latest["series"] == "low_dose"
+    assert latest["frame"] == "f0001.jpg"
+    assert latest["state"] == "applied"
+    _history_step_payload(state, {"subject": "0001"}, "undo")
+    undone = _history_log_payload(state, {"subject": ["0001"]})
+    entry = undone["entries"][-1]
+    assert entry["state"] == "undone"
+    assert entry["series"] == "low_dose"
+    assert entry["frame"] == "f0001.jpg"

@@ -324,6 +324,7 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
       level: Vertebra,
       count: number,
       allTemplates = false,
+      overwriteDrafts = false,
     ): Promise<string | null> => {
       if (candidateRef.current || templateDraftRef.current) {
         return '请先完成或取消当前操作，再批量应用。';
@@ -350,6 +351,7 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
           count: rounded,
           repeat,
           all_templates: allTemplates,
+          overwrite_drafts: overwriteDrafts,
         });
         const framesRes = await fetchFrames({
           subject: subjectName,
@@ -375,16 +377,18 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
           );
         }
         const created = countOf(response.created) ?? 0;
+        const overwritten = countOf(response.overwritten) ?? 0;
         const skipped = countOf(response.skipped) ?? 0;
         const failed = countOf(response.failed) ?? 0;
         const parts = [`生成 ${created} 帧草稿`];
+        if (overwritten > 0) parts.push(`覆盖 ${overwritten} 条已有草稿`);
         if (skipped) parts.push(`跳过 ${skipped}`);
         if (failed) parts.push(`失败 ${failed}`);
         showToast(
           `批量应用${
             allTemplates ? '全部模板' : ` ${level}`
           }${repeatScopeSuffix(repeat)}：${parts.join('，')}`,
-          created > 0 ? 'success' : 'info',
+          created > 0 || overwritten > 0 ? 'success' : 'info',
         );
         return null;
       } catch (error) {
@@ -403,6 +407,7 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
       level: Vertebra,
       count: number,
       allTemplates = false,
+      overwriteDrafts = false,
     ): Promise<BatchPreviewResponse> => {
       const subjectName = subjectRef.current;
       const seriesName = seriesRef.current;
@@ -423,6 +428,7 @@ export function useWorkflowActions(core: AppCore, nav: FrameNavigation) {
           count: rounded,
           repeat: activeRepeatRef.current ?? undefined,
           all_templates: allTemplates,
+          overwrite_drafts: overwriteDrafts,
         });
       } catch (error) {
         throw new Error(safeErrorMessage(error));

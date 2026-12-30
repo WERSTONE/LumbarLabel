@@ -36,7 +36,8 @@ import { useRecentDataRoots } from './hooks/useRecentDataRoots';
 export default function App() {
   const state = useAppState();
   const { recentRoots, recordRecentRoot } = useRecentDataRoots(state.dataRoot, state.phase);
-  const { backupIssueCount, refreshBackupStatus } = useBackupStatus(state.subject);
+  const { backupIssueCount, refreshBackupStatus, applyBackupStatus } =
+    useBackupStatus(state.subject);
   const canvasRef = useRef<CanvasHandle>(null);
   const sidebarRef = useRef<SidebarHandle>(null);
   const [zoom, setZoom] = useState(1);
@@ -344,6 +345,16 @@ export default function App() {
       return;
     }
     if (!current.context) return;
+    const detail = current.context.frame_detail;
+    const hasRecords = Boolean(
+      detail &&
+        ((detail.vertebrae && Object.keys(detail.vertebrae).length > 0) ||
+          (detail.missing && Object.keys(detail.missing).length > 0)),
+    );
+    if (!hasRecords) {
+      void current.carryPrevious();
+      return;
+    }
     setDialog({ type: 'carry' });
   }, []);
 
@@ -407,6 +418,11 @@ export default function App() {
         openTemplateImport: () => {
           if (stateRef.current.subject) setDialog({ type: 'templateImport' });
         },
+        openTemplateLibrary: () => {
+          if (stateRef.current.subject && !stateRef.current.activeRepeat) {
+            setDialog({ type: 'templateImport', initialMode: 'library' });
+          }
+        },
         openCurves: () => {
           if (stateRef.current.subject && stateRef.current.series) {
             setDialog({ type: 'curves' });
@@ -435,6 +451,7 @@ export default function App() {
         onReviewChanged={handleReviewChanged}
         onReviewNotify={handleReviewNotify}
         onBackupChanged={refreshBackupStatus}
+        onBackupStatus={applyBackupStatus}
         buildCommands={buildCommands}
       />
     </>
@@ -569,7 +586,17 @@ export default function App() {
     hasFrame && state.activeTemplate && !candidateActive && !templateActive && !busy,
   );
   const candidateReady = state.candidate?.stage === 'transform';
-  const canSaveDraft = candidateReady && !busy;
+  const candidateConfirmed = Boolean(
+    state.candidate &&
+      (state.context?.frame_detail?.vertebrae?.[state.candidate.vertebra]
+        ?.review_state === 'confirmed' ||
+        state.context?.frame_detail?.missing?.[state.candidate.vertebra]
+          ?.review_state === 'confirmed'),
+  );
+  const canSaveDraft = candidateReady && !busy && !candidateConfirmed;
+  const saveDraftDisabledReason = candidateConfirmed
+    ? '该椎体已有已确认记录，不能保存为草稿；请使用“确认”覆盖并确认，或先取消编辑。'
+    : undefined;
   const canConfirmAny =
     !busy && Boolean(candidateReady || (!state.candidate && selectedDraft));
   const canConfirmFrame =
@@ -666,6 +693,7 @@ export default function App() {
         canSaveTemplate={canSaveTemplate}
         canToggleArcLong={canToggleArcLong}
         canSaveDraft={canSaveDraft}
+        saveDraftDisabledReason={saveDraftDisabledReason}
         canConfirm={canConfirmAny}
         canDelete={canDelete}
         canMissing={canMissing}
@@ -795,6 +823,7 @@ export default function App() {
             frameStats={state.stats}
             canPlaceTemplate={canPlaceTemplate}
             canSaveDraft={canSaveDraft}
+            saveDraftDisabledReason={saveDraftDisabledReason}
             canConfirm={canConfirmAny}
             canConfirmFrame={canConfirmFrame}
             canDelete={canDelete}
@@ -821,6 +850,10 @@ export default function App() {
             onEditTemplate={() => void state.editActiveTemplate()}
             onDeleteTemplate={requestDeleteTemplate}
             onImportTemplate={() => setDialog({ type: 'templateImport' })}
+            onOpenTemplateLibrary={() => {
+              if (stateRef.current.activeRepeat) return;
+              setDialog({ type: 'templateImport', initialMode: 'library' });
+            }}
             onToggleDraftArc={state.toggleDraftArcLong}
             onRewindDraft={state.rewindDraftToEndplate}
             onSaveTemplate={() => void state.saveTemplateDraft()}

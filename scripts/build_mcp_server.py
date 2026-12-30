@@ -209,7 +209,21 @@ def verify_mcp_server(exe: Path, data_root: str | None) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=(
+            "构建并校验独立的 LumbarLabel MCP stdio 服务端。\n\n"
+            "Python:\n"
+            "  uv run python scripts/build_mcp_server.py\n"
+            "  uv run python scripts/build_mcp_server.py --skip-verify\n\n"
+            "Windows PowerShell:\n"
+            "  .\\scripts\\build_mcp_server.ps1\n"
+            "  .\\scripts\\build_mcp_server.ps1 -SkipVerify\n\n"
+            "Linux / macOS / Unix shell:\n"
+            "  ./scripts/build_mcp_server.sh\n"
+            "  ./scripts/build_mcp_server.sh --skip-verify\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("--out-dir", default="", help="output directory (default: src-tauri/bin)")
     parser.add_argument("--name", default="lumbarlabel-mcp", help="executable base name")
     parser.add_argument("--data-root", default="", help="data root used during verification")

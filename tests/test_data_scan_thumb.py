@@ -194,3 +194,80 @@ def test_image_thumbnail_max_size_cache_isolation_and_raw(tmp_path: Path):
     state.set_data_root(other_root)
     assert len(state._image_cache) == 0
     assert len(state._thumbnail_cache) == 0
+
+
+def test_data_root_file_and_uncreatable_paths_are_localized(tmp_path: Path):
+    from lumbarlabel.api.handlers_workspace import _data_root_payload
+
+    not_dir = tmp_path / "not-a-dir.txt"
+    not_dir.write_text("x", encoding="utf-8")
+    child = not_dir / "child"
+
+    state = ApiState(data_root=not_dir)
+    assert state.data_root_error is not None
+    assert "路径不是目录" in state.data_root_error
+    assert "[WinError" not in state.data_root_error
+    assert "[Errno" not in state.data_root_error
+
+    child_state = ApiState(data_root=child)
+    assert child_state.data_root_error is not None
+    assert "无法创建数据目录" in child_state.data_root_error
+    assert "[WinError" not in child_state.data_root_error
+    assert "[Errno" not in child_state.data_root_error
+
+    good = tmp_path / "good-root"
+    good.mkdir()
+    good_state = ApiState(data_root=good)
+    for bad in (not_dir, child):
+        with pytest.raises(ValueError) as exc:
+            good_state.set_data_root(bad)
+        text = str(exc.value)
+        assert "路径不是目录" in text or "无法创建数据目录" in text
+        assert "[WinError" not in text
+        assert "[Errno" not in text
+
+        with pytest.raises(ApiError) as api_exc:
+            _data_root_payload(good_state, {"data_root": str(bad)})
+        assert api_exc.value.status == 400
+        assert api_exc.value.message == "无法使用该数据目录"
+        combined = api_exc.value.message + " " + api_exc.value.detail
+        assert any(
+            marker in api_exc.value.detail
+            for marker in ("路径不是目录", "无法创建数据目录", "无法保存数据目录")
+        )
+        assert "[WinError" not in combined
+        assert "[Errno" not in combined
+
+
+def test_data_root_scan_read_permission_error_is_localized(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import os
+
+    from lumbarlabel.api.handlers_workspace import _data_root_scan_payload
+
+    root = tmp_path / "data"
+    root.mkdir()
+    state = ApiState(data_root=root)
+
+    def deny(path):
+        raise PermissionError(13, "Permission denied [WinError 5]")
+
+    monkeypatch.setattr(os, "scandir", deny)
+    payload = _data_root_scan_payload(state, {"path": [str(root)]})
+    assert payload["readable"] is False
+    assert "无法读取目录" in payload["error"]
+    assert "[WinError" not in payload["error"]
+    assert "[Errno" not in payload["error"]
+
+
+def test_thumbnail_cache_capacity_is_320_and_evicts_oldest(tmp_path: Path):
+    from lumbarlabel.api.state import THUMBNAIL_CACHE_SIZE
+
+    assert THUMBNAIL_CACHE_SIZE == 320
+    state = ApiState(data_root=tmp_path / "data")
+    for index in range(THUMBNAIL_CACHE_SIZE + 5):
+        state.cache_put(("thumb", index), b"x", kind="thumbnail")
+    assert len(state._thumbnail_cache) == THUMBNAIL_CACHE_SIZE
+    assert ("thumb", 0) not in state._thumbnail_cache
+    assert ("thumb", THUMBNAIL_CACHE_SIZE + 4) in state._thumbnail_cache

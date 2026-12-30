@@ -12,6 +12,7 @@ export interface CommandPaletteHandlers {
   openRepeats: () => void;
   openBackup: () => void;
   openTemplateImport: () => void;
+  openTemplateLibrary: () => void;
   openCurves: () => void;
   openHistory: () => void;
   openMcpConfig: () => void;
@@ -39,14 +40,18 @@ export function buildCommandActions(
         keywords: '刷新 重新加载 reload 当前帧',
         run: () => void state.reloadFrame(),
       },
-      {
-        id: 'action-export',
-        group: '当前帧',
-        label: '导出结果…',
-        hint: 'CSV / LabelMe / 分支 / 质控报告',
-        keywords: '导出 下载 export 报告',
-        run: handlers.openExport,
-      },
+      ...(state.activeRepeat
+        ? []
+        : [
+            {
+              id: 'action-export',
+              group: '当前帧',
+              label: '导出结果…',
+              hint: 'CSV / LabelMe / 分支 / 质控报告',
+              keywords: '导出 下载 export 报告',
+              run: handlers.openExport,
+            },
+          ]),
       {
         id: 'action-qc',
         group: '复核与质控',
@@ -92,13 +97,22 @@ export function buildCommandActions(
       },
     );
     if (!state.activeRepeat) {
-      actions.push({
-        id: 'action-template-import',
-        group: '当前帧',
-        label: '从其他对象导入模板…',
-        keywords: '模板 导入 template import',
-        run: handlers.openTemplateImport,
-      });
+      actions.push(
+        {
+          id: 'action-template-import',
+          group: '当前帧',
+          label: '从其他对象导入模板…',
+          keywords: '模板 模板库 共享库 导入 template import',
+          run: handlers.openTemplateImport,
+        },
+        {
+          id: 'action-template-library',
+          group: '当前帧',
+          label: '打开共享模板库',
+          keywords: '模板 模板库 共享库 template library',
+          run: handlers.openTemplateLibrary,
+        },
+      );
     }
   }
 

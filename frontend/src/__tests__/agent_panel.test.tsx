@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentPanel } from './components/AgentPanel';
-import type { AgentConfig, AgentJobSnapshot } from './api/types';
+import { AgentPanel } from '../components/AgentPanel';
+import type { AgentConfig, AgentJobSnapshot } from '../api/types';
 import { click, findButton, findButtonContaining, flush, render } from './test_utils';
 
 const config: AgentConfig = {

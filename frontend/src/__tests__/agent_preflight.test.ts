@@ -4,7 +4,7 @@ import {
   fetchTrackPreflight,
   initializeApiConfig,
   testAgentCapabilities,
-} from './api/client';
+} from '../api/client';
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),

@@ -19,8 +19,8 @@ import {
   transformPoint,
   transformTemplateGeometry,
   wrapDeg,
-} from './geometry';
-import type { TemplateVariant } from './api/types';
+} from '../geometry';
+import type { TemplateVariant } from '../api/types';
 
 describe('wrapDeg', () => {
   it('wraps undirected angles into [-90, 90]', () => {

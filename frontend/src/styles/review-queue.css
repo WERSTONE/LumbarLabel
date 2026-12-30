@@ -129,6 +129,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+.review-queue-load-error {
+  color: #ffb3ae;
+}
+
 .review-queue-hints {
   margin-left: auto;
   font-size: 10.5px;

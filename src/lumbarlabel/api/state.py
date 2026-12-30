@@ -12,7 +12,32 @@ from ..core.app_settings import write_data_root_setting
 from .history import _FileSnapshot, _HistoryState, _record_history
 
 IMAGE_CACHE_SIZE = 48
-THUMBNAIL_CACHE_SIZE = 128
+THUMBNAIL_CACHE_SIZE = 320
+
+
+def _prepare_data_root(root: Path) -> str | None:
+    """Ensure *root* is a directory and return a localized error if not."""
+    try:
+        exists = root.exists()
+    except OSError:
+        return f"无法访问数据目录，请检查路径或权限：{root}"
+    if exists:
+        try:
+            is_dir = root.is_dir()
+        except OSError:
+            return f"无法访问数据目录，请检查路径或权限：{root}"
+        if not is_dir:
+            return f"路径不是目录：{root}"
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return f"无法创建数据目录，请检查路径或权限：{root}"
+    try:
+        if not root.is_dir():
+            return f"路径不是目录：{root}"
+    except OSError:
+        return f"无法访问数据目录，请检查路径或权限：{root}"
+    return None
 
 
 class ApiState:
@@ -25,14 +50,7 @@ class ApiState:
     ) -> None:
         root = data_root if data_root is not None else mcp_ops.default_data_root()
         self.data_root = Path(root).expanduser().resolve()
-        self.data_root_error: str | None = None
-        try:
-            self.data_root.mkdir(parents=True, exist_ok=True)
-            if not self.data_root.is_dir():
-                self.data_root_error = f"数据目录不可用：{self.data_root}"
-        except OSError as exc:
-            # Surface the problem instead of pretending the root is empty.
-            self.data_root_error = f"无法创建或访问数据目录：{exc}"
+        self.data_root_error: str | None = _prepare_data_root(self.data_root)
         self.static_dir = (
             Path(static_dir).expanduser().resolve() if static_dir else None
         )
@@ -54,16 +72,18 @@ class ApiState:
     def set_data_root(self, value: str | Path) -> Path:
         """Switch the active data root and persist it for the next launch."""
         root = Path(value).expanduser().resolve()
-        try:
-            root.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            raise ValueError(f"无法创建数据目录：{exc}") from exc
-        if not root.is_dir():
-            raise ValueError(f"数据目录不可用：{root}")
+        problem = _prepare_data_root(root)
+        if problem is not None:
+            raise ValueError(problem)
         with self.mutation_lock:
             # Persist before switching state so a failed write leaves the
             # current root untouched, and serialize concurrent switches.
-            write_data_root_setting(root)
+            try:
+                write_data_root_setting(root)
+            except OSError:
+                raise ValueError(
+                    f"无法保存数据目录设置，请检查配置目录权限：{root}"
+                ) from None
             self.agent_manager.cancel_active_jobs()
             self.data_root = root
             self.data_root_error = None

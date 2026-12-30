@@ -1,5 +1,10 @@
 import type { Dispatch, SetStateAction } from 'react';
-import { VERTEBRAE, type ReviewQueueItem, type Vertebra } from '../api/types';
+import {
+  VERTEBRAE,
+  type BackupStatusResponse,
+  type ReviewQueueItem,
+  type Vertebra,
+} from '../api/types';
 import { confirmFrameMessage, frameDraftEntries, type DialogState } from '../dialogs';
 import type { AgentState } from '../hooks/useAgent';
 import type { AppState, ToastTone } from '../hooks/useAppState';
@@ -35,6 +40,7 @@ interface AppDialogsProps {
   onReviewChanged: (item: ReviewQueueItem) => void;
   onReviewNotify: (message: string, tone: ToastTone) => void;
   onBackupChanged?: () => void;
+  onBackupStatus?: (status: BackupStatusResponse) => void;
   buildCommands?: () => CommandAction[];
 }
 
@@ -48,8 +54,14 @@ export function AppDialogs({
   onReviewChanged,
   onReviewNotify,
   onBackupChanged,
+  onBackupStatus,
   buildCommands,
 }: AppDialogsProps) {
+  const showSettings =
+    dialog?.type === 'settings' ||
+    (dialog?.type === 'mcpConfig' && dialog.returnTo === 'settings');
+  const mcpReturnTo =
+    dialog?.type === 'mcpConfig' ? dialog.returnTo : undefined;
   const dialogVertebra =
     dialog &&
     (dialog.type === 'missing' ||
@@ -172,11 +184,11 @@ export function AppDialogs({
         vertebra={dialog.vertebra}
         repeatId={state.activeRepeat}
         onClose={() => setDialog(null)}
-        onPreview={(count, allTemplates) =>
-          state.batchPreview(dialog.vertebra, count, allTemplates)
+        onPreview={(count, allTemplates, overwriteDrafts) =>
+          state.batchPreview(dialog.vertebra, count, allTemplates, overwriteDrafts)
         }
-        onSubmit={(count, allTemplates) =>
-          state.batchApply(dialog.vertebra, count, allTemplates)
+        onSubmit={(count, allTemplates, overwriteDrafts) =>
+          state.batchApply(dialog.vertebra, count, allTemplates, overwriteDrafts)
         }
       />
     ) : null}
@@ -262,8 +274,31 @@ export function AppDialogs({
       />
     ) : null}
 
+    {showSettings ? (
+      <SettingsDialog
+        dataRoot={state.dataRoot ?? undefined}
+        onChangeDataRoot={async (path) => {
+          await stateRef.current.changeDataRoot(path);
+          stateRef.current.showToast('已切换数据目录', 'success');
+        }}
+        config={agent.config}
+        configLoading={agent.configLoading}
+        configError={agent.configError}
+        onClose={() => setDialog(null)}
+        onRetryConfig={() => void agent.loadConfig()}
+        onSave={agent.saveConfig}
+        onTest={agent.testConnection}
+        onTestCapabilities={agent.testCapabilities}
+        onOpenMcpConfig={() => setDialog({ type: 'mcpConfig', returnTo: 'settings' })}
+      />
+    ) : null}
+
     {dialog?.type === 'mcpConfig' ? (
-      <McpConfigDialog onClose={() => setDialog(null)} />
+      <McpConfigDialog
+        onClose={() =>
+          setDialog(mcpReturnTo === 'settings' ? { type: 'settings' } : null)
+        }
+      />
     ) : null}
 
     {dialog?.type === 'reviewQueue' && state.subject ? (
@@ -355,6 +390,7 @@ export function AppDialogs({
         subject={state.subject}
         subjects={state.subjects.map((item) => item.name)}
         existingTemplates={state.context?.templates}
+        initialMode={dialog.initialMode}
         onClose={() => setDialog(null)}
         onImported={(result) => {
           const summary = summarizeTemplateImportResult(result);
@@ -369,6 +405,7 @@ export function AppDialogs({
         subject={state.subject}
         onClose={() => setDialog(null)}
         onNotify={(message, tone) => stateRef.current.showToast(message, tone)}
+        onStatusChange={onBackupStatus}
         onRestored={() => {
           void stateRef.current.reloadFrame(true);
           onBackupChanged?.();
@@ -387,24 +424,6 @@ export function AppDialogs({
       <ShortcutsDialog onClose={() => setDialog(null)} />
     ) : null}
 
-    {dialog?.type === 'settings' ? (
-      <SettingsDialog
-        dataRoot={state.dataRoot ?? undefined}
-        onChangeDataRoot={async (path) => {
-          await stateRef.current.changeDataRoot(path);
-          stateRef.current.showToast('已切换数据目录', 'success');
-        }}
-        config={agent.config}
-        configLoading={agent.configLoading}
-        configError={agent.configError}
-        onClose={() => setDialog(null)}
-        onRetryConfig={() => void agent.loadConfig()}
-        onSave={agent.saveConfig}
-        onTest={agent.testConnection}
-        onTestCapabilities={agent.testCapabilities}
-        onOpenMcpConfig={() => setDialog({ type: 'mcpConfig' })}
-      />
-    ) : null}
     </>
   );
 }

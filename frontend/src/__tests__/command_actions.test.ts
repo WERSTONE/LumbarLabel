@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { filterCommands } from './lib/commandPalette';
-import { buildCommandActions, type CommandPaletteHandlers } from './lib/commandActions';
-import type { AppState } from './hooks/useAppState';
+import { filterCommands } from '../lib/commandPalette';
+import { buildCommandActions, type CommandPaletteHandlers } from '../lib/commandActions';
+import type { AppState } from '../hooks/useAppState';
 
 function baseState(overrides: Partial<Record<string, unknown>> = {}) {
   const state = {
@@ -50,6 +50,7 @@ function handlers(): CommandPaletteHandlers {
     openRepeats: vi.fn(),
     openBackup: vi.fn(),
     openTemplateImport: vi.fn(),
+    openTemplateLibrary: vi.fn(),
     openCurves: vi.fn(),
     openHistory: vi.fn(),
     openMcpConfig: vi.fn(),
@@ -80,7 +81,7 @@ describe('buildCommandActions', () => {
     expect(filterCommands(actions, 'AI 草稿')[0]?.id).toBe('frame-R03.jpg');
   });
 
-  it('invokes navigation/dialog handlers and hides template import in blind mode', () => {
+  it('invokes navigation/dialog handlers and hides export/template actions in blind mode', () => {
     const state = baseState();
     const h = handlers();
     const actions = buildCommandActions(state, h);
@@ -90,13 +91,28 @@ describe('buildCommandActions', () => {
     expect(h.selectSeries).toHaveBeenCalledWith('低剂量X线序列');
     actions.find((a) => a.id === 'action-export')!.run();
     expect(h.openExport).toHaveBeenCalled();
-    actions.find((a) => a.id === 'action-template-import')!.run();
+    const importAction = actions.find((a) => a.id === 'action-template-import')!;
+    expect(importAction.keywords).toContain('模板库');
+    expect(importAction.keywords).toContain('共享库');
+    importAction.run();
     expect(h.openTemplateImport).toHaveBeenCalled();
+    const libraryAction = actions.find((a) => a.id === 'action-template-library')!;
+    expect(libraryAction.label).toBe('打开共享模板库');
+    expect(libraryAction.keywords).toContain('共享库');
+    libraryAction.run();
+    expect(h.openTemplateLibrary).toHaveBeenCalled();
 
     const blindActions = buildCommandActions(
       baseState({ activeRepeat: 'R2' }),
       h,
     );
+    expect(blindActions.some((a) => a.id === 'action-export')).toBe(false);
     expect(blindActions.some((a) => a.id === 'action-template-import')).toBe(false);
+    expect(blindActions.some((a) => a.id === 'action-template-library')).toBe(false);
+    expect(
+      buildCommandActions(baseState({ subject: null }), h).some(
+        (a) => a.id === 'action-template-library',
+      ),
+    ).toBe(false);
   });
 });

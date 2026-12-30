@@ -124,6 +124,8 @@ def _save_branch_payload(
             root,
             "更新动作分支" if not created else "新建动作分支",
             history_before,
+            series=entry.name,
+            frame=None,
         )
         return {
             "ok": True,
@@ -159,7 +161,14 @@ def _delete_branch_payload(
             [session.store.series_meta_path]
         )
         session.save_series_meta(meta)
-        _record_history(state, root, "删除动作分支", history_before)
+        _record_history(
+            state,
+            root,
+            "删除动作分支",
+            history_before,
+            series=entry.name,
+            frame=None,
+        )
         return {
             "ok": True,
             "subject": root.name,

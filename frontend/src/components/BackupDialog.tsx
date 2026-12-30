@@ -20,6 +20,7 @@ interface BackupDialogProps {
   onClose: () => void;
   onRestored: () => void;
   onNotify?: (message: string, tone: 'info' | 'success' | 'error') => void;
+  onStatusChange?: (status: BackupStatusResponse) => void;
 }
 
 export function BackupDialog({
@@ -27,6 +28,7 @@ export function BackupDialog({
   onClose,
   onRestored,
   onNotify,
+  onStatusChange,
 }: BackupDialogProps) {
   const [status, setStatus] = useState<BackupStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -37,6 +39,8 @@ export function BackupDialog({
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const requestTokenRef = useRef(0);
+  const onStatusChangeRef = useRef(onStatusChange);
+  onStatusChangeRef.current = onStatusChange;
 
   const loadStatus = useCallback(
     async (silent = false) => {
@@ -51,6 +55,7 @@ export function BackupDialog({
         if (token !== requestTokenRef.current) return;
         setStatus(response);
         setLoadError(null);
+        onStatusChangeRef.current?.(response);
       } catch (error) {
         if (token !== requestTokenRef.current) return;
         if (!silent) setLoadError(safeErrorMessage(error));

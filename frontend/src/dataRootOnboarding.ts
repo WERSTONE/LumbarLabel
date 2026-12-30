@@ -89,5 +89,5 @@ export function scanStatsText(scan: DataRootScanResponse): string {
 
 export function scanObjectHint(root?: string | null): string {
   const base = root?.trim() || '<数据目录>';
-  return `请放入 ${base}/<对象>/<序列>/<图像> 或选择已有目录。`;
+  return `请放入 ${base}/<对象>/<序列>/<图像>，例如 ${base}/0001/高剂量X线/R01.jpg。`;
 }

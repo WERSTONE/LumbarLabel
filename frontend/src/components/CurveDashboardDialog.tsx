@@ -9,6 +9,7 @@ import {
   CURVE_METRICS,
   curveColor,
   formatAxisTick,
+  formatCurvePointAriaLabel,
   formatMetricValue,
   frameDomain,
   mapIssuesByPoint,
@@ -151,7 +152,7 @@ export function CurveDashboardDialog({
 
   return (
     <Modal
-      title={`质控曲线 · ${subject}`}
+      title={`角度曲线 · ${subject}`}
       onClose={onClose}
       width={920}
       className="curve-dashboard-modal"
@@ -256,13 +257,13 @@ export function CurveDashboardDialog({
 
       {loading ? (
         <div className="dialog-loading">
-          <span className="spinner spinner-sm" /> 正在载入质控曲线…
+          <span className="spinner spinner-sm" /> 正在载入角度曲线…
         </div>
       ) : error ? null : !response || !hasData ? (
         <div className="dialog-empty curve-empty">
           <Icon name="chart" size={22} />
           <span>该序列尚无测量标注</span>
-          <span className="curve-empty-hint">请先完成帧测量标注，再查看角度与 λ 曲线。</span>
+          <span className="curve-empty-hint">请先完成帧测量标注，再查看角度曲线与 λ 曲线。</span>
         </div>
       ) : (
         <>
@@ -272,7 +273,9 @@ export function CurveDashboardDialog({
                 className="curve-chart"
                 viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
                 role="img"
-                aria-label={`${selectedSeries} 序列${metric === 'angle' ? '角度' : 'λ'}曲线，共 ${frames.length} 帧`}
+                aria-label={`角度曲线：${selectedSeries} 序列${
+                  metric === 'angle' ? '角度 θ' : 'λ'
+                }指标，共 ${frames.length} 帧`}
               >
                 <g className="curve-grid" aria-hidden="true">
                   {yDomain.ticks.map((tick) => {
@@ -357,6 +360,7 @@ export function CurveDashboardDialog({
                     const y = yFor(point.value);
                     const pointIssues = issueMap.get(pointKey(point.order, point.vertebra)) ?? [];
                     const draft = point.reviewState === 'draft';
+                    const issueLabels = pointIssues.map((issue) => qcKindLabel(issue.kind));
                     const titleParts = [
                       point.frame,
                       point.vertebra,
@@ -364,12 +368,39 @@ export function CurveDashboardDialog({
                       reviewStateLabel(point.reviewState),
                     ];
                     if (pointIssues.length > 0) {
-                      titleParts.push(
-                        `疑点：${pointIssues.map((issue) => qcKindLabel(issue.kind)).join('、')}`,
-                      );
+                      titleParts.push(`疑点：${issueLabels.join('、')}`);
                     }
+                    const ariaLabel = formatCurvePointAriaLabel(point, metric, issueLabels);
                     return (
-                      <g key={`${point.order}-${point.vertebra}`}>
+                      <g
+                        key={`${point.order}-${point.vertebra}`}
+                        className="curve-point-group"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={ariaLabel}
+                        onClick={() => handlePointJump(point)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            handlePointJump(point);
+                          }
+                        }}
+                        onFocus={() => setHovered(point)}
+                        onBlur={() =>
+                          setHovered((current) => (current === point ? null : current))
+                        }
+                        onMouseEnter={() => setHovered(point)}
+                        onMouseLeave={() =>
+                          setHovered((current) => (current === point ? null : current))
+                        }
+                      >
+                        <circle
+                          className="curve-point-hit"
+                          cx={x}
+                          cy={y}
+                          r={11}
+                          aria-hidden="true"
+                        />
                         <circle
                           className={`curve-point ${draft ? 'curve-point-draft' : 'curve-point-confirmed'}`}
                           cx={x}
@@ -379,9 +410,7 @@ export function CurveDashboardDialog({
                           stroke={seriesItem.color}
                           strokeWidth={draft ? 2 : 1}
                           strokeDasharray={draft ? '2.5 2' : undefined}
-                          onClick={() => handlePointJump(point)}
-                          onMouseEnter={() => setHovered(point)}
-                          onMouseLeave={() => setHovered((current) => (current === point ? null : current))}
+                          aria-hidden="true"
                         >
                           <title>{titleParts.join(' · ')}</title>
                         </circle>
@@ -392,10 +421,7 @@ export function CurveDashboardDialog({
                             fill="rgba(255, 69, 58, 0.16)"
                             stroke="#ff453a"
                             strokeWidth={1.6}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              handlePointJump(point);
-                            }}
+                            aria-hidden="true"
                           >
                             <title>
                               {`质控疑点：${pointIssues
@@ -418,8 +444,14 @@ export function CurveDashboardDialog({
                 ? `${hovered.frame} · ${hovered.vertebra} · ${formatMetricValue(
                     hovered.value,
                     metric,
-                  )} · ${reviewStateLabel(hovered.reviewState)}`
-                : '悬停查看数据点详情，点击数据点或红色菱形可跳转到对应帧。'}
+                  )} · ${reviewStateLabel(hovered.reviewState)}${
+                    (issueMap.get(pointKey(hovered.order, hovered.vertebra)) ?? []).length > 0
+                      ? ` · 质控疑点：${(issueMap.get(pointKey(hovered.order, hovered.vertebra)) ?? [])
+                          .map((issue) => qcKindLabel(issue.kind))
+                          .join('、')}`
+                      : ''
+                  }`
+                : '悬停查看数据点详情，点击数据点或红色菱形可跳转到对应帧；聚焦后按 Enter / 空格跳转。'}
             </div>
           </div>
 

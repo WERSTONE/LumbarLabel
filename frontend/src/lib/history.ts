@@ -20,6 +20,31 @@ export function historyStateLabel(state: HistoryLogEntry['state']): string {
   return state === 'applied' ? '已应用' : '已撤销';
 }
 
+export function historyEntryContext(
+  entry: Pick<HistoryLogEntry, 'series' | 'frame'>,
+): string | null {
+  const series = entry.series?.trim() || null;
+  const frame = entry.frame?.trim() || null;
+  if (series && frame) return `${series} · ${frame}`;
+  return series ?? frame;
+}
+
+export function requiresHistoryJumpConfirm(target: number, position: number): boolean {
+  return target === 0 || Math.abs(target - position) > 1;
+}
+
+export function historyJumpConfirmMessage(
+  target: number,
+  position: number,
+  label: string,
+): string {
+  const steps = Math.abs(target - position);
+  if (target < position) {
+    return `将撤回 ${steps} 步，跳到：${label}；之后仍可通过重做恢复，直到产生新操作。`;
+  }
+  return `将重做 ${steps} 步，跳到：${label}；之后仍可通过撤销恢复，直到产生新操作。`;
+}
+
 export function historyTargetPosition(entry: Pick<HistoryLogEntry, 'index'>): number {
   return Number(entry.index) + 1;
 }

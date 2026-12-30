@@ -187,13 +187,32 @@
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.28);
 }
 
-/* Extra analytics/history actions compete with the centered context at 1024px. */
+/* Keep the current context readable at 1024px without colliding with right actions. */
 @media (max-width: 1100px) {
-  .titlebar-context {
-    display: none;
+  .titlebar {
+    gap: 6px;
+    padding: 0 10px;
+    overflow: hidden;
   }
 
-  .titlebar-right {
+  .titlebar .titlebar-context {
+    position: static;
+    transform: none;
+    flex: 1 1 auto;
+    display: block;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    align-self: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.35;
+  }
+
+  .titlebar .titlebar-right {
+    margin-left: 0;
+    flex: none;
     gap: 4px;
   }
 }

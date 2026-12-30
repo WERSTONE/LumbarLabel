@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import threading
 from typing import Any
 import uuid
@@ -15,6 +16,31 @@ SCHEMA = "lumbarlabel/export-history/1"
 MAX_ENTRIES = 100
 
 _HISTORY_LOCK = threading.Lock()
+
+
+def safe_subject_name(subject: str) -> str:
+    """Return a filesystem-safe subject name matching the frontend rules."""
+    text = str(subject)
+    text = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", text)
+    text = re.sub(r"^[.\s]+|[.\s]+$", "", text)
+    return text or "export"
+
+
+def export_filename(
+    subject: str, format_name: str, confirmed_only: bool = False
+) -> str:
+    """Build the download/export-history filename for one export request."""
+    safe = safe_subject_name(subject)
+    suffix = "_confirmed" if confirmed_only else ""
+    if format_name == "qc_report":
+        return f"{safe}_qc_report.html"
+    if format_name == "csv":
+        return f"{safe}{suffix}_measurements.csv.zip"
+    if format_name == "labelme":
+        return f"{safe}{suffix}_labelme.zip"
+    if format_name == "branches":
+        return f"{safe}{suffix}_branches.csv.zip"
+    return f"{safe}{suffix}_all.zip"
 
 
 def history_path() -> Path:

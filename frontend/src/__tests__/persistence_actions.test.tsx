@@ -1,9 +1,9 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initializeApiConfig } from './api/client';
-import { usePersistenceActions } from './hooks/appState/usePersistenceActions';
-import { useTemplateActions } from './hooks/appState/useTemplateActions';
-import type { ContextResponse, Transform } from './api/types';
+import { initializeApiConfig } from '../api/client';
+import { usePersistenceActions } from '../hooks/appState/usePersistenceActions';
+import { useTemplateActions } from '../hooks/appState/useTemplateActions';
+import type { ContextResponse, Transform } from '../api/types';
 import { render } from './test_utils';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));

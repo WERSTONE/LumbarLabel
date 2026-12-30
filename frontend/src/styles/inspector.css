@@ -424,6 +424,31 @@
   gap: 5px;
 }
 
+.template-card .card-head {
+  flex-wrap: wrap;
+  row-gap: 5px;
+}
+
+.template-card .card-head-right {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 4px;
+}
+
+.template-action-btn {
+  height: 24px;
+  padding: 0 7px;
+  gap: 4px;
+  border-radius: 6px;
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--border-soft);
+}
+
+.template-action-btn svg {
+  flex: none;
+}
+
 .variant-row {
   display: flex;
   align-items: center;

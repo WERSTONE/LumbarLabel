@@ -100,9 +100,15 @@ default `false`.
 
 ## Build and package
 
+Run both the API sidecar build and the MCP server build before `tauri build`; the
+Tauri bundle configuration expects both `lumbarlabel-api(.exe)` and
+`lumbarlabel-mcp(.exe)` under `src-tauri/bin`. Building without the MCP binary fails
+when Tauri tries to bundle the missing `lumbarlabel-mcp(.exe)` resource.
+
 ```powershell
 # Windows
 .\scripts\build_sidecar.ps1
+.\scripts\build_mcp_server.ps1
 cd src-tauri
 ..\frontend\node_modules\.bin\tauri.cmd build --bundles nsis
 ```
@@ -110,9 +116,13 @@ cd src-tauri
 ```bash
 # Linux
 ./scripts/build_sidecar.sh
+./scripts/build_mcp_server.sh
 cd src-tauri
 ../frontend/node_modules/.bin/tauri build --bundles deb,appimage
 ```
+
+The Python entry points are equivalent: `uv run python scripts/build_sidecar.py` and
+`uv run python scripts/build_mcp_server.py` (both accept `--skip-verify`).
 
 `scripts/build_sidecar.py` accepts `--out-dir`, `--name`, `--data-root`, `--skip-verify`,
 `--keep-work`; the PowerShell wrapper exposes the equivalent `-OutDir`, `-Name`, `-DataRoot`,
@@ -197,7 +207,7 @@ Python unless `LUMBARLABEL_API_SIDECAR` points to one. `run-web.ps1` prefers rep
 | `cargo` not recognized / `link.exe not found` | Windows: install Rust stable via rustup + VS Build Tools 2022 C++ workload & Windows SDK; reopen terminal; `rustup default stable-msvc`. Linux: install Rust via rustup and the platform compiler toolchain. |
 | Blank window / WebView2 error | Install Microsoft Edge WebView2 Evergreen Runtime. |
 | `Tauri CLI not found` | `npm --prefix frontend install` (local `@tauri-apps/cli`), or `cargo install tauri-cli --version "^2"`. |
-| `tauri build` fails: sidecar resource missing | Run `scripts/build_sidecar.py` (or `build_sidecar.ps1` / `build_sidecar.sh`) first; the sidecar binary is git-ignored and platform-specific. |
+| `tauri build` fails: sidecar or MCP resource missing | Run both `scripts/build_sidecar.py` (or `build_sidecar.ps1` / `build_sidecar.sh`) and `scripts/build_mcp_server.py` (or `build_mcp_server.ps1` / `build_mcp_server.sh`) first; both binaries are git-ignored and platform-specific. |
 | NSIS download fails (`timeout: global`) | Retry `tauri build --bundles nsis`; cache lives in `%LOCALAPPDATA%\tauri` and needs GitHub access. |
 | `failed to spawn bundled API sidecar` | Verify `lumbarlabel-api.exe` (Windows) or `lumbarlabel-api` (Linux) exists next to the main binary / in resources, or set `LUMBARLABEL_API_SIDECAR`; Windows may block an unsigned downloaded exe. |
 | `failed to spawn Python API sidecar` (dev) | Run `uv sync --dev`; test `uv run python -c "import PIL, numpy"`; or set `LUMBARLABEL_PYTHON`. |

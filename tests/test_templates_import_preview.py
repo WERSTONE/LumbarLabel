@@ -16,7 +16,7 @@ from lumbarlabel.api.handlers_templates_batch import (
     _import_templates_payload,
     _templates_get_payload,
 )
-from lumbarlabel.api.history import _history_step_payload
+from lumbarlabel.api.history import _history_log_payload, _history_step_payload
 from lumbarlabel.core.models import (
     Measurement,
     MissingRecord,
@@ -183,6 +183,11 @@ def test_import_into_empty_target_versions_active_and_undo(env):
     assert active.version == source_active.version
     assert target_session.template("L2") is not None
     assert result["templates"]["L1"][1]["active"] is True
+
+    import_log = _history_log_payload(env.state, {"subject": ["target"]})
+    import_entry = import_log["entries"][import_log["position"] - 1]
+    assert import_entry["series"] is None
+    assert import_entry["frame"] is None
 
     undo = _history_step_payload(env.state, {"subject": "target"}, "undo")
     assert undo["action"] == "导入模板（来自 source）"
@@ -406,6 +411,7 @@ def test_batch_preview_matches_apply_and_is_read_only(env):
             "frame": "f0002.jpg",
             "index": 2,
             "planned": [],
+            "overwritten": [],
             "skipped": [
                 {"vertebra": "L1", "reason": "confirmed"},
                 {"vertebra": "L2", "reason": "existing"},
@@ -415,12 +421,14 @@ def test_batch_preview_matches_apply_and_is_read_only(env):
             "frame": "f0003.jpg",
             "index": 3,
             "planned": ["L2"],
+            "overwritten": [],
             "skipped": [{"vertebra": "L1", "reason": "confirmed"}],
         },
         {
             "frame": "f0004.jpg",
             "index": 4,
             "planned": [],
+            "overwritten": [],
             "skipped": [
                 {"vertebra": "L1", "reason": "missing"},
                 {"vertebra": "L2", "reason": "confirmed"},
@@ -430,6 +438,7 @@ def test_batch_preview_matches_apply_and_is_read_only(env):
             "frame": "f0005.jpg",
             "index": 5,
             "planned": ["L1", "L2"],
+            "overwritten": [],
             "skipped": [],
         },
     ]
@@ -553,3 +562,122 @@ def test_batch_preview_rejects_missing_templates(env):
         _batch_preview_payload(env.state, base)
     assert single_missing.value.status == 400
     assert "L1 has no active template" in single_missing.value.message
+
+
+def test_batch_overwrite_drafts_preview_apply_protection_and_undo(env):
+    subject, frames = _preview_dataset(env)
+    body = {
+        "subject": "0001",
+        "series": "低剂量X线序列",
+        "frame": "f0001.jpg",
+        "vertebra": "L1",
+        "count": 4,
+        "all_templates": True,
+    }
+    original_session = Session(subject)
+    original_frames = {
+        image.name: original_session.open_image(image, 160, 120).to_dict()
+        for image in frames[1:4]
+    }
+
+    tree_before = _snapshot_tree(subject)
+    undo_before = len(env.state.history_for(subject).undo)
+    preview = _batch_preview_payload(env.state, body)
+    assert preview["overwrite_drafts"] is False
+    assert preview["total_overwritten"] == 0
+    assert preview["total_planned"] == 3
+    assert preview["total_skipped"] == 5
+    assert all(item["overwritten"] == [] for item in preview["frames"])
+    assert _snapshot_tree(subject) == tree_before
+    assert len(env.state.history_for(subject).undo) == undo_before
+
+    overwrite_body = {**body, "overwrite_drafts": True}
+    preview_overwrite = _batch_preview_payload(env.state, overwrite_body)
+    assert preview_overwrite["overwrite_drafts"] is True
+    assert preview_overwrite["total_planned"] == 3
+    assert preview_overwrite["total_overwritten"] == 1
+    assert preview_overwrite["total_skipped"] == 4
+    assert _snapshot_tree(subject) == tree_before
+    assert len(env.state.history_for(subject).undo) == undo_before
+
+    by_frame = {
+        item["frame"]: item for item in preview_overwrite["frames"]
+    }
+    assert by_frame["f0002.jpg"]["planned"] == []
+    assert by_frame["f0002.jpg"]["overwritten"] == ["L2"]
+    assert by_frame["f0002.jpg"]["skipped"] == [
+        {"vertebra": "L1", "reason": "confirmed"}
+    ]
+    assert by_frame["f0003.jpg"]["planned"] == ["L2"]
+    assert by_frame["f0003.jpg"]["overwritten"] == []
+    assert by_frame["f0003.jpg"]["skipped"] == [
+        {"vertebra": "L1", "reason": "confirmed"}
+    ]
+    assert by_frame["f0004.jpg"]["planned"] == []
+    assert by_frame["f0004.jpg"]["overwritten"] == []
+    assert by_frame["f0004.jpg"]["skipped"] == [
+        {"vertebra": "L1", "reason": "missing"},
+        {"vertebra": "L2", "reason": "confirmed"},
+    ]
+    assert by_frame["f0005.jpg"]["planned"] == ["L1", "L2"]
+    assert by_frame["f0005.jpg"]["overwritten"] == []
+    assert by_frame["f0005.jpg"]["skipped"] == []
+
+    applied = _batch_apply_payload(env.state, overwrite_body)
+    assert applied["overwrite_drafts"] is True
+    assert applied["created"] == preview_overwrite["total_planned"] == 3
+    assert applied["overwritten"] == preview_overwrite["total_overwritten"] == 1
+    assert applied["total_overwritten"] == 1
+    assert applied["skipped"] == preview_overwrite["total_skipped"] == 4
+    assert applied["failed"] == 0
+    assert applied["by_vertebra"]["L2"]["overwritten"] == 1
+    assert applied["by_vertebra"]["L2"]["created"] == 2
+    assert applied["by_vertebra"]["L2"]["skipped"] == 1
+    assert applied["by_vertebra"]["L1"]["overwritten"] == 0
+    assert applied["by_vertebra"]["L1"]["created"] == 1
+    assert applied["by_vertebra"]["L1"]["skipped"] == 3
+
+    after_session = Session(subject)
+    f0002 = after_session.open_image(frames[1], 160, 120).to_dict()
+    f0003 = after_session.open_image(frames[2], 160, 120).to_dict()
+    f0004 = after_session.open_image(frames[3], 160, 120).to_dict()
+    f0005 = after_session.open_image(frames[4], 160, 120).to_dict()
+
+    # Confirmed records and missing records are untouched.
+    assert f0002["vertebrae"]["L1"] == original_frames["f0002.jpg"]["vertebrae"]["L1"]
+    assert f0003["missing"]["L1"] == original_frames["f0003.jpg"]["missing"]["L1"]
+    assert f0004["vertebrae"]["L2"] == original_frames["f0004.jpg"]["vertebrae"]["L2"]
+    assert f0004["missing"]["L1"] == original_frames["f0004.jpg"]["missing"]["L1"]
+    assert "L2" not in original_frames["f0003.jpg"]["vertebrae"]
+    assert original_frames["f0002.jpg"]["vertebrae"]["L2"]["review_state"] == "draft"
+    assert f0002["vertebrae"]["L2"] != original_frames["f0002.jpg"]["vertebrae"]["L2"]
+
+    # Existing draft on f0002 was replaced with an interpolated fresh draft.
+    overwritten_draft = f0002["vertebrae"]["L2"]
+    assert overwritten_draft["review_state"] == "draft"
+    assert overwritten_draft["transform"]["cx"] == pytest.approx(76.6667, abs=1e-3)
+    assert overwritten_draft["transform"]["cy"] == pytest.approx(56.6667, abs=1e-3)
+    assert overwritten_draft["transform"]["lam"] == pytest.approx(0.9333, abs=1e-3)
+    assert overwritten_draft["centroid"][0] != pytest.approx(70.0)
+
+    assert f0003["vertebrae"]["L2"]["review_state"] == "draft"
+    assert f0005["vertebrae"]["L2"]["review_state"] == "draft"
+    assert set(f0005["vertebrae"]) == {"L1", "L2"}
+    assert f0002["vertebrae"]["L1"]["review_state"] == "confirmed"
+    assert f0004["vertebrae"]["L2"]["review_state"] == "confirmed"
+    assert f0003["missing"]["L1"]["review_state"] == "confirmed"
+    assert f0004["missing"]["L1"]["review_state"] == "draft"
+
+    log = _history_log_payload(env.state, {"subject": ["0001"]})
+    latest = log["entries"][log["position"] - 1]
+    assert latest["label"] == "批量应用全部模板"
+    assert latest["series"] == "低剂量X线序列"
+    assert latest["frame"] == "f0001.jpg"
+
+    undo = _history_step_payload(env.state, {"subject": "0001"}, "undo")
+    assert undo["action"] == "批量应用全部模板"
+    reverted = Session(subject)
+    for image in frames[1:4]:
+        assert reverted.open_image(image, 160, 120).to_dict() == original_frames[image.name]
+    assert not reverted.store.frame_path(frames[4]).exists()
+    assert reverted.open_image(frames[1], 160, 120).vertebrae["L2"].centroid[0] == pytest.approx(70.0)

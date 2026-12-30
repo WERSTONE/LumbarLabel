@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initializeApiConfig } from './api/client';
+import { initializeApiConfig } from '../api/client';
 import type {
   ExportHistoryEntry,
   ExportScope,
   ExportSummary,
   FramesResponse,
   SeriesResponse,
-} from './api/types';
-import { ExportDialog } from './components/ExportDialog';
+} from '../api/types';
+import { ExportDialog } from '../components/ExportDialog';
 import { click, findButton, flush, render } from './test_utils';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -205,7 +205,53 @@ describe('ExportDialog range presets and history', () => {
     expect(document.body.textContent).toContain('起始帧不能晚于结束帧');
     expect(onLoadSummary.mock.calls.length).toBe(summaryCallsBeforeInvalid);
     const options = Array.from(document.querySelectorAll<HTMLButtonElement>('.export-option'));
-    expect(options.every((option) => option.disabled)).toBe(true);
+    expect(options.slice(0, 4).every((option) => option.disabled)).toBe(true);
+    expect(options[4].disabled).toBe(false);
+    click(options[4]);
+    await flush(3);
+    expect(onExport).toHaveBeenCalledTimes(1);
+    expect(onExport.mock.calls[0]).toEqual(['qc_report', false]);
+    unmount();
+  });
+
+  it('keeps the QC report available when summary loading/error blocks normal exports', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(requestUrl(input), 'http://localhost');
+        if (url.pathname === '/api/series') {
+          return mockResponse(seriesResponse(['high']));
+        }
+        if (url.pathname === '/api/export/history') {
+          return mockResponse({ entries: [] });
+        }
+        return mockResponse({});
+      }),
+    );
+    const onExport = vi.fn(async () => null);
+    const onLoadSummary = vi.fn(async () => {
+      throw new Error('统计失败');
+    });
+    const { unmount } = render(
+      <ExportDialog
+        subject="0001"
+        onClose={() => undefined}
+        onExport={onExport}
+        onLoadSummary={onLoadSummary}
+      />,
+    );
+    await flush(4);
+    expect(document.body.textContent).toContain('统计失败');
+    expect(document.body.textContent).toContain(
+      '当前范围预检（质控报告不受范围影响，始终导出全对象全部帧）',
+    );
+    const options = Array.from(document.querySelectorAll<HTMLButtonElement>('.export-option'));
+    expect(options.slice(0, 4).every((option) => option.disabled)).toBe(true);
+    expect(options[4].disabled).toBe(false);
+    click(options[4]);
+    await flush(2);
+    expect(onExport).toHaveBeenCalledTimes(1);
+    expect(onExport.mock.calls[0]).toEqual(['qc_report', false]);
     unmount();
   });
 

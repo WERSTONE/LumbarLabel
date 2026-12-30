@@ -42,6 +42,18 @@ export function computeFilmstripWindow(params: {
   return { firstIndex, lastIndex };
 }
 
+export function isFarFilmstripJump(
+  distance: number,
+  viewportWidth: number,
+): boolean {
+  const viewport =
+    viewportWidth > 0 ? viewportWidth : FILM_FALLBACK_VIEWPORT_WIDTH;
+  return (
+    Math.abs(distance) > viewport * 2 ||
+    Math.abs(distance) > FILM_STEP * 12
+  );
+}
+
 export function computeFilmstripScrollTarget(params: {
   index: number;
   frameCount: number;

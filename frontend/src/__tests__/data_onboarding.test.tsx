@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initializeApiConfig } from './api/client';
-import type { AgentConfig, DataRootScanResponse } from './api/types';
-import { DataRootOnboarding } from './components/DataRootOnboarding';
-import { SettingsDialog } from './components/SettingsDialog';
+import { initializeApiConfig } from '../api/client';
+import type { AgentConfig, DataRootScanResponse } from '../api/types';
+import { DataRootOnboarding } from '../components/DataRootOnboarding';
+import { SettingsDialog } from '../components/SettingsDialog';
 import {
   mergeRecentDataRoot,
   readRecentDataRoots,
   RECENT_DATA_ROOTS_KEY,
-} from './dataRootOnboarding';
+} from '../dataRootOnboarding';
 import {
   click,
   findButton,
@@ -127,8 +127,16 @@ describe('empty-state data root onboarding', () => {
     );
     await flush();
     expect(calls.some((item) => item.startsWith('/api/settings/scan?path=D%3A%2Fdata'))).toBe(true);
+    expect(document.body.textContent).toContain('未找到标注对象');
     expect(document.body.textContent).toContain('找到 0 个对象 / 0 个序列 / 0 张图像');
-    expect(document.body.textContent).toContain('请放入 D:/data/<对象>/<序列>/<图像> 或选择已有目录');
+    expect(document.body.textContent).toContain(
+      '请放入 D:/data/<对象>/<序列>/<图像>，例如 D:/data/0001/高剂量X线/R01.jpg。',
+    );
+    const bodyText = document.body.textContent ?? '';
+    expect(bodyText.match(/请放入/g)?.length).toBe(1);
+    expect(bodyText).not.toContain('请按');
+    expect(bodyText).toContain('或选择其他已有数据目录');
+    expect(bodyText).toContain('目录选择会自动记住');
 
     const recentBtn = document.querySelector<HTMLButtonElement>('.recent-root-btn');
     expect(recentBtn?.textContent).toContain('D:/old');

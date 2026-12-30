@@ -204,6 +204,28 @@ def scan_subject(root: Path) -> list[Series]:
     return series
 
 
+def remove_annotation_file(path: Path) -> None:
+    """Delete an annotation JSON together with its .bak/.lock sidecars.
+
+    Sidecar cleanup is best-effort so a concurrently held lock or stale
+    backup never prevents removing the primary annotation file.  Only the
+    exact companion paths are touched; similarly prefixed files are kept.
+    """
+    path = Path(path)
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    for sidecar in (
+        path.with_name(path.name + ".bak"),
+        path.with_name(path.name + ".lock"),
+    ):
+        try:
+            sidecar.unlink()
+        except OSError:
+            pass
+
+
 class SubjectStore:
     """All annotation IO for one subject folder."""
 
@@ -545,10 +567,7 @@ class SubjectStore:
         )
 
     def delete_repeat(self, image: Path, repeat_id: str) -> None:
-        try:
-            self.repeat_path(image, repeat_id).unlink()
-        except FileNotFoundError:
-            pass
+        remove_annotation_file(self.repeat_path(image, repeat_id))
 
     # -- json ---------------------------------------------------------------
     @staticmethod

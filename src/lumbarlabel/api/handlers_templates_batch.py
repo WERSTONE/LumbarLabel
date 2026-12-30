@@ -307,6 +307,7 @@ def _batch_preview_payload(
         )
     repeat = _parse_repeat(body.get("repeat"), "field 'repeat'")
     all_templates = _body_bool(body, "all_templates", default=False)
+    overwrite_drafts = _body_bool(body, "overwrite_drafts", default=False)
 
     (
         root,
@@ -345,6 +346,7 @@ def _batch_preview_payload(
     ]
     frames: list[dict[str, Any]] = []
     total_planned = 0
+    total_overwritten = 0
     total_skipped = 0
     for image in target_images:
         if repeat is not None:
@@ -358,16 +360,18 @@ def _batch_preview_payload(
         if target.height <= 0:
             target.height = height
         planned: list[str] = []
+        overwritten: list[str] = []
         skipped: list[dict[str, str]] = []
         for level in levels:
             measurement = target.vertebrae.get(level)
             if measurement is not None:
-                reason = (
-                    "confirmed"
-                    if str(measurement.review_state) == "confirmed"
-                    else "existing"
-                )
-                skipped.append({"vertebra": level, "reason": reason})
+                if str(measurement.review_state) == "confirmed":
+                    skipped.append({"vertebra": level, "reason": "confirmed"})
+                    continue
+                if overwrite_drafts:
+                    overwritten.append(level)
+                    continue
+                skipped.append({"vertebra": level, "reason": "existing"})
                 continue
             record = target.missing.get(level)
             if record is not None:
@@ -380,12 +384,14 @@ def _batch_preview_payload(
                 continue
             planned.append(level)
         total_planned += len(planned)
+        total_overwritten += len(overwritten)
         total_skipped += len(skipped)
         frames.append(
             {
                 "frame": image.name,
                 "index": entry.images.index(image) + 1,
                 "planned": planned,
+                "overwritten": overwritten,
                 "skipped": skipped,
             }
         )
@@ -398,9 +404,11 @@ def _batch_preview_payload(
         "count_requested": count,
         "count_actual": len(target_images),
         "all_templates": bool(all_templates),
+        "overwrite_drafts": bool(overwrite_drafts),
         "vertebrae": levels,
         "frames": frames,
         "total_planned": total_planned,
+        "total_overwritten": total_overwritten,
         "total_skipped": total_skipped,
     }
 
@@ -550,6 +558,7 @@ def _batch_apply_payload(
         )
     repeat = _parse_repeat(body.get("repeat"), "field 'repeat'")
     all_templates = _body_bool(body, "all_templates", default=False)
+    overwrite_drafts = _body_bool(body, "overwrite_drafts", default=False)
 
     with state.mutation_lock:
         root, entry, image_path, session, annotation, (width, height) = (
@@ -612,6 +621,7 @@ def _batch_apply_payload(
                 return target
 
             total_created = 0
+            total_overwritten = 0
             total_skipped = 0
             total_failed = 0
             all_anchors: list[str] = []
@@ -653,17 +663,22 @@ def _batch_apply_payload(
                     target_frames.append((image, load_target_frame(image)))
 
                 created = 0
+                overwritten = 0
                 skipped = 0
                 failed = 0
                 anchor_names: list[str] = []
-                pending: list[tuple[int, Path, FrameAnnotation]] = []
+                pending: list[tuple[int, Path, FrameAnnotation, bool]] = []
                 aborted = False
                 seed_pos = -1
 
                 def write_draft(
-                    image: Path, target: FrameAnnotation, placement: Transform
+                    image: Path,
+                    target: FrameAnnotation,
+                    placement: Transform,
+                    *,
+                    overwrite: bool = False,
                 ) -> bool:
-                    nonlocal created, failed
+                    nonlocal created, overwritten, failed
                     measurement = Measurement.from_template(template, placement)
                     measurement.review_state = "draft"
                     target.vertebrae[level] = measurement
@@ -675,28 +690,43 @@ def _batch_apply_payload(
                     except OSError:
                         failed += 1
                         return False
-                    created += 1
+                    if overwrite:
+                        overwritten += 1
+                    else:
+                        created += 1
                     return True
 
                 for target_index, (image, target) in enumerate(target_frames):
-                    existing = target.vertebrae.get(level)
-                    if existing is not None or level in target.missing:
+                    if level in target.missing:
                         skipped += 1
-                        if (
-                            existing is not None
-                            and existing.review_state == "confirmed"
-                            and existing.transform is not None
-                        ):
+                        continue
+                    existing = target.vertebrae.get(level)
+                    if existing is not None:
+                        if existing.review_state != "confirmed":
+                            if overwrite_drafts:
+                                pending.append(
+                                    (target_index, image, target, True)
+                                )
+                            else:
+                                skipped += 1
+                            continue
+                        skipped += 1
+                        if existing.transform is not None:
                             anchor_transform = Transform.from_dict(
                                 existing.transform.to_dict()
                             )
                             span = float(target_index - seed_pos)
-                            for pindex, pimage, pframe in pending:
+                            for pindex, pimage, pframe, poverwrite in pending:
                                 step = float(pindex - seed_pos) / span
                                 placement = seed.interpolate(
                                     anchor_transform, step
                                 )
-                                if not write_draft(pimage, pframe, placement):
+                                if not write_draft(
+                                    pimage,
+                                    pframe,
+                                    placement,
+                                    overwrite=poverwrite,
+                                ):
                                     aborted = True
                                     break
                             pending = []
@@ -706,21 +736,25 @@ def _batch_apply_payload(
                             seed = anchor_transform
                             seed_pos = target_index
                         continue
-                    pending.append((target_index, image, target))
+                    pending.append((target_index, image, target, False))
 
                 if not aborted:
-                    for _pindex, pimage, pframe in pending:
+                    for _pindex, pimage, pframe, poverwrite in pending:
                         placement = Transform.from_dict(seed.to_dict())
-                        if not write_draft(pimage, pframe, placement):
+                        if not write_draft(
+                            pimage, pframe, placement, overwrite=poverwrite
+                        ):
                             break
 
                 by_vertebra[level] = {
                     "created": created,
+                    "overwritten": overwritten,
                     "skipped": skipped,
                     "failed": failed,
                     "anchors": anchor_names,
                 }
                 total_created += created
+                total_overwritten += overwritten
                 total_skipped += skipped
                 total_failed += failed
                 for anchor in anchor_names:
@@ -731,6 +765,8 @@ def _batch_apply_payload(
                 root,
                 "批量应用全部模板" if all_templates else f"批量应用 {vertebra}",
                 history_before,
+                series=entry.name,
+                frame=image_path.name,
             )
         detail = _frame_detail(annotation, session.store, image_path)
         return {
@@ -741,9 +777,12 @@ def _batch_apply_payload(
             "vertebra": vertebra,
             "vertebrae": levels,
             "all_templates": bool(all_templates),
+            "overwrite_drafts": bool(overwrite_drafts),
             "count": count,
             "targets": [image.name for image in target_images],
             "created": total_created,
+            "overwritten": total_overwritten,
+            "total_overwritten": total_overwritten,
             "skipped": total_skipped,
             "failed": total_failed,
             "anchors": all_anchors,
@@ -804,7 +843,14 @@ def _carry_payload(
                 annotation.vertebrae.update(copies)
 
             _save_frame_transactionally(session, annotation, mutate_carry)
-            _record_history(state, root, "沿用上一帧", history_before)
+            _record_history(
+                state,
+                root,
+                "沿用上一帧",
+                history_before,
+                series=entry.name,
+                frame=image_path.name,
+            )
         detail = _frame_detail(session.frame, session.store, image_path)
         return {
             "ok": True,

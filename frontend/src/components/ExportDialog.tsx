@@ -407,13 +407,13 @@ export function ExportDialog({
     void loadHistory();
   }, [loadHistory]);
 
-  const actionsDisabled =
-    busy !== null ||
+  const baseActionsDisabled = busy !== null || exportBlocked || !hydrated;
+  const standardActionsDisabled =
+    baseActionsDisabled ||
     summaryLoading ||
     Boolean(summaryError) ||
-    exportBlocked ||
-    Boolean(scopeBlockReason) ||
-    !hydrated;
+    Boolean(scopeBlockReason);
+  const qcReportDisabled = baseActionsDisabled;
 
   const changeScopeMode = (next: ExportScopeMode) => {
     if (busy !== null || exportBlocked) return;
@@ -438,7 +438,13 @@ export function ExportDialog({
   };
 
   const handleExport = async (format: ExportFormat) => {
-    if (busy || actionsDisabled) return;
+    if (busy || exportBlocked || !hydrated) return;
+    if (
+      format !== 'qc_report' &&
+      (summaryLoading || Boolean(summaryError) || Boolean(scopeBlockReason))
+    ) {
+      return;
+    }
     setBusy(format);
     setError(null);
     try {
@@ -632,6 +638,9 @@ export function ExportDialog({
       </section>
 
       <div className="export-preflight" aria-live="polite">
+        <div className="export-preflight-scope">
+          当前范围预检（质控报告不受范围影响，始终导出全对象全部帧）
+        </div>
         {summaryLoading ? (
           <div className="export-preflight-loading" role="status">
             <span className="spinner spinner-sm" /> 正在统计导出范围…
@@ -734,17 +743,23 @@ export function ExportDialog({
             key={item.format}
             type="button"
             className="export-option"
-            disabled={actionsDisabled}
+            disabled={
+              item.format === 'qc_report'
+                ? qcReportDisabled
+                : standardActionsDisabled
+            }
             title={
               exportBlocked
                 ? '盲标模式下不可导出主标注，请先退出盲标'
-                : scopeBlockReason
-                  ? scopeBlockReason
-                  : summaryLoading
-                    ? '正在统计导出范围…'
-                    : summaryError
-                      ? '导出前统计失败，请先重试'
-                      : undefined
+                : item.format === 'qc_report'
+                  ? undefined
+                  : scopeBlockReason
+                    ? scopeBlockReason
+                    : summaryLoading
+                      ? '正在统计导出范围…'
+                      : summaryError
+                        ? '导出前统计失败，请先重试'
+                        : undefined
             }
             onClick={() => void handleExport(item.format)}
           >

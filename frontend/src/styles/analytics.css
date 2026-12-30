@@ -116,6 +116,11 @@
 }
 
 /* Chart */
+.curve-dashboard-modal .modal-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .curve-chart-card {
   border-radius: 11px;
   border: 1px solid var(--border-soft);
@@ -133,6 +138,7 @@
   width: 100%;
   min-width: 620px;
   height: auto;
+  max-height: min(310px, calc(100vh - 400px));
   user-select: none;
 }
 
@@ -171,12 +177,40 @@
   opacity: 0.92;
 }
 
-.curve-point {
+.curve-point-group {
   cursor: pointer;
+  outline: none;
+}
+
+.curve-point-group:focus {
+  outline: none;
+}
+
+.curve-point-hit {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 2;
+  pointer-events: all;
+  transition: stroke 0.12s ease, fill 0.12s ease;
+}
+
+.curve-point-group:hover .curve-point-hit {
+  stroke: rgba(255, 255, 255, 0.2);
+}
+
+.curve-point-group:focus .curve-point-hit,
+.curve-point-group:focus-visible .curve-point-hit {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  fill: rgba(10, 132, 255, 0.16);
+}
+
+.curve-point {
+  pointer-events: none;
   transition: r 0.12s ease;
 }
 
-.curve-point:hover {
+.curve-point-group:hover .curve-point {
   r: 5.2;
 }
 
@@ -185,11 +219,11 @@
 }
 
 .curve-qc-marker {
-  cursor: pointer;
+  pointer-events: none;
   transition: fill 0.12s ease;
 }
 
-.curve-qc-marker:hover {
+.curve-point-group:hover .curve-qc-marker {
   fill: rgba(255, 69, 58, 0.34);
 }
 
@@ -529,6 +563,15 @@
   text-decoration-color: rgba(255, 255, 255, 0.28);
 }
 
+.history-entry-context {
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .history-entry-meta {
   display: flex;
   align-items: center;
@@ -607,6 +650,9 @@
   border-radius: 11px;
   border: 1px solid var(--border-soft);
   background: rgba(255, 255, 255, 0.035);
+  max-height: min(460px, calc(100vh - 260px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .qc-settings-head {
@@ -675,6 +721,86 @@
   margin-bottom: 0;
 }
 
+.qc-ignored-block {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.qc-ignored-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.qc-ignored-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.qc-ignored-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.qc-ignored-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 128px;
+  overflow-y: auto;
+}
+
+.qc-ignored-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 24px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.qc-ignored-main {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.qc-ignored-time {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.qc-ignored-empty {
+  padding: 8px 2px;
+  font-size: 11px;
+  color: var(--faint);
+}
+
 .qc-settings-actions {
   display: flex;
   align-items: center;
@@ -692,8 +818,28 @@
   }
 }
 
+@media (max-height: 700px) {
+  .curve-dashboard-modal .modal-body {
+    padding-bottom: 10px;
+  }
+
+  .curve-chart-card {
+    padding: 6px 8px 4px;
+  }
+
+  .curve-dashboard-lower {
+    margin-top: 8px;
+    gap: 8px;
+  }
+
+  .curve-qc-list {
+    max-height: 104px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .curve-point,
+  .curve-point-hit,
   .curve-qc-marker,
   .curve-qc-item {
     transition: none;

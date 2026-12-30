@@ -4,12 +4,16 @@ import { fetchHistoryLog, jumpHistory, safeErrorMessage } from '../api/client';
 import {
   canResetHistory,
   formatHistoryTime,
+  historyEntryContext,
+  historyJumpConfirmMessage,
   historyStateLabel,
   historySummaryText,
   historyTargetPosition,
   isCurrentHistoryEntry,
+  requiresHistoryJumpConfirm,
   sortedHistoryEntries,
 } from '../lib/history';
+import { ConfirmDialog } from './ConfirmDialog';
 import { Icon } from './Icons';
 import { Modal } from './Modal';
 
@@ -27,6 +31,7 @@ export function HistoryDialog({ subject, onClose, onJumped }: HistoryDialogProps
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [failedTarget, setFailedTarget] = useState<number | null>(null);
+  const [pendingTarget, setPendingTarget] = useState<number | null>(null);
   const requestRef = useRef(0);
 
   const load = useCallback(async () => {
@@ -56,12 +61,17 @@ export function HistoryDialog({ subject, onClose, onJumped }: HistoryDialogProps
   const entries = sortedHistoryEntries(log?.entries);
   const position = log?.position ?? 0;
 
-  const jumpTo = async (target: number) => {
-    if (busy !== null) return;
+  const labelForTarget = (target: number) => {
+    if (target === 0) return '初始状态';
     const matched = entries.find(
       (entry) => historyTargetPosition(entry) === target,
     );
-    const label = target === 0 ? '初始状态' : matched?.label ?? `第 ${target} 步`;
+    return matched?.label ?? `第 ${target} 步`;
+  };
+
+  const jumpTo = async (target: number) => {
+    if (busy !== null) return;
+    const label = labelForTarget(target);
     setBusy(target);
     setActionError(null);
     setFailedTarget(null);
@@ -87,6 +97,15 @@ export function HistoryDialog({ subject, onClose, onJumped }: HistoryDialogProps
     } finally {
       setBusy(null);
     }
+  };
+
+  const requestJump = (target: number) => {
+    if (busy !== null || loading) return;
+    if (requiresHistoryJumpConfirm(target, position)) {
+      setPendingTarget(target);
+      return;
+    }
+    void jumpTo(target);
   };
 
   const handleRetry = () => {
@@ -118,7 +137,7 @@ export function HistoryDialog({ subject, onClose, onJumped }: HistoryDialogProps
             type="button"
             className="btn btn-sm"
             disabled={busy !== null || loading}
-            onClick={() => void jumpTo(0)}
+            onClick={() => requestJump(0)}
           >
             <Icon name="history" size={13} /> 回到初始状态
           </button>
@@ -198,6 +217,11 @@ export function HistoryDialog({ subject, onClose, onJumped }: HistoryDialogProps
                 </span>
                 <div className="history-entry-main">
                   <div className="history-entry-label">{entry.label || '未命名操作'}</div>
+                  {historyEntryContext(entry) ? (
+                    <div className="history-entry-context">
+                      {historyEntryContext(entry)}
+                    </div>
+                  ) : null}
                   <div className="history-entry-meta">
                     <span className="history-entry-time">
                       {formatHistoryTime(entry.created_at)}
@@ -217,7 +241,7 @@ export function HistoryDialog({ subject, onClose, onJumped }: HistoryDialogProps
                       ? `当前位置：${entry.label}`
                       : `恢复到此状态：${entry.label}`
                   }
-                  onClick={() => void jumpTo(target)}
+                  onClick={() => requestJump(target)}
                 >
                   {busy === target ? '正在恢复…' : '恢复到此状态'}
                 </button>
@@ -226,6 +250,31 @@ export function HistoryDialog({ subject, onClose, onJumped }: HistoryDialogProps
           })}
         </ol>
       )}
+
+      {pendingTarget !== null ? (
+        <ConfirmDialog
+          title={
+            pendingTarget === 0
+              ? '回到初始状态？'
+              : pendingTarget < position
+                ? '撤回多个历史步骤？'
+                : '重做多个历史步骤？'
+          }
+          message={historyJumpConfirmMessage(
+            pendingTarget,
+            position,
+            labelForTarget(pendingTarget),
+          )}
+          confirmLabel={pendingTarget < position ? '确认撤回' : '确认重做'}
+          danger={pendingTarget < position}
+          onCancel={() => setPendingTarget(null)}
+          onConfirm={() => {
+            const target = pendingTarget;
+            setPendingTarget(null);
+            void jumpTo(target);
+          }}
+        />
+      ) : null}
     </Modal>
   );
 }

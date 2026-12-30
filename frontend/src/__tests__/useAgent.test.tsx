@@ -1,8 +1,8 @@
 import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initializeApiConfig } from './api/client';
-import { useAgent } from './hooks/useAgent';
-import type { AgentConfig, AgentJobSnapshot } from './api/types';
+import { initializeApiConfig } from '../api/client';
+import { useAgent } from '../hooks/useAgent';
+import type { AgentConfig, AgentJobSnapshot } from '../api/types';
 import { render } from './test_utils';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));

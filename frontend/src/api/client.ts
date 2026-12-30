@@ -261,10 +261,78 @@ export function buildThumbnailUrl(
   });
 }
 
+function apiConnectionHost(): string {
+  const base = API_BASE.trim();
+  if (!/^https?:\/\//i.test(base)) return '';
+  try {
+    const host = new URL(base).host;
+    return host ? `（${host}）` : '';
+  } catch {
+    return '';
+  }
+}
+
+function apiConnectionMessage(action?: string): string {
+  const host = apiConnectionHost();
+  if (action) {
+    return `无法连接本地 API 服务${host}，${action}；请确认服务已启动。`;
+  }
+  return `无法连接本地 API 服务${host}，请确认服务已启动。`;
+}
+
+/** Translate common raw OS/Python errors left by older sidecars into Chinese. */
+function friendlySystemError(text: string): string | null {
+  if (!text) return null;
+  const winMatch = /\[?WinError\s*(\d+)\]?/i.exec(text);
+  if (winMatch) {
+    const code = Number(winMatch[1]);
+    if (code === 183) return '目标文件已存在，已取消以避免覆盖。';
+    if (code === 2 || code === 3) return '找不到指定的文件或目录，请检查路径后重试。';
+    if (code === 5) return '没有访问权限，请检查文件或目录权限后重试。';
+    if (code === 32) return '文件正被其他程序占用，请关闭后重试。';
+    if (code === 112) return '磁盘空间不足，请清理空间后重试。';
+    return '文件系统操作失败，请检查文件是否被占用或权限是否足够后重试。';
+  }
+  const errnoMatch = /\[?Errno\s*(\d+)\]?/i.exec(text);
+  if (errnoMatch) {
+    const code = Number(errnoMatch[1]);
+    if (code === 10061 || code === 111) {
+      return '无法连接本地 API 服务，请确认服务已启动。';
+    }
+    if (code === 10049 || code === 99) {
+      return '本地 API 服务地址无效，请检查服务配置。';
+    }
+    if (code === 10060 || code === 110) {
+      return '连接本地 API 服务超时，请确认服务响应后重试。';
+    }
+    if (code === 2) return '找不到指定的文件或目录，请检查路径后重试。';
+    if (code === 13) return '没有访问权限，请检查文件或目录权限后重试。';
+    if (code === 17) return '目标文件已存在，已取消以避免覆盖。';
+    return '系统操作失败，请检查文件路径与权限后重试。';
+  }
+  if (/WinError/i.test(text)) {
+    return '文件系统操作失败，请检查文件是否被占用或权限是否足够后重试。';
+  }
+  if (/Errno/i.test(text)) {
+    return '系统操作失败，请检查文件路径与权限后重试。';
+  }
+  if (/connection refused|actively refused|连接被拒绝/i.test(text)) {
+    return '无法连接本地 API 服务，请确认服务已启动。';
+  }
+  if (/permission denied|access is denied/i.test(text)) {
+    return '没有访问权限，请检查文件或目录权限后重试。';
+  }
+  return null;
+}
+
 export function errorMessage(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
+  const raw =
+    error instanceof ApiError
+      ? error.message
+      : error instanceof Error
+        ? error.message
+        : String(error);
+  return friendlySystemError(raw) ?? raw;
 }
 
 /** Map API failures (notably 409 confirmed protection) to actionable Chinese. */
@@ -278,10 +346,10 @@ export function safeErrorMessage(error: unknown): string {
       return '目标包含已确认记录，已确认内容不会被自动改写；请确认覆盖后重试。';
     }
     if (error.status === 400) {
-      return `请求参数无效：${error.message}`;
+      return `请求参数无效：${errorMessage(error)}`;
     }
     if (error.status === 404) {
-      return `目标不存在：${error.message}`;
+      return `目标不存在：${errorMessage(error)}`;
     }
   }
   return errorMessage(error);
@@ -353,11 +421,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       );
     }
     const detail = error instanceof Error ? error.message : String(error);
-    throw new ApiError(
-      0,
-      '无法连接本地 API 服务，请确认服务已启动（127.0.0.1:8765）。',
-      detail,
-    );
+    throw new ApiError(0, apiConnectionMessage(), detail);
   } finally {
     if (timer !== null) window.clearTimeout(timer);
   }
@@ -745,7 +809,7 @@ export async function downloadQcReport(
       return await fetch(url, withAuthHeader(undefined));
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      throw new ApiError(0, '无法连接本地 API 服务，无法导出质控报告。', detail);
+      throw new ApiError(0, apiConnectionMessage('无法导出质控报告'), detail);
     }
   };
   let response = await fetchReport(headerUrl);
@@ -790,11 +854,7 @@ export async function downloadExport(
       return await fetch(url, init);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      throw new ApiError(
-        0,
-        '无法连接本地 API 服务，无法导出结果。',
-        detail,
-      );
+      throw new ApiError(0, apiConnectionMessage('无法导出结果'), detail);
     }
   };
   let response = await fetchExport(headerUrl, withAuthHeader(undefined));

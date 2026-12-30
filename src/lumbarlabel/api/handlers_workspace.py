@@ -59,7 +59,8 @@ def _data_root_scan_payload(
     try:
         exists = path.exists()
     except OSError:
-        exists = False
+        payload["error"] = f"无法访问路径，请检查路径或权限：{path}"
+        return payload
     payload["exists"] = bool(exists)
     if not exists:
         payload["error"] = f"路径不存在：{path}"
@@ -67,7 +68,8 @@ def _data_root_scan_payload(
     try:
         is_dir = path.is_dir()
     except OSError:
-        is_dir = False
+        payload["error"] = f"无法访问路径，请检查路径或权限：{path}"
+        return payload
     payload["is_dir"] = bool(is_dir)
     if not is_dir:
         payload["error"] = f"路径不是目录：{path}"
@@ -80,9 +82,9 @@ def _data_root_scan_payload(
     try:
         with os.scandir(path) as iterator:
             entries = sorted(iterator, key=lambda entry: entry.name)
-    except OSError as exc:
+    except OSError:
         payload["readable"] = False
-        payload["error"] = f"无法读取目录：{exc}"
+        payload["error"] = f"无法读取目录，请检查路径或权限：{path}"
         return payload
     payload["readable"] = True
     try:
@@ -162,7 +164,10 @@ def _data_root_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
     try:
         root = state.set_data_root(raw)
     except (OSError, ValueError) as exc:
-        raise ApiError(400, "无法使用该数据目录", str(exc)) from exc
+        detail = str(exc).strip()
+        if not detail or "[WinError" in detail or "[Errno" in detail:
+            detail = f"无法使用该数据目录，请检查路径或权限：{raw}"
+        raise ApiError(400, "无法使用该数据目录", detail) from None
     return {"ok": True, "data_root": str(root)}
 
 

@@ -18,6 +18,7 @@ interface TemplateImportDialogProps {
   subject: string;
   subjects: string[];
   existingTemplates?: Record<string, TemplateVariant[]> | null;
+  initialMode?: 'subjects' | 'library';
   onClose: () => void;
   onImported: (result: TemplateImportResponse) => void;
 }
@@ -32,6 +33,7 @@ export function TemplateImportDialog({
   subject,
   subjects,
   existingTemplates,
+  initialMode = 'subjects',
   onClose,
   onImported,
 }: TemplateImportDialogProps) {
@@ -43,7 +45,7 @@ export function TemplateImportDialog({
   const [overwrite, setOverwrite] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [mode, setMode] = useState<'subjects' | 'library'>('subjects');
+  const [mode, setMode] = useState<'subjects' | 'library'>(initialMode);
   const [libraryBusy, setLibraryBusy] = useState(false);
   const overwriteId = useId();
 
@@ -78,6 +80,12 @@ export function TemplateImportDialog({
   const loading = templatesState.status === 'loading';
   const hasTargetTemplate = (level: string) =>
     Boolean(existingTemplates?.[level] && existingTemplates[level]!.length > 0);
+  const selectedTargetExisting = levels
+    .filter((level) => selected.includes(level))
+    .filter(hasTargetTemplate).length;
+  const overwriteSummary = overwrite
+    ? `将覆盖 ${selectedTargetExisting} 个 / 跳过 0 个同名来源模板`
+    : `将覆盖 0 个 / 跳过 ${selectedTargetExisting} 个同名来源模板`;
 
   const toggleLevel = (level: string) => {
     if (busy) return;
@@ -248,7 +256,9 @@ export function TemplateImportDialog({
                         <span>{summarizeTemplateVariants(variants)}</span>
                         {targetHas ? (
                           <span className="chip chip-yellow import-target-note">
-                            目标已有模板，默认跳过同名来源
+                            {overwrite
+                              ? '将覆盖同名来源模板'
+                              : '目标已有模板，默认跳过同名来源'}
                           </span>
                         ) : (
                           <span className="chip chip-muted import-target-note">
@@ -291,6 +301,16 @@ export function TemplateImportDialog({
           ) : null}
 
           <div className="modal-actions">
+            {templatesState.status === 'ready' && levels.length > 0 ? (
+              <span
+                className={`import-overwrite-summary ${
+                  overwrite ? 'is-overwrite' : ''
+                }`}
+                role="status"
+              >
+                {overwriteSummary}
+              </span>
+            ) : null}
             <span className="modal-actions-spacer" />
             <button type="button" className="btn" disabled={busy} onClick={onClose}>
               取消

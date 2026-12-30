@@ -7,23 +7,23 @@ import type {
   HistoryLogResponse,
   QCSettingsResponse,
   QCResponse,
-} from './api/types';
-import { CurveDashboardDialog } from './components/CurveDashboardDialog';
-import { HistoryDialog } from './components/HistoryDialog';
-import { QcDialog } from './components/QcDialog';
-import { Titlebar } from './components/Titlebar';
+} from '../api/types';
+import { CurveDashboardDialog } from '../components/CurveDashboardDialog';
+import { HistoryDialog } from '../components/HistoryDialog';
+import { QcDialog } from '../components/QcDialog';
+import { Titlebar } from '../components/Titlebar';
 import {
   buildCurveSeries,
   computeYDomain,
   mapIssuesByPoint,
   pointKey,
-} from './lib/curves';
+} from '../lib/curves';
 import {
   formatHistoryTime,
   historyStateLabel,
   historyTargetPosition,
   isCurrentHistoryEntry,
-} from './lib/history';
+} from '../lib/history';
 import {
   click,
   findButton,
@@ -43,7 +43,7 @@ const api = vi.hoisted(() => ({
   jumpHistory: vi.fn(),
 }));
 
-vi.mock('./api/client', () => ({
+vi.mock('../api/client', () => ({
   ...api,
   safeErrorMessage: (error: unknown) =>
     error instanceof Error ? error.message : String(error),
@@ -303,7 +303,8 @@ describe('CurveDashboardDialog', () => {
         onJump={onJump}
       />,
     );
-    expect(document.body.textContent).toContain('正在载入质控曲线');
+    expect(document.body.textContent).toContain('正在载入角度曲线');
+    expect(document.body.textContent).toContain('角度曲线 · 0001');
     await flush();
     expect(api.fetchCurves).toHaveBeenCalledWith({
       subject: '0001',
@@ -482,6 +483,10 @@ describe('HistoryDialog', () => {
     );
     await flush();
     click(findButtonContaining('回到初始状态'));
+    expect(api.jumpHistory).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('将撤回 2 步');
+    expect(document.body.textContent).toContain('之后仍可通过重做恢复，直到产生新操作');
+    click(findButton('确认撤回'));
     await flush(4);
     expect(api.jumpHistory).toHaveBeenCalledWith('0001', 0);
     expect(document.body.textContent).toContain('已恢复到：初始状态');

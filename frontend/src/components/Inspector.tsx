@@ -35,6 +35,7 @@ interface InspectorProps {
   frameStats: FrameStats;
   canPlaceTemplate: boolean;
   canSaveDraft: boolean;
+  saveDraftDisabledReason?: string;
   canConfirm: boolean;
   canConfirmFrame: boolean;
   canDelete: boolean;
@@ -61,6 +62,7 @@ interface InspectorProps {
   onEditTemplate: () => void;
   onDeleteTemplate: () => void;
   onImportTemplate?: () => void;
+  onOpenTemplateLibrary?: () => void;
   onToggleDraftArc: () => void;
   onRewindDraft: () => void;
   onSaveTemplate: () => void;
@@ -227,6 +229,7 @@ export function Inspector({
   frameStats,
   canPlaceTemplate,
   canSaveDraft,
+  saveDraftDisabledReason,
   canConfirm,
   canConfirmFrame,
   canDelete,
@@ -253,6 +256,7 @@ export function Inspector({
   onEditTemplate,
   onDeleteTemplate,
   onImportTemplate,
+  onOpenTemplateLibrary,
   onToggleDraftArc,
   onRewindDraft,
   onSaveTemplate,
@@ -277,6 +281,18 @@ export function Inspector({
   const selectedMismatch = isTemplateMismatch(selectedMeasurement, selectedTemplate);
   const locked = Boolean(busy);
   const templatesLocked = Boolean(repeatId);
+  const templateActionDisabled =
+    templatesLocked || locked || Boolean(candidate) || Boolean(templateDraft);
+  const templateActionTitle = (actionLabel: string) =>
+    templatesLocked
+      ? '盲标模式下不可修改共享模板，请先退出盲标'
+      : locked || candidate || templateDraft
+        ? `请先完成或取消当前操作，再${actionLabel}`
+        : actionLabel;
+  const saveDraftTitle =
+    !canSaveDraft && saveDraftDisabledReason
+      ? saveDraftDisabledReason
+      : '保存草稿（不确认）';
 
   const readout = (() => {
     if (candidate) {
@@ -316,6 +332,275 @@ export function Inspector({
   return (
     <aside className="inspector" aria-label="读数与属性检查器">
       <div className="inspector-scroll">
+        <section className="card template-card" aria-label="当前模板">
+          <div className="card-head">
+            <h3 className="card-title">{templateDraft ? '模板编辑' : '当前模板'}</h3>
+            <div className="card-head-right">
+              <span className="chip chip-muted">{vertebra}</span>
+              {templateDraft ? (
+                <span
+                  className={`chip ${
+                    templateDraft.stage === 'ready'
+                      ? 'chip-green'
+                      : templateDraft.stage === 'endplate'
+                        ? 'chip-yellow'
+                        : 'chip-accent'
+                  }`}
+                >
+                  {templateDraft.stage === 'contour'
+                    ? '绘轮廓'
+                    : templateDraft.stage === 'endplate'
+                      ? '选终板'
+                      : '可保存'}
+                </span>
+              ) : (
+                <>
+                  {onImportTemplate ? (
+                    <button
+                      type="button"
+                      className="btn btn-xs template-action-btn template-import-btn"
+                      disabled={templateActionDisabled}
+                      title={templateActionTitle('从其他对象导入模板')}
+                      onClick={onImportTemplate}
+                    >
+                      <Icon name="download" size={13} />
+                      <span>导入</span>
+                    </button>
+                  ) : null}
+                  {onOpenTemplateLibrary ? (
+                    <button
+                      type="button"
+                      className="btn btn-xs template-action-btn template-library-btn"
+                      disabled={templateActionDisabled}
+                      title={templateActionTitle('打开共享模板库')}
+                      onClick={onOpenTemplateLibrary}
+                    >
+                      <Icon name="folder" size={13} />
+                      <span>模板库</span>
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="btn-icon-plain"
+                    disabled={locked || Boolean(candidate) || templatesLocked}
+                    title={
+                      templatesLocked
+                        ? '盲标模式下不可修改共享模板，请先退出盲标'
+                        : '新建模板（当前椎体）'
+                    }
+                    aria-label="新建模板"
+                    onClick={onNewTemplate}
+                  >
+                    <Icon name="polygon" size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon-plain"
+                    disabled={!activeTemplate || locked || Boolean(candidate) || templatesLocked}
+                    title={
+                      templatesLocked
+                        ? '盲标模式下不可修改共享模板，请先退出盲标'
+                        : '编辑当前模板轮廓与上终板（来源帧不同会自动跳转并提示）'
+                    }
+                    aria-label="编辑当前模板"
+                    onClick={onEditTemplate}
+                  >
+                    <Icon name="edit" size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon-plain btn-icon-danger"
+                    disabled={!activeTemplate || locked || Boolean(candidate) || templatesLocked}
+                    title={
+                      templatesLocked
+                        ? '盲标模式下不可修改共享模板，请先退出盲标'
+                        : '删除当前模板'
+                    }
+                    aria-label="删除当前模板"
+                    onClick={onDeleteTemplate}
+                  >
+                    <Icon name="trash" size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-accent-soft template-place-btn"
+                    disabled={!canPlaceTemplate || locked}
+                    title={
+                      canPlaceTemplate
+                        ? '在当前椎体放置模板（T）'
+                        : activeTemplate
+                          ? '请先确认或取消当前操作'
+                          : '当前椎体还没有模板'
+                    }
+                    onClick={onPlaceTemplate}
+                  >
+                    <Icon name="template" size={14} />
+                    <span>放置</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {templateDraft ? (
+            <>
+              <div className="variant-row draft-source-row">
+                <span className="field-label">来源帧</span>
+                <span className="draft-source" title={templateDraft.sourceImage}>
+                  {templateDraft.sourceImage}
+                </span>
+              </div>
+              <TemplatePreview
+                template={
+                  templateDraftGeometry && templateDraft.contour.length >= 3
+                    ? {
+                        vertebra: templateDraft.vertebra,
+                        version: 0,
+                        source_image: templateDraft.editingSource ?? templateDraft.sourceImage,
+                        angle_deg: templateDraftGeometry.angle_deg ?? 0,
+                        sign: templateDraftGeometry.sign,
+                        area_px2: templateDraftGeometry.area_px2,
+                        linear_size_px: Math.sqrt(Math.max(templateDraftGeometry.area_px2, 0)),
+                        centroid: templateDraftGeometry.centroid ?? [0, 0],
+                        contour: templateDraft.contour,
+                        endplate: templateDraftGeometry.arc
+                          ? {
+                              angle_deg: templateDraftGeometry.arc.angle_deg,
+                              sign: templateDraftGeometry.sign,
+                              arc_points: templateDraftGeometry.arc.points,
+                            }
+                          : undefined,
+                      }
+                    : null
+                }
+                draft
+              />
+              <div className="template-metrics">
+                <div className="metric-box">
+                  <span className="metric-label">顶点</span>
+                  <span className="metric-value">{templateDraft.contour.length}</span>
+                </div>
+                <div className="metric-box">
+                  <span className="metric-label">角度</span>
+                  <span className="metric-value">
+                    {templateDraftGeometry?.angle_deg != null
+                      ? `${fmtSigned(templateDraftGeometry.angle_deg, 1)}°`
+                      : '—'}
+                  </span>
+                </div>
+                <div className="metric-box">
+                  <span className="metric-label">面积</span>
+                  <span className="metric-value">
+                    {templateDraft.contour.length >= 3
+                      ? formatArea(templateDraftGeometry?.area_px2 ?? 0)
+                      : '—'}
+                  </span>
+                </div>
+                <div className="metric-box" title="方向符号（F 翻转）">
+                  <span className="metric-label">方向</span>
+                  <span className="metric-value">
+                    {templateDraft.sign < 0 ? '翻转' : '正向'}
+                  </span>
+                </div>
+              </div>
+              <div className="draft-actions-row">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm draft-save-btn"
+                  disabled={!canSaveTemplate || locked}
+                  title="保存模板（Enter）"
+                  onClick={onSaveTemplate}
+                >
+                  <Icon name="check" size={14} />
+                  保存模板
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={
+                    locked ||
+                    templateDraft.arcStart === null ||
+                    templateDraft.arcEnd === null
+                  }
+                  title={`切换上终板短弧/长弧（当前：${templateDraft.arcLong ? '长弧' : '短弧'}，Tab / X）`}
+                  onClick={onToggleDraftArc}
+                >
+                  <Icon name="branch" size={14} />
+                  {templateDraft.arcLong ? '长弧' : '短弧'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={locked || !templateDraft.closed}
+                  title="返回重新选择上终板端点"
+                  onClick={onRewindDraft}
+                >
+                  <Icon name="rotate" size={14} />
+                  重选
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={locked}
+                  title="取消模板编辑（Esc）"
+                  onClick={onCancelDraft}
+                >
+                  <Icon name="x" size={14} />
+                  取消
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              {variants.length > 1 ? (
+                <div className="variant-row">
+                  <span className="field-label">模板版本</span>
+                  <Dropdown
+                    value={activeKey}
+                    options={variants.map((variant) => ({
+                      value: variantKey(variant),
+                      label: `${variantLabel(variant)}${variant.active ? ' · 当前' : ''}`,
+                    }))}
+                    onChange={(key) => {
+                      const next = variants.find((variant) => variantKey(variant) === key);
+                      if (next) onSelectVariant(next);
+                    }}
+                    ariaLabel="选择当前模板"
+                    disabled={Boolean(candidate) || locked}
+                    className="variant-dropdown"
+                  />
+                </div>
+              ) : null}
+              <TemplatePreview template={activeTemplate} />
+              <div className="template-metrics">
+                <div className="metric-box">
+                  <span className="metric-label">版本</span>
+                  <span className="metric-value">
+                    {activeTemplate ? `v${activeTemplate.version}` : '—'}
+                  </span>
+                </div>
+                <div className="metric-box">
+                  <span className="metric-label">角度</span>
+                  <span className="metric-value">
+                    {activeTemplate ? `${fmtSigned(activeTemplate.angle_deg, 1)}°` : '—'}
+                  </span>
+                </div>
+                <div className="metric-box">
+                  <span className="metric-label">面积</span>
+                  <span className="metric-value">
+                    {activeTemplate ? formatArea(activeTemplate.area_px2) : '—'}
+                  </span>
+                </div>
+                <div className="metric-box" title="线性尺寸">
+                  <span className="metric-label">尺寸</span>
+                  <span className="metric-value">
+                    {activeTemplate ? `${activeTemplate.linear_size_px.toFixed(1)} px` : '—'}
+                  </span>
+                </div>
+              </div>
+            </>
+          )}
+        </section>
         <section className="card readout-card" aria-label="读数">
           <div className="card-head">
             <h3 className="card-title">读数</h3>
@@ -659,271 +944,6 @@ export function Inspector({
           </div>
         </section>
 
-        <section className="card template-card" aria-label="当前模板">
-          <div className="card-head">
-            <h3 className="card-title">{templateDraft ? '模板编辑' : '当前模板'}</h3>
-            <div className="card-head-right">
-              <span className="chip chip-muted">{vertebra}</span>
-              {templateDraft ? (
-                <span
-                  className={`chip ${
-                    templateDraft.stage === 'ready'
-                      ? 'chip-green'
-                      : templateDraft.stage === 'endplate'
-                        ? 'chip-yellow'
-                        : 'chip-accent'
-                  }`}
-                >
-                  {templateDraft.stage === 'contour'
-                    ? '绘轮廓'
-                    : templateDraft.stage === 'endplate'
-                      ? '选终板'
-                      : '可保存'}
-                </span>
-              ) : (
-                <>
-                  {onImportTemplate ? (
-                    <button
-                      type="button"
-                      className="btn-icon-plain template-import-btn"
-                      disabled={
-                        templatesLocked || locked || Boolean(candidate) || Boolean(templateDraft)
-                      }
-                      title={
-                        templatesLocked
-                          ? '盲标模式下不可修改共享模板，请先退出盲标'
-                          : locked || candidate || templateDraft
-                            ? '请先完成或取消当前操作，再导入模板'
-                            : '从其他对象导入模板'
-                      }
-                      aria-label="导入模板"
-                      onClick={onImportTemplate}
-                    >
-                      <Icon name="download" size={14} />
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="btn-icon-plain"
-                    disabled={locked || Boolean(candidate) || templatesLocked}
-                    title={
-                      templatesLocked
-                        ? '盲标模式下不可修改共享模板，请先退出盲标'
-                        : '新建模板（当前椎体）'
-                    }
-                    aria-label="新建模板"
-                    onClick={onNewTemplate}
-                  >
-                    <Icon name="polygon" size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-icon-plain"
-                    disabled={!activeTemplate || locked || Boolean(candidate) || templatesLocked}
-                    title={
-                      templatesLocked
-                        ? '盲标模式下不可修改共享模板，请先退出盲标'
-                        : '编辑当前模板轮廓与上终板（来源帧不同会自动跳转并提示）'
-                    }
-                    aria-label="编辑当前模板"
-                    onClick={onEditTemplate}
-                  >
-                    <Icon name="edit" size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-icon-plain btn-icon-danger"
-                    disabled={!activeTemplate || locked || Boolean(candidate) || templatesLocked}
-                    title={
-                      templatesLocked
-                        ? '盲标模式下不可修改共享模板，请先退出盲标'
-                        : '删除当前模板'
-                    }
-                    aria-label="删除当前模板"
-                    onClick={onDeleteTemplate}
-                  >
-                    <Icon name="trash" size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-accent-soft template-place-btn"
-                    disabled={!canPlaceTemplate || locked}
-                    title={
-                      canPlaceTemplate
-                        ? '在当前椎体放置模板（T）'
-                        : activeTemplate
-                          ? '请先确认或取消当前操作'
-                          : '当前椎体还没有模板'
-                    }
-                    onClick={onPlaceTemplate}
-                  >
-                    <Icon name="template" size={14} />
-                    <span>放置</span>
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-
-          {templateDraft ? (
-            <>
-              <div className="variant-row draft-source-row">
-                <span className="field-label">来源帧</span>
-                <span className="draft-source" title={templateDraft.sourceImage}>
-                  {templateDraft.sourceImage}
-                </span>
-              </div>
-              <TemplatePreview
-                template={
-                  templateDraftGeometry && templateDraft.contour.length >= 3
-                    ? {
-                        vertebra: templateDraft.vertebra,
-                        version: 0,
-                        source_image: templateDraft.editingSource ?? templateDraft.sourceImage,
-                        angle_deg: templateDraftGeometry.angle_deg ?? 0,
-                        sign: templateDraftGeometry.sign,
-                        area_px2: templateDraftGeometry.area_px2,
-                        linear_size_px: Math.sqrt(Math.max(templateDraftGeometry.area_px2, 0)),
-                        centroid: templateDraftGeometry.centroid ?? [0, 0],
-                        contour: templateDraft.contour,
-                        endplate: templateDraftGeometry.arc
-                          ? {
-                              angle_deg: templateDraftGeometry.arc.angle_deg,
-                              sign: templateDraftGeometry.sign,
-                              arc_points: templateDraftGeometry.arc.points,
-                            }
-                          : undefined,
-                      }
-                    : null
-                }
-                draft
-              />
-              <div className="template-metrics">
-                <div className="metric-box">
-                  <span className="metric-label">顶点</span>
-                  <span className="metric-value">{templateDraft.contour.length}</span>
-                </div>
-                <div className="metric-box">
-                  <span className="metric-label">角度</span>
-                  <span className="metric-value">
-                    {templateDraftGeometry?.angle_deg != null
-                      ? `${fmtSigned(templateDraftGeometry.angle_deg, 1)}°`
-                      : '—'}
-                  </span>
-                </div>
-                <div className="metric-box">
-                  <span className="metric-label">面积</span>
-                  <span className="metric-value">
-                    {templateDraft.contour.length >= 3
-                      ? formatArea(templateDraftGeometry?.area_px2 ?? 0)
-                      : '—'}
-                  </span>
-                </div>
-                <div className="metric-box" title="方向符号（F 翻转）">
-                  <span className="metric-label">方向</span>
-                  <span className="metric-value">
-                    {templateDraft.sign < 0 ? '翻转' : '正向'}
-                  </span>
-                </div>
-              </div>
-              <div className="draft-actions-row">
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm draft-save-btn"
-                  disabled={!canSaveTemplate || locked}
-                  title="保存模板（Enter）"
-                  onClick={onSaveTemplate}
-                >
-                  <Icon name="check" size={14} />
-                  保存模板
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={
-                    locked ||
-                    templateDraft.arcStart === null ||
-                    templateDraft.arcEnd === null
-                  }
-                  title={`切换上终板短弧/长弧（当前：${templateDraft.arcLong ? '长弧' : '短弧'}，Tab / X）`}
-                  onClick={onToggleDraftArc}
-                >
-                  <Icon name="branch" size={14} />
-                  {templateDraft.arcLong ? '长弧' : '短弧'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={locked || !templateDraft.closed}
-                  title="返回重新选择上终板端点"
-                  onClick={onRewindDraft}
-                >
-                  <Icon name="rotate" size={14} />
-                  重选
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={locked}
-                  title="取消模板编辑（Esc）"
-                  onClick={onCancelDraft}
-                >
-                  <Icon name="x" size={14} />
-                  取消
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              {variants.length > 1 ? (
-                <div className="variant-row">
-                  <span className="field-label">模板版本</span>
-                  <Dropdown
-                    value={activeKey}
-                    options={variants.map((variant) => ({
-                      value: variantKey(variant),
-                      label: `${variantLabel(variant)}${variant.active ? ' · 当前' : ''}`,
-                    }))}
-                    onChange={(key) => {
-                      const next = variants.find((variant) => variantKey(variant) === key);
-                      if (next) onSelectVariant(next);
-                    }}
-                    ariaLabel="选择当前模板"
-                    disabled={Boolean(candidate) || locked}
-                    className="variant-dropdown"
-                  />
-                </div>
-              ) : null}
-              <TemplatePreview template={activeTemplate} />
-              <div className="template-metrics">
-                <div className="metric-box">
-                  <span className="metric-label">版本</span>
-                  <span className="metric-value">
-                    {activeTemplate ? `v${activeTemplate.version}` : '—'}
-                  </span>
-                </div>
-                <div className="metric-box">
-                  <span className="metric-label">角度</span>
-                  <span className="metric-value">
-                    {activeTemplate ? `${fmtSigned(activeTemplate.angle_deg, 1)}°` : '—'}
-                  </span>
-                </div>
-                <div className="metric-box">
-                  <span className="metric-label">面积</span>
-                  <span className="metric-value">
-                    {activeTemplate ? formatArea(activeTemplate.area_px2) : '—'}
-                  </span>
-                </div>
-                <div className="metric-box" title="线性尺寸">
-                  <span className="metric-label">尺寸</span>
-                  <span className="metric-value">
-                    {activeTemplate ? `${activeTemplate.linear_size_px.toFixed(1)} px` : '—'}
-                  </span>
-                </div>
-              </div>
-            </>
-          )}
-        </section>
       </div>
 
       <div className="inspector-actions" role="group" aria-label="标注操作">
@@ -932,7 +952,7 @@ export function Inspector({
             type="button"
             className="btn action-btn"
             disabled={!canSaveDraft || locked}
-            title="保存草稿（不确认）"
+            title={saveDraftTitle}
             onClick={onSaveDraft}
           >
             <Icon name="save" size={15} />

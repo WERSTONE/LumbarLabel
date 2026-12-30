@@ -40,7 +40,42 @@ interface ReviewQueueDialogProps {
 }
 
 const PAGE_SIZE = 100;
+export const REVIEW_QUEUE_MAX_LIMIT = 2000;
+
+export function reviewQueueReloadLimit(loadedCount: number): number {
+  return Math.min(
+    REVIEW_QUEUE_MAX_LIMIT,
+    Math.max(PAGE_SIZE, loadedCount),
+  );
+}
 const BATCH_BUSY_KEY = '__batch__';
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  'checkbox',
+  'radio',
+  'button',
+  'submit',
+  'reset',
+  'range',
+  'color',
+  'file',
+  'hidden',
+]);
+
+function isEditableShortcutTarget(element: HTMLElement | null): boolean {
+  if (!element) return false;
+  if (element.isContentEditable) return true;
+  if (element.closest('textarea, select, [contenteditable="true"]')) return true;
+  const input = element.closest('input');
+  if (input) {
+    const type = (input.type || 'text').toLowerCase();
+    if (!NON_TEXT_INPUT_TYPES.has(type)) return true;
+  }
+  const combobox = element.closest('[role="combobox"]');
+  if (combobox?.getAttribute('aria-expanded') === 'true') return true;
+  if (element.closest('.dropdown-menu, [role="listbox"]')) return true;
+  return false;
+}
 
 const FILTER_OPTIONS = [
   { value: 'all', label: '全部' },
@@ -191,7 +226,7 @@ export function ReviewQueueDialog({
     setError(null);
     const previousScroll = scrollRef.current?.scrollTop ?? 0;
     try {
-      const limit = Math.max(PAGE_SIZE, itemsRef.current.length);
+      const limit = reviewQueueReloadLimit(itemsRef.current.length);
       const result = await fetchReviewQueue({
         subject: repeatActive ? subject : subjectFilter || undefined,
         repeat: repeatActive ?? undefined,
@@ -531,16 +566,7 @@ export function ReviewQueueDialog({
         document.activeElement instanceof HTMLElement
           ? document.activeElement
           : null;
-      if (activeElement) {
-        if (activeElement.isContentEditable) return;
-        if (
-          activeElement.closest(
-            'input, textarea, select, [contenteditable="true"], [role="combobox"], .dropdown-menu',
-          )
-        ) {
-          return;
-        }
-      }
+      if (isEditableShortcutTarget(activeElement)) return;
       if (document.querySelector('.dropdown-menu')) return;
 
       const key = event.key;
@@ -666,10 +692,16 @@ export function ReviewQueueDialog({
         </div>
 
         <div className="review-queue-meta">
-          <span className="muted-inline">{totalLabel}</span>
-          <span className="muted-inline review-queue-selected">
-            已选 {selectedCount} 条
-          </span>
+          {error && !data ? (
+            <span className="muted-inline review-queue-load-error">加载失败</span>
+          ) : (
+            <>
+              <span className="muted-inline">{totalLabel}</span>
+              <span className="muted-inline review-queue-selected">
+                已选 {selectedCount} 条
+              </span>
+            </>
+          )}
           {loading || refreshing ? (
             <span className="muted-inline">
               <span className="spinner spinner-sm" /> 刷新中…

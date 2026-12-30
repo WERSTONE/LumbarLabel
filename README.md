@@ -85,9 +85,12 @@ npm --prefix frontend run build
 
 ### 本地打包
 
+在 `tauri build` 之前必须同时构建 API sidecar 和 MCP server（`lumbarlabel-mcp` / `lumbarlabel-mcp.exe`），否则缺少打包资源会导致构建失败。
+
 ```powershell
 # Windows x64
 .\scripts\build_sidecar.ps1
+.\scripts\build_mcp_server.ps1
 cd src-tauri
 ..\frontend\node_modules\.bin\tauri.cmd build --bundles nsis
 ```
@@ -95,9 +98,12 @@ cd src-tauri
 ```bash
 # Linux x64（Ubuntu 需先安装 libwebkit2gtk-4.1-dev、librsvg2-dev、libayatana-appindicator3-dev 等依赖）
 ./scripts/build_sidecar.sh
+./scripts/build_mcp_server.sh
 cd src-tauri
 ../frontend/node_modules/.bin/tauri build --bundles deb,appimage
 ```
+
+也可以直接运行 `uv run python scripts/build_sidecar.py` 与 `uv run python scripts/build_mcp_server.py`。
 
 ## 文档
 

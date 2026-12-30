@@ -1,8 +1,83 @@
 /* Settings dialog */
+.settings-modal .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
 .settings-form {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.settings-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+
+.settings-footer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.settings-footer .settings-actions {
+  margin-top: 0;
+}
+
+.settings-save-reason {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.settings-field-error {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #ffb3ae;
+  overflow-wrap: anywhere;
+}
+
+.settings-data-success {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(48, 209, 88, 0.08);
+  border: 1px solid rgba(48, 209, 88, 0.24);
+  color: #8ee99f;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.settings-data-success > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-mcp-fallback-label {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: #ffbf69;
 }
 
 .settings-section {

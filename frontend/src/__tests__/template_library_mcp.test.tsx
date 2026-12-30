@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initializeApiConfig } from './api/client';
+import { initializeApiConfig } from '../api/client';
 import type {
   AgentConfig,
   McpClientKind,
@@ -7,10 +7,10 @@ import type {
   TemplateLibraryEntry,
   TemplateLibraryImportResponse,
   TemplateVariant,
-} from './api/types';
-import { McpConfigDialog } from './components/McpConfigDialog';
-import { SettingsDialog } from './components/SettingsDialog';
-import { TemplateImportDialog } from './components/TemplateImportDialog';
+} from '../api/types';
+import { McpConfigDialog } from '../components/McpConfigDialog';
+import { SettingsDialog } from '../components/SettingsDialog';
+import { TemplateImportDialog } from '../components/TemplateImportDialog';
 import { click, findButton, findButtonContaining, flush, render, setInputValue } from './test_utils';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));

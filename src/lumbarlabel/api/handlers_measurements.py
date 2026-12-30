@@ -329,7 +329,14 @@ def _save_measurement_payload(
             guidance.edge_score(gray, measurement.contour)
         )
         session.add_measurement(measurement)
-        _record_history(state, root, f"保存 {vertebra}", history_before)
+        _record_history(
+            state,
+            root,
+            f"保存 {vertebra}",
+            history_before,
+            series=entry.name,
+            frame=image_path.name,
+        )
         detail = _frame_detail(session.frame, session.store, image_path)
         return {
             "ok": True,
@@ -403,7 +410,14 @@ def _confirm_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
                         record.review_state = "confirmed"
 
             _save_frame_transactionally(session, annotation, mutate)
-            _record_history(state, root, "确认标注", history_before)
+            _record_history(
+                state,
+                root,
+                "确认标注",
+                history_before,
+                series=entry.name,
+                frame=image_path.name,
+            )
         detail = _frame_detail(session.frame, session.store, image_path)
         return {
             "ok": True,
@@ -453,7 +467,14 @@ def _delete_payload(state: ApiState, body: dict[str, Any]) -> dict[str, Any]:
                 annotation.missing.pop(vertebra, None)
 
             _save_frame_transactionally(session, annotation, mutate)
-            _record_history(state, root, f"删除 {vertebra}", history_before)
+            _record_history(
+                state,
+                root,
+                f"删除 {vertebra}",
+                history_before,
+                series=entry.name,
+                frame=image_path.name,
+            )
         detail = _frame_detail(session.frame, session.store, image_path)
         return {
             "ok": True,
@@ -478,10 +499,14 @@ def _select_template_payload(state: ApiState, body: dict[str, Any]) -> dict[str,
     # the frontend while template activation itself is subject-scoped.
     series = _body_optional_str(body, "series")
     frame = _body_optional_str(body, "frame")
+    history_series: str | None = None
+    history_frame: str | None = None
     if series:
         entry = mcp_ops._resolve_series(root, series)
+        history_series = entry.name
         if frame:
-            mcp_ops._resolve_frame(entry, frame)
+            resolved_frame = mcp_ops._resolve_frame(entry, frame)
+            history_frame = resolved_frame.name
     session = Session(root)
     variants = session.template_variants_for(vertebra)
     match = next(
@@ -513,7 +538,14 @@ def _select_template_payload(state: ApiState, body: dict[str, Any]) -> dict[str,
     history_before = _capture_history_files([session.store.templates_path])
     if not session.select_template(vertebra, template_source, int(match.version)):
         raise ApiError(500, "failed to select template variant")
-    _record_history(state, root, f"切换 {vertebra} 模板", history_before)
+    _record_history(
+        state,
+        root,
+        f"切换 {vertebra} 模板",
+        history_before,
+        series=history_series,
+        frame=history_frame,
+    )
     return {
         "ok": True,
         "subject": root.name,
@@ -641,7 +673,14 @@ def _mark_missing_payload(
             _save_frame_transactionally(
                 session, annotation, mutate_visibility
             )
-            _record_history(state, root, f"设置 {vertebra} 可见性", history_before)
+            _record_history(
+                state,
+                root,
+                f"设置 {vertebra} 可见性",
+                history_before,
+                series=entry.name,
+                frame=image_path.name,
+            )
             synthetic = {
                 **MissingRecord(
                     vertebra=vertebra,
@@ -684,7 +723,14 @@ def _mark_missing_payload(
             source=str(source),
         )
         session.mark_missing(record)
-        _record_history(state, root, f"标记 {vertebra} 缺失", history_before)
+        _record_history(
+            state,
+            root,
+            f"标记 {vertebra} 缺失",
+            history_before,
+            series=entry.name,
+            frame=image_path.name,
+        )
         detail = _frame_detail(session.frame, session.store, image_path)
         return {
             "ok": True,
@@ -755,7 +801,14 @@ def _clear_missing_payload(
                     annotation.vertebrae[vertebra] = measurement
 
             _save_frame_transactionally(session, annotation, mutate_clear)
-            _record_history(state, root, f"清除 {vertebra} 缺失", history_before)
+            _record_history(
+                state,
+                root,
+                f"清除 {vertebra} 缺失",
+                history_before,
+                series=entry.name,
+                frame=image_path.name,
+            )
         detail = _frame_detail(session.frame, session.store, image_path)
         return {
             "ok": True,

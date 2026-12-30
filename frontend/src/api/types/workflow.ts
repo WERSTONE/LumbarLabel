@@ -320,6 +320,8 @@ export interface HistoryLogEntry {
   label: string;
   created_at: string;
   state: 'applied' | 'undone';
+  series?: string | null;
+  frame?: string | null;
 }
 
 export interface HistoryLogResponse extends HistoryState {

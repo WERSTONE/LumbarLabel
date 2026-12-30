@@ -367,6 +367,56 @@ def _request_raw(
         watcher.join(timeout=1.0)
 
 
+def _connection_error_message(url: str, exc: BaseException) -> str:
+    """Translate low-level socket/HTTP failures into an actionable message."""
+    parsed = urlsplit(url)
+    scheme = parsed.scheme.lower()
+    host = parsed.hostname or ""
+    try:
+        port = parsed.port or (443 if scheme == "https" else 80)
+    except ValueError:
+        port = None
+    if host and port:
+        address = f"{host}:{port}"
+    elif host:
+        address = host
+    else:
+        address = url
+    err_no = getattr(exc, "errno", None)
+    refused_codes = {
+        getattr(errno, "ECONNREFUSED", 111),
+        10061,
+        111,
+    }
+    timeout_codes = {
+        getattr(errno, "ETIMEDOUT", 110),
+        10060,
+        110,
+    }
+    if isinstance(exc, ConnectionRefusedError) or err_no in refused_codes:
+        return (
+            f"无法连接模型服务：{address} 拒绝连接，"
+            "请检查模型服务是否已启动、地址和端口是否正确、网络是否可达"
+        )
+    if isinstance(exc, (TimeoutError, socket.timeout)) or err_no in timeout_codes:
+        return (
+            f"无法连接模型服务：连接 {address} 超时，"
+            "请检查模型服务是否已启动、地址和端口是否正确、网络是否可达"
+        )
+    is_dns_error = isinstance(exc, socket.gaierror) or (
+        "no addresses found" in str(exc)
+    )
+    if is_dns_error:
+        return (
+            f"无法连接模型服务：无法解析地址 {address}，"
+            "请检查 Base URL 中的主机名、网络和代理设置"
+        )
+    return (
+        f"无法连接模型服务：无法连接到 {address}，"
+        "请检查模型服务是否已启动、地址和端口是否正确、网络是否可达"
+    )
+
+
 def _http_json(
     url: str,
     *,
@@ -399,9 +449,8 @@ def _http_json(
     ) as exc:
         if cancel_event is not None and cancel_event.is_set():
             raise ProviderError("已取消") from exc
-        reason = getattr(exc, "reason", None) or str(exc) or type(exc).__name__
         raise ProviderError(
-            redact_secrets(f"无法连接模型服务：{reason}", api_key)
+            redact_secrets(_connection_error_message(url, exc), api_key)
         ) from exc
     if status < 200 or status >= 300:
         detail = ""

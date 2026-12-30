@@ -75,6 +75,7 @@ export function TemplateLibraryPanel({
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
+  const importDockRef = useRef<HTMLDivElement>(null);
   const saveNameId = useId();
   const saveOverwriteId = useId();
   const importOverwriteId = useId();
@@ -124,6 +125,14 @@ export function TemplateLibraryPanel({
     setImportOverwrite(false);
     setImportError(null);
   }, [entries, entriesState.status, selectedEntryId]);
+
+  useEffect(() => {
+    if (!selectedEntryId) return;
+    const frame = window.requestAnimationFrame(() => {
+      importDockRef.current?.scrollIntoView?.({ block: 'nearest' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [selectedEntryId]);
 
   const currentLevels = useMemo(
     () => templateLevels(existingTemplates ?? undefined),
@@ -270,6 +279,12 @@ export function TemplateLibraryPanel({
 
   const hasTargetTemplate = (level: string) =>
     Boolean(existingTemplates?.[level] && existingTemplates[level]!.length > 0);
+  const selectedImportTargetExisting = selectedImportLevels.filter(
+    hasTargetTemplate,
+  ).length;
+  const importOverwriteSummary = importOverwrite
+    ? `将覆盖 ${selectedImportTargetExisting} 个 / 跳过 0 个同名来源模板`
+    : `将覆盖 0 个 / 跳过 ${selectedImportTargetExisting} 个同名来源模板`;
 
   const saveDisabled =
     busy ||
@@ -445,186 +460,195 @@ export function TemplateLibraryPanel({
           </span>
         </div>
       ) : (
-        <ul className="template-library-list">
-          {entries.map((entry) => {
-            const levels = libraryEntryLevels(entry);
-            const selected = selectedEntryId === entry.id;
-            return (
-              <li
-                key={entry.id}
-                className={`template-library-entry ${
-                  selected ? 'is-selected' : ''
-                }`}
-              >
-                <div className="template-library-entry-main">
-                  <label className="template-library-entry-select">
-                    <input
-                      type="radio"
-                      name={`template-library-entry-${subject}`}
-                      checked={selected}
-                      disabled={busy}
-                      aria-label={`选择模板组 ${entry.name}`}
-                      onChange={() => selectEntry(entry)}
-                    />
-                    <span className="template-library-entry-text">
-                      <span className="template-library-entry-name">
-                        {entry.name}
-                      </span>
-                      <span className="template-library-entry-meta">
-                        来源对象 {entry.source_subject} ·{' '}
-                        {formatTemplateLibraryTime(entry.created_at)}
-                      </span>
-                      <span className="template-library-entry-levels">
-                        {levels.length === 0 ? (
-                          <span className="dialog-hint">无模板</span>
-                        ) : (
-                          levels.map((level) => (
-                            <span
-                              key={level}
-                              className="template-library-level"
-                            >
-                              <strong>{level}</strong>{' '}
-                              <span>
-                                {summarizeTemplateVariants(
-                                  entry.templates?.[level] ?? [],
-                                )}
-                              </span>
-                            </span>
-                          ))
-                        )}
-                      </span>
-                    </span>
-                  </label>
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-danger-ghost template-library-delete"
-                    aria-label={`删除模板组 ${entry.name}`}
-                    disabled={busy}
-                    onClick={() => setDeleteTarget(entry)}
-                  >
-                    删除
-                  </button>
-                </div>
-
-                {selected ? (
-                  <div className="template-library-import">
-                    <div className="field-label">
-                      从“{entry.name}”导入到 {subject}（已选择{' '}
-                      {selectedImportLevels.length}/{selectedEntryLevels.length}）
-                    </div>
-                    {selectedEntryLevels.length === 0 ? (
-                      <div className="dialog-empty template-import-empty">
-                        该模板组没有可导入的模板。
-                      </div>
-                    ) : (
-                      <div
-                        className="import-vertebra-list"
-                        role="group"
-                        aria-label="选择要从模板库导入的椎体"
-                      >
-                        {selectedEntryLevels.map((level) => {
-                          const variants =
-                            selectedEntry?.templates?.[level] ?? [];
-                          const checked =
-                            selectedImportLevels.includes(level);
-                          const targetHas = hasTargetTemplate(level);
-                          return (
-                            <label
-                              key={level}
-                              className={`import-vertebra-row ${
-                                checked ? 'is-checked' : ''
-                              }`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                disabled={busy}
-                                aria-label={`导入 ${level} 模板`}
-                                onChange={() => toggleImportLevel(level)}
-                              />
-                              <span className="import-vertebra-level">
-                                {level}
-                              </span>
-                              <span className="import-vertebra-meta">
-                                <span>
-                                  {summarizeTemplateVariants(variants)}
-                                </span>
-                                {targetHas ? (
-                                  <span className="chip chip-yellow import-target-note">
-                                    目标已有模板，默认跳过同名来源
-                                  </span>
-                                ) : (
-                                  <span className="chip chip-muted import-target-note">
-                                    目标无模板
-                                  </span>
-                                )}
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    )}
-                    {selectedImportLevels.length === 0 ? (
-                      <div
-                        className="dialog-hint import-selection-hint"
-                        role="status"
-                      >
-                        请至少选择一个椎体后再导入。
-                      </div>
-                    ) : null}
-                    <label
-                      className="import-overwrite-row"
-                      htmlFor={importOverwriteId}
-                    >
+        <>
+          <ul className="template-library-list">
+            {entries.map((entry) => {
+              const levels = libraryEntryLevels(entry);
+              const selected = selectedEntryId === entry.id;
+              return (
+                <li
+                  key={entry.id}
+                  className={`template-library-entry ${
+                    selected ? 'is-selected' : ''
+                  }`}
+                >
+                  <div className="template-library-entry-main">
+                    <label className="template-library-entry-select">
                       <input
-                        id={importOverwriteId}
-                        type="checkbox"
-                        checked={importOverwrite}
+                        type="radio"
+                        name={`template-library-entry-${subject}`}
+                        checked={selected}
                         disabled={busy}
-                        onChange={(event) =>
-                          setImportOverwrite(event.target.checked)
-                        }
+                        aria-label={`选择模板组 ${entry.name}`}
+                        onChange={() => selectEntry(entry)}
                       />
-                      <span>
-                        <span className="import-overwrite-title">
-                          覆盖目标中同来源模板
+                      <span className="template-library-entry-text">
+                        <span className="template-library-entry-name">
+                          {entry.name}
                         </span>
-                        <span className="dialog-hint">
-                          关闭时跳过目标已有的同来源模板；开启后以库模板覆盖。
+                        <span className="template-library-entry-meta">
+                          来源对象 {entry.source_subject} ·{' '}
+                          {formatTemplateLibraryTime(entry.created_at)}
+                        </span>
+                        <span className="template-library-entry-levels">
+                          {levels.length === 0 ? (
+                            <span className="dialog-hint">无模板</span>
+                          ) : (
+                            levels.map((level) => (
+                              <span
+                                key={level}
+                                className="template-library-level"
+                              >
+                                <strong>{level}</strong>{' '}
+                                <span>
+                                  {summarizeTemplateVariants(
+                                    entry.templates?.[level] ?? [],
+                                  )}
+                                </span>
+                              </span>
+                            ))
+                          )}
                         </span>
                       </span>
                     </label>
-                    {importError ? (
-                      <div className="dialog-error" role="alert">
-                        {importError}
-                      </div>
-                    ) : null}
-                    <div className="template-library-import-actions">
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        disabled={
-                          busy ||
-                          selectedEntryLevels.length === 0 ||
-                          selectedImportLevels.length === 0
-                        }
-                        onClick={() => void handleImport()}
-                      >
-                        {busyAction === 'import' ? (
-                          <>
-                            <span className="spinner spinner-sm" /> 导入中…
-                          </>
-                        ) : (
-                          '导入模板'
-                        )}
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-danger-ghost template-library-delete"
+                      aria-label={`删除模板组 ${entry.name}`}
+                      disabled={busy}
+                      onClick={() => setDeleteTarget(entry)}
+                    >
+                      删除
+                    </button>
                   </div>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
+                </li>
+              );
+            })}
+          </ul>
+          {selectedEntry ? (
+            <div
+              ref={importDockRef}
+              className="template-library-import template-library-import-dock"
+            >
+              <div className="field-label">
+                从“{selectedEntry.name}”导入到 {subject}（已选择{' '}
+                {selectedImportLevels.length}/{selectedEntryLevels.length}）
+              </div>
+              {selectedEntryLevels.length === 0 ? (
+                <div className="dialog-empty template-import-empty">
+                  该模板组没有可导入的模板。
+                </div>
+              ) : (
+                <div
+                  className="import-vertebra-list"
+                  role="group"
+                  aria-label="选择要从模板库导入的椎体"
+                >
+                  {selectedEntryLevels.map((level) => {
+                    const variants =
+                      selectedEntry.templates?.[level] ?? [];
+                    const checked = selectedImportLevels.includes(level);
+                    const targetHas = hasTargetTemplate(level);
+                    return (
+                      <label
+                        key={level}
+                        className={`import-vertebra-row ${
+                          checked ? 'is-checked' : ''
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={busy}
+                          aria-label={`导入 ${level} 模板`}
+                          onChange={() => toggleImportLevel(level)}
+                        />
+                        <span className="import-vertebra-level">{level}</span>
+                        <span className="import-vertebra-meta">
+                          <span>{summarizeTemplateVariants(variants)}</span>
+                          {targetHas ? (
+                            <span className="chip chip-yellow import-target-note">
+                              {importOverwrite
+                                ? '将覆盖同名来源模板'
+                                : '目标已有模板，默认跳过同名来源'}
+                            </span>
+                          ) : (
+                            <span className="chip chip-muted import-target-note">
+                              目标无模板
+                            </span>
+                          )}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+              {selectedImportLevels.length === 0 ? (
+                <div
+                  className="dialog-hint import-selection-hint"
+                  role="status"
+                >
+                  请至少选择一个椎体后再导入。
+                </div>
+              ) : null}
+              <label
+                className="import-overwrite-row"
+                htmlFor={importOverwriteId}
+              >
+                <input
+                  id={importOverwriteId}
+                  type="checkbox"
+                  checked={importOverwrite}
+                  disabled={busy}
+                  onChange={(event) =>
+                    setImportOverwrite(event.target.checked)
+                  }
+                />
+                <span>
+                  <span className="import-overwrite-title">
+                    覆盖目标中同来源模板
+                  </span>
+                  <span className="dialog-hint">
+                    关闭时跳过目标已有的同来源模板；开启后以库模板覆盖。
+                  </span>
+                </span>
+              </label>
+              {importError ? (
+                <div className="dialog-error" role="alert">
+                  {importError}
+                </div>
+              ) : null}
+              <div className="template-library-import-actions">
+                <span
+                  className={`import-overwrite-summary ${
+                    importOverwrite ? 'is-overwrite' : ''
+                  }`}
+                  role="status"
+                >
+                  {importOverwriteSummary}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={
+                    busy ||
+                    selectedEntryLevels.length === 0 ||
+                    selectedImportLevels.length === 0
+                  }
+                  onClick={() => void handleImport()}
+                >
+                  {busyAction === 'import' ? (
+                    <>
+                      <span className="spinner spinner-sm" /> 导入中…
+                    </>
+                  ) : (
+                    '导入模板'
+                  )}
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </>
       )}
 
       {actionError ? (

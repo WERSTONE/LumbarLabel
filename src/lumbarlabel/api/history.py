@@ -11,7 +11,7 @@ import uuid
 from ..core import mcp_ops
 from ..core.models import now_iso
 from ..core.session import Session
-from ..core.store import file_lock, scan_subject
+from ..core.store import file_lock, remove_annotation_file, scan_subject
 from .common import (
     ApiError,
     _body_required_int,
@@ -33,6 +33,8 @@ class _HistoryEntry:
     before: list[_FileSnapshot]
     after: list[_FileSnapshot]
     created_at: str = field(default_factory=now_iso)
+    series: str | None = None
+    frame: str | None = None
 
 
 class _HistoryState:
@@ -126,11 +128,20 @@ def _record_history(
     root: Path,
     label: str,
     before: list[_FileSnapshot],
+    *,
+    series: str | None = None,
+    frame: str | None = None,
 ) -> bool:
     after = _capture_history_files([snapshot.path for snapshot in before])
     if _snapshots_match(before, after):
         return False
-    entry = _HistoryEntry(label=label, before=before, after=after)
+    entry = _HistoryEntry(
+        label=label,
+        before=before,
+        after=after,
+        series=series,
+        frame=frame,
+    )
     history = state.history_for(root)
     with state._history_lock:
         history.undo.append(entry)
@@ -239,6 +250,8 @@ def _history_log_payload(
                 "label": entry.label,
                 "created_at": entry.created_at,
                 "state": "applied",
+                "series": entry.series,
+                "frame": entry.frame,
             }
         )
     for entry in reversed(redo_entries):
@@ -248,6 +261,8 @@ def _history_log_payload(
                 "label": entry.label,
                 "created_at": entry.created_at,
                 "state": "undone",
+                "series": entry.series,
+                "frame": entry.frame,
             }
         )
     return {
@@ -322,10 +337,7 @@ def _delete_repeat_payload(
             )
         before = _capture_history_files(paths)
         for path in paths:
-            try:
-                path.unlink()
-            except FileNotFoundError:
-                continue
+            remove_annotation_file(path)
         _record_history(state, root, f"删除盲标 {repeat}", before)
         return {
             "ok": True,

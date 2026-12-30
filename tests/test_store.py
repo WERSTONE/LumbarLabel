@@ -491,3 +491,31 @@ def test_template_mutations_roll_back_on_write_error(subject, monkeypatch):
         session.delete_template("L3", "high_dose/D01-R02.jpg")
     assert session.templates["L3"] is t2
     assert len(session.template_variants_for("L3")) == 2
+
+def test_delete_repeat_removes_only_target_json_bak_lock(subject):
+    store = SubjectStore(subject)
+    image = subject / "low_dose" / "D01_f0015.jpg"
+    frame = FrameAnnotation(image=store.rel(image), width=100, height=80)
+    store.save_repeat(image, "R2", frame)
+    store.save_repeat(image, "R2", frame)
+    store.save_repeat(image, "R2_A", frame)
+    store.save_repeat(image, "R2_A", frame)
+
+    target = store.repeat_path(image, "R2")
+    peer = store.repeat_path(image, "R2_A")
+    for path in (target, peer):
+        assert path.exists()
+        assert path.with_name(path.name + ".bak").exists()
+        assert path.with_name(path.name + ".lock").exists()
+
+    store.delete_repeat(image, "R2")
+    for path in (
+        target,
+        target.with_name(target.name + ".bak"),
+        target.with_name(target.name + ".lock"),
+    ):
+        assert not path.exists()
+    assert peer.exists()
+    assert peer.with_name(peer.name + ".bak").exists()
+    assert peer.with_name(peer.name + ".lock").exists()
+    assert store.list_repeats(image) == ["R2_A"]

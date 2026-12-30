@@ -71,13 +71,13 @@ where applicable.
 | `/api/export/summary?subject=&series=&frame_start=&frame_end=` | Read-only preflight counts for frames/measurements/missing, confirmed vs draft and AI draft counts (primary annotations only); optional series/frame range scope |
 | `/api/export/history?subject=&limit=` | Recent export history (config dir `export_history.json`; subject optional, limit 1–100) |
 | `/api/review/queue?subject=&repeat=&series=&kind=&limit=&offset=` | Pending draft queue; `subject` omitted = global across subjects (items carry `subject`), `repeat` requires `subject` and scans only that repeat; `kind` is `all` / `ai` / `manual` / `missing` and filters before pagination; `limit` 1–2000 default 500, `offset` >= 0; `counts` reflect the current subject/repeat + series filter; response has `items`, `offset`, `total`, `truncated` |
-| `/api/export?subject=&format=csv\|labelme\|branches\|all&confirmed_only=0\|1&series=&frame_start=&frame_end=` | ZIP download (`Export`/`LabelMe`/branch files); optional series/frame range scope; `confirmed_only=1` excludes draft/AI records; `format=all` includes `summary.json`; successful exports append export history; LabelMe uses filename-safe names on duplicate stems |
-| `/api/export/qc-report?subject=` | Self-contained printable HTML QC report (frame/record stats, QC issues, repeatability summary, notes; always all records) |
+| `/api/export?subject=&format=csv\|labelme\|branches\|all&confirmed_only=0\|1&series=&frame_start=&frame_end=` | ZIP download (`Export`/`LabelMe`/branch files); optional series/frame range scope; `confirmed_only=1` excludes draft/AI records; `format=all` includes `summary.json`; successful exports append export history with the same format/confirmed-aware filename returned in `Content-Disposition`; LabelMe uses filename-safe names on duplicate stems |
+| `/api/export/qc-report?subject=` | Self-contained printable HTML QC report (frame/record stats, QC issues, repeatability summary, notes; always all records, ignores export scope/confirmed filter); safe subject filename matches export history |
 | `/api/repeats?subject=&series=&frame=` | Object-wide repeat IDs across all frames of the subject; `series` and `frame` remain required for compatibility but do not limit the list |
 | `/api/repeats/compare?subject=&series=&frame=&repeat=&allow_empty=0\|1` | Frame comparison primary vs repeat; object-level repeat with no file on this frame compares as empty copy; `allow_empty=1` also allows a valid repeat ID with no files yet (baseline comparison) |
 | `/api/repeats/aggregate?subject=` | Subject repeatability aggregate |
 | `/api/history?subject=` | Undo/redo availability and labels for the subject (sidecar session history); undo/redo return 409 if files changed externally since the snapshot |
-| `/api/history/log?subject=` | History timeline entries with timestamps/states and current position |
+| `/api/history/log?subject=` | History timeline entries with timestamps/states, optional `series`/`frame` context and current position |
 | `/api/agent/config` | Read built-in assistant config (never returns API key; `has_api_key`/`key_source` only) |
 | `/api/agent/jobs?subject=&limit=` | List in-memory assistant jobs for a subject |
 | `/api/agent/jobs/<id>?after=` | Poll job status/events/result/preview metadata; includes `step_limit_reached` flag |
@@ -95,8 +95,8 @@ All `POST /api/*` requests must use `Content-Type: application/json`. Requests c
 | `/api/measurements/save` | Save measurement (`review_state` default `draft`, `source` default `web`); any existing confirmed record for the vertebra requires `overwrite_confirmed: true` regardless of requested `review_state`, else 409. |
 | `/api/measurements/confirm` | Confirm listed `vertebrae` (or all current records) and save; only flips `review_state` and backfills empty derived `edge_score`, never changes geometry. |
 | `/api/measurements/delete` | Delete measurement/missing for a vertebra; 409 on confirmed record unless `overwrite_confirmed: true`. |
-| `/api/measurements/batch_apply` | Apply/carry next `count` frames with anchor interpolation; skips existing records; `all_templates: true` applies all active templates in one undoable mutation. |
-| `/api/measurements/batch_preview` | Read-only preview for batch apply (same body): returns per-frame planned levels and skipped reasons (`existing/confirmed/missing`), `total_planned/total_skipped` |
+| `/api/measurements/batch_apply` | Apply/carry next `count` frames with anchor interpolation; skips existing records by default; optional `overwrite_drafts: true` replaces existing draft measurements while confirmed records and missing records remain skipped; `all_templates: true` applies all active templates in one undoable mutation. |
+| `/api/measurements/batch_preview` | Read-only preview for batch apply (same body incl. `overwrite_drafts`): returns per-frame `planned`/`overwritten`/`skipped` levels, skip reasons (`existing/confirmed/missing`), `total_planned/total_overwritten/total_skipped` |
 | `/api/measurements/carry` | Copy missing vertebrae from previous frame as drafts. |
 | `/api/missing` | Save/update `MissingRecord` (full or direction-only; `position`/`direction`, `reason`, `note`, `review_state`; new records default confirmed for compatibility, but replacing/modifying confirmed measurement/missing requires `overwrite_confirmed: true`). |
 | `/api/missing/clear` | Clear missing record and restore measured status where applicable; clearing confirmed missing or confirmed measurement missing fields requires `overwrite_confirmed: true` (body bool). |
@@ -112,7 +112,7 @@ All `POST /api/*` requests must use `Content-Type: application/json`. Requests c
 | `/api/templates/select` | Activate template variant for subject (`template_version`, `template_source`). |
 | `/api/branches` | Create/update branch (`action`, `phase`, `start`, `end`, optional `index`). |
 | `/api/branches/delete` | Delete branch by `index`. |
-| `/api/repeats/delete` | Delete all files of a blind repeat ID across the subject; repeat IDs validated `[A-Za-z0-9._-]{1,64}`. |
+| `/api/repeats/delete` | Delete all files of a blind repeat ID across the subject (including `.bak`/`.lock` sidecars; undo restores from snapshot); repeat IDs validated `[A-Za-z0-9._-]{1,64}`. |
 | `/api/settings/data_root` | Switch active data root (`data_root`); creates the directory if needed, persists it to `~/.lumbarlabel/settings.json`, updates the running sidecar, and returns `{ok, data_root}`. |
 | `/api/backup/create` | Create a zip backup of active annotation files under the subject's `.anno/backups/` (raw images untouched) |
 | `/api/backup/restore` | Restore `{subject, name}` from a backup; requires `overwrite_confirmed: true`, creates a safety backup and undo history entry |

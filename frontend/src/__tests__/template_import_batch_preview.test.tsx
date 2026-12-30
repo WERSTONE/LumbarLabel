@@ -1,15 +1,15 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initializeApiConfig } from './api/client';
+import { initializeApiConfig } from '../api/client';
 import type {
   BatchPreviewResponse,
   TemplateImportResponse,
   TemplateListResponse,
   TemplateVariant,
-} from './api/types';
-import { BatchDialog } from './components/BatchDialog';
-import { TemplateImportDialog } from './components/TemplateImportDialog';
-import { useWorkflowActions } from './hooks/appState/useWorkflowActions';
+} from '../api/types';
+import { BatchDialog } from '../components/BatchDialog';
+import { TemplateImportDialog } from '../components/TemplateImportDialog';
+import { useWorkflowActions } from '../hooks/appState/useWorkflowActions';
 import { click, findButton, flush, render, setInputValue } from './test_utils';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -160,8 +160,12 @@ describe('TemplateImportDialog', () => {
       .find((label) => label.textContent?.includes('覆盖目标中同来源模板'))
       ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
     expect(overwrite?.checked).toBe(false);
+    expect(document.body.textContent).toContain('目标已有模板，默认跳过同名来源');
+    expect(document.body.textContent).toContain('将覆盖 0 个 / 跳过 1 个同名来源模板');
     click(overwrite ?? null);
     expect(overwrite?.checked).toBe(true);
+    expect(document.body.textContent).toContain('将覆盖同名来源模板');
+    expect(document.body.textContent).toContain('将覆盖 1 个 / 跳过 0 个同名来源模板');
 
     click(findButton('导入模板'));
     await flush();
@@ -262,7 +266,7 @@ describe('BatchDialog preview', () => {
     );
     expect(document.body.textContent).toContain('盲标副本 R1');
     await flush();
-    expect(onPreview).toHaveBeenCalledWith(5, false);
+    expect(onPreview).toHaveBeenCalledWith(5, false, false);
     expect(document.body.textContent).toContain('将生成 10 条草稿，涉及 10 帧');
     expect(document.body.textContent).toContain('已到序列末尾');
     expect(document.querySelectorAll('.batch-preview-row').length).toBe(8);
@@ -271,7 +275,7 @@ describe('BatchDialog preview', () => {
     expect(submit?.disabled).toBe(false);
     click(submit);
     await flush();
-    expect(onSubmit).toHaveBeenCalledWith(5, false);
+    expect(onSubmit).toHaveBeenCalledWith(5, false, false);
     expect(onClose).toHaveBeenCalled();
     unmount();
   });
@@ -330,7 +334,7 @@ describe('BatchDialog preview', () => {
       ) ?? null,
     );
     await flush();
-    expect(onPreview).toHaveBeenLastCalledWith(5, true);
+    expect(onPreview).toHaveBeenLastCalledWith(5, true, false);
     expect(document.body.textContent).toContain('将生成 4 条草稿');
     unmount();
   });
@@ -399,6 +403,7 @@ describe('useWorkflowActions batchPreview', () => {
         count: 5,
         repeat: 'R1',
         all_templates: true,
+        overwrite_drafts: false,
       });
       return mockResponse(preview());
     });
@@ -430,6 +435,52 @@ describe('useWorkflowActions batchPreview', () => {
       }
     });
     expect(String((failure as Error).message)).toContain('预览失败');
+    unmount();
+  });
+
+  it('forwards overwrite_drafts for preview/apply and reports overwritten drafts in toast', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(requestUrl(input), 'http://localhost');
+      const body = init?.body
+        ? (JSON.parse(String(init.body)) as Record<string, unknown>)
+        : {};
+      if (url.pathname === '/api/measurements/batch_preview') {
+        bodies.push(body);
+        return mockResponse(preview({ total_overwritten: 2 }));
+      }
+      if (url.pathname === '/api/measurements/batch_apply') {
+        bodies.push(body);
+        return mockResponse({ ok: true, created: 1, overwritten: 2, skipped: 1, failed: 0 });
+      }
+      return mockResponse({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { core, nav, showToast } = makeHarness();
+    let actions!: ReturnType<typeof useWorkflowActions>;
+    function Harness() {
+      actions = useWorkflowActions(core as never, nav as never);
+      return null;
+    }
+    const { unmount } = render(<Harness />);
+    await act(async () => {
+      await actions.batchPreview('L3', 5, false, true);
+    });
+    await act(async () => {
+      await actions.batchApply('L3', 5, false, true);
+    });
+    expect(bodies[0]).toMatchObject({
+      overwrite_drafts: true,
+      all_templates: false,
+    });
+    expect(bodies[1]).toMatchObject({
+      overwrite_drafts: true,
+      all_templates: false,
+    });
+    expect(showToast).toHaveBeenCalledWith(
+      expect.stringContaining('覆盖 2 条已有草稿'),
+      'success',
+    );
     unmount();
   });
 });

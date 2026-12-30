@@ -42,13 +42,14 @@ export function DataRootOnboarding({
 
   const currentScan = scanState.status === 'ready' ? scanState.scan : undefined;
   const pendingScan = pendingRoot?.status === 'ready' ? pendingRoot.scan : undefined;
+  const currentEmpty = Boolean(currentScan && currentScan.subject_count === 0);
   const otherRecentRoots = recentRoots.filter((root) => root !== dataRoot);
   const busy = usingPending;
 
   return (
     <EmptyCard
       icon="folder"
-      title="还没有可标注的对象"
+      title="未找到标注对象"
       message={
         pendingRoot?.status === 'ready'
           ? '扫描到可用数据目录，确认后才会切换。'
@@ -139,9 +140,9 @@ export function DataRootOnboarding({
             </div>
           ) : (
             <div className="data-root-guide">
-              请按「数据目录 / 对象 / 序列 / 图像文件」结构放入数据，例如
-              <code>&lt;数据目录&gt;/0001/高剂量X线/R01.jpg</code>
-              ，或选择已有的数据目录。目录选择会自动记住，下次启动继续使用。
+              {currentEmpty
+                ? '或选择其他已有数据目录。目录选择会自动记住，下次启动继续使用。'
+                : `${scanObjectHint(dataRoot)} 或选择已有数据目录；目录选择会自动记住，下次启动继续使用。`}
             </div>
           )}
         </div>

@@ -162,6 +162,12 @@ def test_build_mcp_server_help_and_expected_flags() -> None:
         "--keep-work",
     ):
         assert flag in result.stdout
+    assert "Python:" in result.stdout
+    assert "Windows PowerShell:" in result.stdout
+    assert "Linux / macOS / Unix shell:" in result.stdout
+    assert "scripts/build_mcp_server.py" in result.stdout
+    assert "scripts\\build_mcp_server.ps1" in result.stdout
+    assert "scripts/build_mcp_server.sh" in result.stdout
     source = script.read_text(encoding="utf-8")
     assert "--collect-all" in source
     assert '"mcp"' in source
@@ -188,3 +194,26 @@ def test_build_mcp_server_initialize_response_detection() -> None:
         '{"jsonrpc":"2.0","id":1,"error":{"message":"bad"}}'
     )
     assert not module._is_initialize_response("")
+
+
+def test_local_packaging_docs_require_mcp_build_before_tauri_build() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    readme_section = readme.split("### 本地打包", 1)[1].split("## 文档", 1)[0]
+    assert "build_sidecar.ps1" in readme_section
+    assert "build_mcp_server.ps1" in readme_section
+    assert "build_sidecar.sh" in readme_section
+    assert "build_mcp_server.sh" in readme_section
+    assert "build_mcp_server.py" in readme_section
+    assert "lumbarlabel-mcp" in readme_section
+
+    docs = (ROOT / "docs" / "tauri_setup.md").read_text(encoding="utf-8")
+    docs_section = docs.split("## Build and package", 1)[1].split(
+        "## Running", 1
+    )[0]
+    assert "build_sidecar.ps1" in docs_section
+    assert "build_mcp_server.ps1" in docs_section
+    assert "build_sidecar.sh" in docs_section
+    assert "build_mcp_server.sh" in docs_section
+    assert "build_mcp_server.py" in docs_section
+    assert "lumbarlabel-mcp" in docs_section
+    assert "missing" in docs_section.lower()

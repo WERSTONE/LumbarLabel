@@ -130,16 +130,19 @@ export interface BatchApplyRequest {
   count: number;
   repeat?: string;
   all_templates?: boolean;
+  overwrite_drafts?: boolean;
 }
 
 export interface BatchApplyResponse {
   ok?: boolean;
   created?: number;
+  overwritten?: number;
   skipped?: number;
   failed?: number;
   anchors?: string[];
   vertebrae?: string[];
   all_templates?: boolean;
+  overwrite_drafts?: boolean;
   by_vertebra?: Record<string, Record<string, unknown>>;
   frame?: FrameDetail;
 }
@@ -215,12 +218,14 @@ export interface BatchPreviewRequest {
   count: number;
   repeat?: string;
   all_templates?: boolean;
+  overwrite_drafts?: boolean;
 }
 
 export interface BatchPreviewFrame {
   frame: string;
   index: number;
   planned: string[];
+  overwritten?: string[];
   skipped: Array<{ vertebra: string; reason: string }>;
 }
 
@@ -233,9 +238,11 @@ export interface BatchPreviewResponse {
   count_requested: number;
   count_actual: number;
   all_templates: boolean;
+  overwrite_drafts?: boolean;
   vertebrae: string[];
   frames: BatchPreviewFrame[];
   total_planned: number;
+  total_overwritten?: number;
   total_skipped: number;
 }
 

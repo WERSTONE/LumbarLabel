@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CommandPalette, type CommandAction } from './components/CommandPalette';
+import { CommandPalette, type CommandAction } from '../components/CommandPalette';
 import { click, pressKey, render, setInputValue } from './test_utils';
 
 function makeActions(overrides?: Partial<CommandAction>[]): CommandAction[] {

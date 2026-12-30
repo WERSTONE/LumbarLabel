@@ -1581,6 +1581,12 @@ def test_qc_and_export_zip_endpoints(api):
     assert bad_limit.status == 400
 
     def get_export(fmt: str):
+        expected_names = {
+            "csv": "0001_measurements.csv.zip",
+            "labelme": "0001_labelme.zip",
+            "branches": "0001_branches.csv.zip",
+            "all": "0001_all.zip",
+        }
         response = api.client.get(
             "/api/export", {"subject": "0001", "format": fmt}
         )
@@ -1588,7 +1594,7 @@ def test_qc_and_export_zip_endpoints(api):
         assert response.content_type == "application/zip"
         assert (
             response.headers.get("content-disposition")
-            == 'attachment; filename="0001_export.zip"'
+            == f'attachment; filename="{expected_names[fmt]}"'
         )
         archive = zipfile.ZipFile(io.BytesIO(response.body))
         return archive
@@ -2808,3 +2814,262 @@ def test_data_root_switch_persists_and_updates_workspace(api, monkeypatch):
 
     invalid = api.client.post("/api/settings/data_root", {"data_root": ""})
     assert invalid.status == 400
+
+
+def test_repeat_delete_cleans_sidecars_restores_on_undo_and_keeps_prefix_peers(api):
+    base = {"subject": "0001", "series": "低剂量X线序列"}
+    low_image_1 = api.low / "f0001.jpg"
+    low_image_2 = api.low / "f0002.jpg"
+    for frame in ("f0001.jpg", "f0002.jpg"):
+        for _ in range(2):
+            res = api.client.post(
+                "/api/measurements/save",
+                {
+                    **base,
+                    "frame": frame,
+                    "vertebra": "L2",
+                    "transform": {
+                        "cx": 70.0,
+                        "cy": 50.0,
+                        "lam": 0.8,
+                        "phi_deg": 0.0,
+                    },
+                    "review_state": "draft",
+                    "repeat": "R2",
+                },
+            )
+            assert res.status == 200
+    for _ in range(2):
+        assert api.client.post(
+            "/api/measurements/save",
+            {
+                **base,
+                "frame": "f0001.jpg",
+                "vertebra": "L2",
+                "transform": {
+                    "cx": 75.0,
+                    "cy": 55.0,
+                    "lam": 0.8,
+                    "phi_deg": 0.0,
+                },
+                "review_state": "draft",
+                "repeat": "R2_A",
+            },
+        ).status == 200
+
+    store = Session(api.subject).store
+    target_1 = store.repeat_path(low_image_1, "R2")
+    target_2 = store.repeat_path(low_image_2, "R2")
+    peer = store.repeat_path(low_image_1, "R2_A")
+    for path in (target_1, target_2, peer):
+        assert path.exists()
+        assert path.with_name(path.name + ".bak").exists()
+        assert path.with_name(path.name + ".lock").exists()
+
+    deleted = api.client.post(
+        "/api/repeats/delete", {"subject": "0001", "repeat": "R2"}
+    )
+    assert deleted.status == 200, deleted.body
+    assert deleted.json()["deleted"] == 2
+    for path in (target_1, target_2):
+        assert not path.exists()
+        assert not path.with_name(path.name + ".bak").exists()
+        assert not path.with_name(path.name + ".lock").exists()
+    assert peer.exists()
+    assert peer.with_name(peer.name + ".bak").exists()
+    assert peer.with_name(peer.name + ".lock").exists()
+    assert store.list_repeats(low_image_1) == ["R2_A"]
+
+    undo = api.client.post("/api/history/undo", {"subject": "0001"})
+    assert undo.status == 200, undo.body
+    assert undo.json()["action"] == "删除盲标 R2"
+    assert target_1.exists() and target_2.exists()
+    restored = store.load_repeat(low_image_1, "R2", 160, 120)
+    assert set(restored.vertebrae) == {"L2"}
+    assert restored.vertebrae["L2"].centroid[0] == pytest.approx(70.0)
+    listed = api.client.get(
+        "/api/repeats",
+        {**base, "frame": "f0001.jpg"},
+    ).json()
+    assert set(listed["repeat_ids"]) == {"R2", "R2_A"}
+
+
+def test_history_log_entries_include_series_and_frame_context(api):
+    low = "低剂量X线序列"
+    high = "高剂量X线"
+    low_base = {"subject": "0001", "series": low}
+
+    def latest_entry():
+        log = api.client.get("/api/history/log", {"subject": "0001"}).json()
+        assert log["position"] >= 1
+        return log["entries"][log["position"] - 1]
+
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **low_base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "transform": {
+                "cx": 70.0,
+                "cy": 50.0,
+                "lam": 0.8,
+                "phi_deg": 0.0,
+            },
+            "review_state": "draft",
+        },
+    ).status == 200
+    entry = latest_entry()
+    assert (entry["label"], entry["series"], entry["frame"]) == (
+        "保存 L2",
+        low,
+        "f0001.jpg",
+    )
+
+    assert api.client.post(
+        "/api/measurements/confirm",
+        {**low_base, "frame": "f0001.jpg"},
+    ).status == 200
+    entry = latest_entry()
+    assert (entry["label"], entry["series"], entry["frame"]) == (
+        "确认标注",
+        low,
+        "f0001.jpg",
+    )
+
+    assert api.client.post(
+        "/api/measurements/delete",
+        {
+            **low_base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "overwrite_confirmed": True,
+        },
+    ).status == 200
+    entry = latest_entry()
+    assert (entry["label"], entry["series"], entry["frame"]) == (
+        "删除 L2",
+        low,
+        "f0001.jpg",
+    )
+
+    selected = api.client.post(
+        "/api/templates/select",
+        {
+            "subject": "0001",
+            "vertebra": "L3",
+            "template_source": "高剂量X线/R01.jpg",
+            "template_version": 1,
+            "series": high,
+            "frame": "R01.jpg",
+        },
+    )
+    assert selected.status == 200, selected.body
+    entry = latest_entry()
+    assert (entry["label"], entry["series"], entry["frame"]) == (
+        "切换 L3 模板",
+        high,
+        "R01.jpg",
+    )
+
+    assert api.client.post(
+        "/api/missing",
+        {
+            **low_base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "reason": "occluded",
+        },
+    ).status == 200
+    entry = latest_entry()
+    assert (entry["label"], entry["series"], entry["frame"]) == (
+        "标记 L2 缺失",
+        low,
+        "f0001.jpg",
+    )
+
+    assert api.client.post(
+        "/api/measurements/save",
+        {
+            **low_base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "transform": {
+                "cx": 60.0,
+                "cy": 45.0,
+                "lam": 0.8,
+                "phi_deg": 0.0,
+            },
+            "review_state": "draft",
+            "overwrite_confirmed": True,
+        },
+    ).status == 200
+    assert api.client.post(
+        "/api/missing",
+        {
+            **low_base,
+            "frame": "f0001.jpg",
+            "vertebra": "L2",
+            "position": "measured",
+            "direction": "missing",
+            "reason": "occluded",
+        },
+    ).status == 200
+    entry = latest_entry()
+    assert (entry["label"], entry["series"], entry["frame"]) == (
+        "设置 L2 可见性",
+        low,
+        "f0001.jpg",
+    )
+    assert api.client.post(
+        "/api/missing/clear",
+        {**low_base, "frame": "f0001.jpg", "vertebra": "L2"},
+    ).status == 200
+    entry = latest_entry()
+    assert (entry["label"], entry["series"], entry["frame"]) == (
+        "清除 L2 缺失",
+        low,
+        "f0001.jpg",
+    )
+
+    batch = api.client.post(
+        "/api/measurements/batch_apply",
+        {**low_base, "frame": "f0001.jpg", "vertebra": "L2", "count": 1},
+    )
+    assert batch.status == 200, batch.body
+    entry = latest_entry()
+    assert (entry["label"], entry["series"], entry["frame"]) == (
+        "批量应用 L2",
+        low,
+        "f0001.jpg",
+    )
+
+    carried = api.client.post(
+        "/api/measurements/carry",
+        {**low_base, "frame": "f0003.jpg"},
+    )
+    assert carried.status == 200, carried.body
+    entry = latest_entry()
+    assert (entry["label"], entry["series"], entry["frame"]) == (
+        "沿用上一帧",
+        low,
+        "f0003.jpg",
+    )
+
+    branch = api.client.post(
+        "/api/branches",
+        {
+            **low_base,
+            "action": "flexion",
+            "phase": "outbound",
+            "start": "f0001",
+            "end": "f0002",
+        },
+    )
+    assert branch.status == 200, branch.body
+    entry = latest_entry()
+    assert (entry["label"], entry["series"], entry["frame"]) == (
+        "新建动作分支",
+        low,
+        None,
+    )

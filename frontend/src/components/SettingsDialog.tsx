@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { fetchHealth, errorMessage } from '../api/client';
+import { errorMessage, fetchHealth, fetchMcpConfig } from '../api/client';
 import { pickDataDirectory } from '../dataDirectory';
 import type {
   AgentCapabilityTestResult,
@@ -8,6 +8,8 @@ import type {
   AgentTestResult,
 } from '../api/types';
 import { useDataRootScan } from '../hooks/useDataRootScan';
+import { formatMcpCommand } from '../lib/mcpConfig';
+import { ConfirmDialog } from './ConfirmDialog';
 import { DataRootScanStatus } from './DataRootScanStatus';
 import { Dropdown } from './Dropdown';
 import { Icon } from './Icons';
@@ -85,6 +87,38 @@ function detectPreset(baseUrl: string): ProviderPreset {
   return 'custom';
 }
 
+function validateMaxSteps(value: string): string | null {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return '最大步骤需为 2–40 的整数';
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < 2 || parsed > 40) {
+    return '最大步骤需为 2–40 的整数';
+  }
+  return null;
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+    const input = document.createElement('textarea');
+    input.value = text;
+    input.style.position = 'fixed';
+    input.style.opacity = '0';
+    document.body.appendChild(input);
+    input.select();
+    const ok = document.execCommand?.('copy') ?? false;
+    input.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+const MCP_FALLBACK_COMMAND = 'python -m lumbarlabel.mcp_server';
+
 export function SettingsDialog({
   dataRoot: dataRootProp,
   onChangeDataRoot,
@@ -98,16 +132,19 @@ export function SettingsDialog({
   onTestCapabilities,
   onOpenMcpConfig,
 }: SettingsDialogProps) {
-  const [initialized, setInitialized] = useState(false);
-  const [enabled, setEnabled] = useState(false);
-  const [preset, setPreset] = useState<ProviderPreset>('custom');
-  const [baseUrl, setBaseUrl] = useState('');
-  const [model, setModel] = useState('');
+  const initialStatePreset = detectPreset(config?.base_url ?? '');
+  const [initialized, setInitialized] = useState(() => Boolean(config));
+  const [enabled, setEnabled] = useState(() => config?.enabled ?? false);
+  const [preset, setPreset] = useState<ProviderPreset>(() => initialStatePreset);
+  const [baseUrl, setBaseUrl] = useState(() => config?.base_url ?? '');
+  const [model, setModel] = useState(() => config?.model ?? '');
   const [apiKey, setApiKey] = useState('');
   const [clearKey, setClearKey] = useState(false);
   const [confirmClearKey, setConfirmClearKey] = useState(false);
   const [keyNotice, setKeyNotice] = useState<string | null>(null);
-  const [maxSteps, setMaxSteps] = useState('12');
+  const [maxSteps, setMaxSteps] = useState(() =>
+    config ? String(config.max_steps) : '12',
+  );
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testingCapabilities, setTestingCapabilities] = useState(false);
@@ -118,10 +155,21 @@ export function SettingsDialog({
   const [dataRootError, setDataRootError] = useState(false);
   const [dataRootProblem, setDataRootProblem] = useState<string | null>(null);
   const [dataRootChangeError, setDataRootChangeError] = useState<string | null>(null);
+  const [dataRootSuccess, setDataRootSuccess] = useState<string | null>(null);
   const [changingRoot, setChangingRoot] = useState(false);
   const [copiedRoot, setCopiedRoot] = useState(false);
   const [copiedMcp, setCopiedMcp] = useState(false);
-  const customValuesRef = useRef<{ baseUrl: string; model: string } | null>(null);
+  const [mcpCommand, setMcpCommand] = useState('');
+  const [mcpLoading, setMcpLoading] = useState(true);
+  const [mcpFailed, setMcpFailed] = useState(false);
+  const baseUrlInputRef = useRef<HTMLInputElement>(null);
+  const clearButtonRef = useRef<HTMLButtonElement>(null);
+  const initialFocusRef = useRef(false);
+  const customValuesRef = useRef<{ baseUrl: string; model: string } | null>(
+    config && initialStatePreset === 'custom'
+      ? { baseUrl: config.base_url, model: config.model }
+      : null,
+  );
   const { scanState, retryScan } = useDataRootScan(
     dataRootError ? undefined : dataRootProp ?? dataRoot,
   );
@@ -134,15 +182,58 @@ export function SettingsDialog({
       setBaseUrl(config.base_url);
       setModel(config.model);
       setMaxSteps(String(config.max_steps));
-      if (detected === 'custom') {
-        customValuesRef.current = {
-          baseUrl: config.base_url,
-          model: config.model,
-        };
-      }
+      customValuesRef.current =
+        detected === 'custom'
+          ? {
+              baseUrl: config.base_url,
+              model: config.model,
+            }
+          : null;
       setInitialized(true);
     }
   }, [config, initialized]);
+
+  useEffect(() => {
+    if (!initialized || initialFocusRef.current) return;
+    initialFocusRef.current = true;
+    const frame = window.requestAnimationFrame(() => {
+      const input = baseUrlInputRef.current;
+      if (input && !input.disabled) input.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [initialized]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setMcpLoading(true);
+    setMcpFailed(false);
+    void fetchMcpConfig('claude')
+      .then((response) => {
+        if (cancelled) return;
+        const command =
+          response && typeof response.command === 'string'
+            ? formatMcpCommand(response.command, response.args ?? [])
+            : '';
+        if (!command) {
+          setMcpCommand('');
+          setMcpFailed(true);
+          return;
+        }
+        setMcpCommand(command);
+        setMcpFailed(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setMcpCommand('');
+        setMcpFailed(true);
+      })
+      .finally(() => {
+        if (!cancelled) setMcpLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     setTestState(null);
@@ -188,7 +279,7 @@ export function SettingsDialog({
           : '已保存，留空保持不变'
         : '可选（本地服务可留空）';
 
-  const changeBaseUrl = (nextBase: string, syncCustom = true) => {
+  const changeBaseUrl = (nextBase: string) => {
     const previous = normalizeBase(baseUrl);
     const next = normalizeBase(nextBase);
     setBaseUrl(nextBase);
@@ -204,14 +295,28 @@ export function SettingsDialog({
         setKeyNotice(null);
       }
     }
-    if (syncCustom && preset === 'custom') {
-      customValuesRef.current = { baseUrl: nextBase, model };
-    }
   };
+
+  const handleBaseUrlInput = (value: string) => {
+    setPreset('custom');
+    customValuesRef.current = { baseUrl: value, model };
+    changeBaseUrl(value);
+  };
+
+  const handleModelInput = (value: string) => {
+    setPreset('custom');
+    setModel(value);
+    customValuesRef.current = { baseUrl, model: value };
+  };
+
+  const baseUrlError = enabled && baseUrl.trim() === '' ? '请填写 Base URL' : null;
+  const modelError = enabled && model.trim() === '' ? '请填写模型名称' : null;
+  const maxStepsError = validateMaxSteps(maxSteps);
+  const validationError = baseUrlError ?? modelError ?? maxStepsError;
 
   const handleSave = async (event: FormEvent) => {
     event.preventDefault();
-    if (saving || testBusy) return;
+    if (saving || testBusy || validationError) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -219,7 +324,7 @@ export function SettingsDialog({
         enabled,
         base_url: baseUrl.trim(),
         model: model.trim(),
-        max_steps: Number(maxSteps) || 12,
+        max_steps: Number(maxSteps.trim()),
       };
       if (!envKey) {
         if (clearKey) update.clear_api_key = true;
@@ -239,12 +344,14 @@ export function SettingsDialog({
     setPreset(next);
     if (next !== 'custom') {
       const item = PROVIDER_PRESETS[next];
-      changeBaseUrl(item.baseUrl, false);
+      changeBaseUrl(item.baseUrl);
       setModel(item.model);
     } else if (customValuesRef.current) {
       const custom = customValuesRef.current;
-      changeBaseUrl(custom.baseUrl, true);
+      changeBaseUrl(custom.baseUrl);
       setModel(custom.model);
+    } else {
+      customValuesRef.current = { baseUrl, model };
     }
   };
 
@@ -299,46 +406,70 @@ export function SettingsDialog({
 
   const handleCopyRoot = async () => {
     if (!dataRoot) return;
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(dataRoot);
-      } else {
-        const input = document.createElement('textarea');
-        input.value = dataRoot;
-        input.style.position = 'fixed';
-        input.style.opacity = '0';
-        document.body.appendChild(input);
-        input.select();
-        document.execCommand('copy');
-        input.remove();
-      }
-      setCopiedRoot(true);
-      window.setTimeout(() => setCopiedRoot(false), 1600);
-    } catch {
-      setCopiedRoot(false);
-    }
+    const ok = await copyText(dataRoot);
+    setCopiedRoot(ok);
+    if (ok) window.setTimeout(() => setCopiedRoot(false), 1600);
   };
 
+  const mcpDisplayCommand = mcpCommand || MCP_FALLBACK_COMMAND;
+
   const handleCopyMcp = async () => {
-    try {
-      const command = 'python -m lumbarlabel.mcp_server';
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(command);
-      } else {
-        const input = document.createElement('textarea');
-        input.value = command;
-        input.style.position = 'fixed';
-        input.style.opacity = '0';
-        document.body.appendChild(input);
-        input.select();
-        document.execCommand('copy');
-        input.remove();
-      }
-      setCopiedMcp(true);
-      window.setTimeout(() => setCopiedMcp(false), 1600);
-    } catch {
-      setCopiedMcp(false);
+    if (mcpLoading) return;
+    const ok = await copyText(mcpDisplayCommand);
+    setCopiedMcp(ok);
+    if (ok) window.setTimeout(() => setCopiedMcp(false), 1600);
+  };
+
+  const isDirty = (() => {
+    if (!config) {
+      return (
+        enabled ||
+        baseUrl.trim() !== '' ||
+        model.trim() !== '' ||
+        maxSteps.trim() !== '12' ||
+        clearKey ||
+        apiKey.trim() !== ''
+      );
     }
+    return (
+      enabled !== config.enabled ||
+      normalizeBase(baseUrl) !== normalizeBase(config.base_url) ||
+      model.trim() !== (config.model ?? '').trim() ||
+      maxSteps.trim() !== String(config.max_steps) ||
+      clearKey ||
+      apiKey.trim() !== ''
+    );
+  })();
+
+  const focusClearButton = () => {
+    window.requestAnimationFrame(() => {
+      const button = clearButtonRef.current;
+      if (button && !button.disabled) button.focus();
+    });
+  };
+
+  const cancelClearKey = () => {
+    setConfirmClearKey(false);
+    focusClearButton();
+  };
+
+  const confirmClearApiKey = () => {
+    setApiKey('');
+    setClearKey(true);
+    setConfirmClearKey(false);
+    setTestState(null);
+    setKeyNotice('保存后将清除已保存的 API Key。');
+    focusClearButton();
+  };
+
+  const toggleClearKey = () => {
+    if (clearKey) {
+      setClearKey(false);
+      setKeyNotice(null);
+      return;
+    }
+    clearButtonRef.current?.focus();
+    setConfirmClearKey(true);
   };
 
   const handleChangeRoot = async () => {
@@ -349,10 +480,22 @@ export function SettingsDialog({
       setDataRootChangeError('当前已是该数据目录');
       return;
     }
+    const hadUnsavedAiChanges = isDirty;
     setChangingRoot(true);
     setDataRootChangeError(null);
+    setDataRootSuccess(null);
     try {
       await onChangeDataRoot(selected);
+      setDataRoot(selected);
+      setDataRootError(false);
+      setDataRootProblem(null);
+      if (!hadUnsavedAiChanges) {
+        onClose();
+        return;
+      }
+      setDataRootSuccess(
+        `已切换到新数据目录：${selected}。当前有未保存的 AI 设置，已保留在表单中。`,
+      );
     } catch (error) {
       setDataRootChangeError(errorMessage(error));
     } finally {
@@ -360,16 +503,31 @@ export function SettingsDialog({
     }
   };
 
-  const canSave =
-    initialized &&
-    !saving &&
-    !changingRoot &&
-    !testBusy &&
-    (!enabled || (baseUrl.trim() !== '' && model.trim() !== ''));
+  const canSave = initialized && !saving && !changingRoot && !testBusy && !validationError;
+  let saveDisabledReason: string | null = null;
+  if (!initialized) {
+    saveDisabledReason = configLoading ? '正在载入配置…' : '配置尚未加载，暂时无法保存';
+  } else if (saving) {
+    saveDisabledReason = '正在保存…';
+  } else if (changingRoot) {
+    saveDisabledReason = '正在切换数据目录…';
+  } else if (testBusy) {
+    saveDisabledReason = '连接测试进行中，请稍候…';
+  } else if (validationError) {
+    saveDisabledReason = validationError;
+  }
 
   return (
-    <Modal title="设置" onClose={onClose} width={520} closeDisabled={saving}>
-      <form className="settings-form" onSubmit={handleSave}>
+    <>
+      <Modal
+        title="设置"
+        onClose={onClose}
+        width={520}
+        className="settings-modal"
+        closeDisabled={saving}
+      >
+        <form className="settings-form" onSubmit={handleSave} noValidate>
+          <div className="settings-scroll">
         <section className="settings-section" aria-label="AI 助手设置">
           <div className="settings-section-head">
             <span className="settings-title">AI 助手</span>
@@ -425,6 +583,7 @@ export function SettingsDialog({
                   Base URL
                 </label>
                 <input
+                  ref={baseUrlInputRef}
                   id="settings-base-url"
                   className="text-input"
                   type="url"
@@ -433,8 +592,14 @@ export function SettingsDialog({
                   placeholder="https://api.openai.com/v1"
                   disabled={saving || testBusy}
                   data-autofocus
-                  onChange={(event) => changeBaseUrl(event.target.value)}
+                  aria-invalid={baseUrlError ? true : undefined}
+                  onChange={(event) => handleBaseUrlInput(event.target.value)}
                 />
+                {baseUrlError ? (
+                  <span className="settings-field-error" role="alert">
+                    {baseUrlError}
+                  </span>
+                ) : null}
                 {baseChanged ? (
                   <span className="settings-key-notice">
                     Base URL 已相对已保存配置变更；旧 API Key 不会发送到新服务地址。
@@ -455,16 +620,14 @@ export function SettingsDialog({
                     spellCheck={false}
                     placeholder="支持图像输入的模型"
                     disabled={saving || testBusy}
-                    onChange={(event) => {
-                      setModel(event.target.value);
-                      if (preset === 'custom') {
-                        customValuesRef.current = {
-                          baseUrl,
-                          model: event.target.value,
-                        };
-                      }
-                    }}
+                    aria-invalid={modelError ? true : undefined}
+                    onChange={(event) => handleModelInput(event.target.value)}
                   />
+                  {modelError ? (
+                    <span className="settings-field-error" role="alert">
+                      {modelError}
+                    </span>
+                  ) : null}
                 </div>
                 <div className="field settings-steps-field">
                   <label className="field-label" htmlFor="settings-max-steps">
@@ -477,10 +640,22 @@ export function SettingsDialog({
                     min={2}
                     max={40}
                     step={1}
+                    inputMode="numeric"
                     value={maxSteps}
                     disabled={saving || testBusy}
+                    aria-invalid={maxStepsError ? true : undefined}
+                    aria-describedby={maxStepsError ? 'settings-max-steps-error' : undefined}
                     onChange={(event) => setMaxSteps(event.target.value)}
                   />
+                  {maxStepsError ? (
+                    <span
+                      id="settings-max-steps-error"
+                      className="settings-field-error"
+                      role="alert"
+                    >
+                      {maxStepsError}
+                    </span>
+                  ) : null}
                 </div>
               </div>
 
@@ -489,44 +664,18 @@ export function SettingsDialog({
                   <label className="field-label" htmlFor="settings-api-key">
                     API Key
                   </label>
-                  {fileKey && !clearKey && !confirmClearKey ? (
+                  {fileKey ? (
                     <button
+                      ref={clearButtonRef}
                       type="button"
                       className="link-btn settings-clear-key"
                       disabled={saving || testBusy}
-                      onClick={() => setConfirmClearKey(true)}
+                      onClick={toggleClearKey}
                     >
-                      清除
+                      {clearKey ? '撤销清除' : '清除'}
                     </button>
                   ) : null}
                 </div>
-                {confirmClearKey ? (
-                  <div className="settings-clear-confirm" role="alertdialog" aria-label="确认清除 API Key">
-                    <span>清除已保存的 API Key？</span>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-danger"
-                      disabled={saving || testBusy}
-                      onClick={() => {
-                        setApiKey('');
-                        setClearKey(true);
-                        setConfirmClearKey(false);
-                        setTestState(null);
-                        setKeyNotice('保存后将清除已保存的 API Key。');
-                      }}
-                    >
-                      确认清除
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs"
-                      disabled={saving || testBusy}
-                      onClick={() => setConfirmClearKey(false)}
-                    >
-                      取消
-                    </button>
-                  </div>
-                ) : null}
                 {keyNotice ? (
                   <span className="settings-key-notice" role="status">
                     {keyNotice}
@@ -583,7 +732,7 @@ export function SettingsDialog({
                     {testState.text}
                   </span>
                 ) : null}
-                {testBusy ? <span className="muted-inline">测试中…可关闭窗口取消查看</span> : null}
+                {testBusy ? <span className="muted-inline">测试中…可关闭窗口后重试</span> : null}
               </div>
             </>
           )}
@@ -639,6 +788,14 @@ export function SettingsDialog({
               {dataRootChangeError}
             </span>
           ) : null}
+          {dataRootSuccess ? (
+            <div className="settings-data-success" role="status">
+              <span>{dataRootSuccess}</span>
+              <button type="button" className="btn btn-xs" onClick={onClose}>
+                关闭设置并查看目录
+              </button>
+            </div>
+          ) : null}
           <div className="dialog-hint">
             更改数据目录立即生效并自动记住；当前未保存的 AI 设置不会丢失。
           </div>
@@ -666,36 +823,62 @@ export function SettingsDialog({
           <div className="settings-data-row">
             <span className="field-label">stdio 命令</span>
             <code tabIndex={0} aria-label="MCP 启动命令">
-              python -m lumbarlabel.mcp_server
+              {mcpLoading ? '正在读取 MCP 命令…' : mcpDisplayCommand}
             </code>
             <button
               type="button"
               className="btn btn-xs settings-copy-btn"
+              disabled={mcpLoading}
               onClick={() => void handleCopyMcp()}
             >
               {copiedMcp ? '已复制' : '复制'}
             </button>
           </div>
+          {mcpFailed ? (
+            <span className="settings-mcp-fallback-label" role="status">
+              示例命令（仅源码根目录可用）
+            </span>
+          ) : null}
           <div className="dialog-hint">
-            MCP 面向外部客户端（Claude Desktop / Cursor / VS Code 等），共 21 个工具；可复制配置片段使用，详见配置向导或 docs/mcp.md。
+            MCP 面向外部客户端（Claude Desktop / Cursor / VS Code 等），共 21 个工具；可复制配置片段使用，完整配置与客户端示例请使用配置向导。
           </div>
         </section>
-
-        {saveError ? (
-          <div className="dialog-error" role="alert">
-            {saveError}
           </div>
-        ) : null}
 
-        <div className="modal-actions settings-actions">
-          <button type="button" className="btn" disabled={saving} onClick={onClose}>
-            取消
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={!canSave}>
-            {saving ? '保存中…' : '保存'}
-          </button>
-        </div>
-      </form>
-    </Modal>
+          {saveError ? (
+            <div className="dialog-error" role="alert">
+              {saveError}
+            </div>
+          ) : null}
+
+          <div className="settings-footer">
+            {saveDisabledReason ? (
+              <div className="settings-save-reason" role="status">
+                {saveDisabledReason}
+              </div>
+            ) : null}
+            <div className="modal-actions settings-actions">
+              <button type="button" className="btn" disabled={saving} onClick={onClose}>
+                取消
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={!canSave}>
+                {saving ? '保存中…' : '保存'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </Modal>
+      {confirmClearKey ? (
+        <ConfirmDialog
+          title="清除 API Key"
+          message="清除已保存的 API Key？保存后将清除已保存的 Key；取消不会影响当前未保存的其他设置。"
+          confirmLabel="确认清除"
+          cancelLabel="取消"
+          danger
+          onConfirm={confirmClearApiKey}
+          onCancel={cancelClearKey}
+        />
+      ) : null}
+    </>
   );
 }

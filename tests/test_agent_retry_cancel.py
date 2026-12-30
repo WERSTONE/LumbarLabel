@@ -1,9 +1,11 @@
 """Tests for agent retry flow and real provider cancellation."""
 from __future__ import annotations
 
+import http.client
 import json
 from pathlib import Path
 import select
+import socket
 import threading
 import time
 from types import SimpleNamespace
@@ -417,3 +419,56 @@ def test_provider_cancel_interrupts_blocked_request_and_closes_connection():
         server.shutdown()
         server.server_close()
         server_thread.join(timeout=5)
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_fragment"),
+    [
+        (ConnectionRefusedError(10061, "refused"), "拒绝连接"),
+        (OSError(111, "Connection refused"), "拒绝连接"),
+        (TimeoutError("timed out"), "超时"),
+        (socket.timeout("timed out"), "超时"),
+        (socket.gaierror(-2, "Name or service not known"), "无法解析地址"),
+        (OSError(13, "Permission denied [WinError 5]"), "无法连接到"),
+        (http.client.HTTPException("bad status sk-secret"), "无法连接到"),
+    ],
+)
+def test_provider_connection_errors_are_localized(
+    monkeypatch: pytest.MonkeyPatch, error: BaseException, expected_fragment: str
+):
+    from lumbarlabel.core.agent import provider as provider_module
+
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(provider_module, "_request_raw", fail)
+    url = "http://127.0.0.1:8765/v1/chat/completions"
+    with pytest.raises(ProviderError) as caught:
+        provider_module._http_json(url, payload={}, api_key="sk-secret")
+    text = str(caught.value)
+    assert text.startswith("无法连接模型服务")
+    assert "127.0.0.1:8765" in text
+    assert expected_fragment in text
+    assert "[Errno" not in text
+    assert "[WinError" not in text
+    assert "sk-secret" not in text
+
+
+def test_provider_connection_error_preserves_cancel_semantics(monkeypatch):
+    from lumbarlabel.core.agent import provider as provider_module
+
+    cancel_event = threading.Event()
+    cancel_event.set()
+
+    def fail(*args, **kwargs):
+        raise OSError(111, "Connection refused")
+
+    monkeypatch.setattr(provider_module, "_request_raw", fail)
+    with pytest.raises(ProviderError) as caught:
+        provider_module._http_json(
+            "http://127.0.0.1:8765/v1/chat/completions",
+            payload={},
+            api_key="sk-secret",
+            cancel_event=cancel_event,
+        )
+    assert str(caught.value) == "已取消"

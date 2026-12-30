@@ -26,10 +26,10 @@ export type DialogState =
   | { type: 'settings' }
   | { type: 'command' }
   | { type: 'backup' }
-  | { type: 'templateImport' }
+  | { type: 'templateImport'; initialMode?: 'subjects' | 'library' }
   | { type: 'curves' }
   | { type: 'history' }
-  | { type: 'mcpConfig' }
+  | { type: 'mcpConfig'; returnTo?: 'settings' }
   | null;
 
 export function frameDraftEntries(

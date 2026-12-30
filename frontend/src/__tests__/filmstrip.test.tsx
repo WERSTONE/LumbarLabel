@@ -1,7 +1,7 @@
 import { act, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { FrameInfo } from './api/types';
-import { Filmstrip } from './components/Filmstrip';
+import type { FrameInfo } from '../api/types';
+import { Filmstrip } from '../components/Filmstrip';
 import { flush, render } from './test_utils';
 
 const STEP = 74;

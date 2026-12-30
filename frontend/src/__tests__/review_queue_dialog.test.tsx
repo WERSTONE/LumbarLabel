@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initializeApiConfig } from './api/client';
-import { ReviewQueueDialog } from './components/ReviewQueueDialog';
-import type { ReviewQueueItem, ReviewQueueResponse } from './api/types';
+import { initializeApiConfig } from '../api/client';
+import { ReviewQueueDialog } from '../components/ReviewQueueDialog';
+import type { ReviewQueueItem, ReviewQueueResponse } from '../api/types';
 import {
   click,
   findButton,
@@ -444,7 +444,16 @@ describe('ReviewQueueDialog batch and keyboard workflows', () => {
       'button[aria-label="按对象筛选待复核草稿"]',
     );
     trigger?.focus();
+    click(trigger);
+    expect(trigger?.getAttribute('aria-expanded')).toBe('true');
     pressKey('j', trigger ?? document.body);
+    expect(document.querySelector('tr.is-active')?.textContent).toContain('f1.jpg');
+    click(trigger);
+    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+    trigger?.focus();
+    pressKey('j', trigger ?? document.body);
+    expect(document.querySelector('tr.is-active')?.textContent).toContain('f2.jpg');
+    pressKey('k', trigger ?? document.body);
     expect(document.querySelector('tr.is-active')?.textContent).toContain('f1.jpg');
 
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();

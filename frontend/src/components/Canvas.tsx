@@ -907,6 +907,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     if (hit) onEdit(hit);
   };
 
+  const retryLoad = () => {
+    setImageError(null);
+    setLoadNonce((value) => value + 1);
+    onRetryContext();
+  };
+
   const cursorStyle = useMemo(() => {
     if (dragKind === 'pan') return 'grabbing';
     if (spaceDown) return 'grab';
@@ -1002,7 +1008,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => setLoadNonce((value) => value + 1)}
+                onClick={retryLoad}
               >
                 重试
               </button>
@@ -1018,7 +1024,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
             <h2 className="empty-title">当前帧载入失败</h2>
             <p className="empty-message">{contextError}</p>
             <div className="empty-actions">
-              <button type="button" className="btn btn-primary" onClick={onRetryContext}>
+              <button type="button" className="btn btn-primary" onClick={retryLoad}>
                 <Icon name="refresh" size={14} /> 重试
               </button>
             </div>

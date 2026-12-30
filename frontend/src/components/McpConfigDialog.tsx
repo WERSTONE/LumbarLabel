@@ -95,6 +95,7 @@ export function McpConfigDialog({ onClose }: McpConfigDialogProps) {
       width={620}
       className="mcp-config-modal"
     >
+      <div className="mcp-config-scroll">
       <div
         className="mcp-client-switch"
         role="group"
@@ -249,8 +250,9 @@ export function McpConfigDialog({ onClose }: McpConfigDialogProps) {
           </div>
         </div>
       ) : null}
+      </div>
 
-      <div className="modal-actions">
+      <div className="modal-actions mcp-config-actions">
         <span className="modal-actions-spacer" />
         <button type="button" className="btn" onClick={onClose}>
           关闭
