@@ -26,3 +26,4 @@ ndarray.workspace = true
 image.workspace = true
 imageproc.workspace = true
 ab_glyph.workspace = true
+rustfft.workspace = true

@@ -1268,7 +1268,6 @@ mod tests {
     use crate::common::parse_query;
     use lumbarlabel_core::app_settings::config_dir;
     use lumbarlabel_core::models::MissingRecord;
-    use std::sync::Mutex;
 
     
 

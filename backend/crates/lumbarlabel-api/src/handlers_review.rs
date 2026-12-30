@@ -1205,7 +1205,6 @@ mod tests {
     use lumbarlabel_core::models::{Measurement, MissingRecord, Transform};
     use lumbarlabel_core::series::Branch;
     use std::io::Read;
-    use std::sync::Mutex;
 
     
 

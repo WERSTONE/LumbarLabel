@@ -19,8 +19,7 @@ pub struct LoadedFrame {
 }
 
 pub fn round_to(value: f64, digits: i32) -> f64 {
-    let factor = 10f64.powi(digits);
-    (value * factor).round() / factor
+    lumbarlabel_core::json_util::round_n(value, digits.max(0) as usize)
 }
 
 pub fn template_summary_payload(template: &Template, active: bool) -> Value {

@@ -7,6 +7,7 @@ use std::f64::consts::PI;
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ab_glyph::{FontArc, FontVec, PxScale};
@@ -16,6 +17,8 @@ use image::{
 use imageproc::drawing::{draw_polygon_mut, draw_text_mut, text_size, Canvas};
 use imageproc::point::Point as ImgPoint;
 use ndarray::Array2;
+use rustfft::num_complex::Complex64;
+use rustfft::{Fft, FftPlanner};
 use serde_json::{json, Value};
 
 use crate::geometry;
@@ -342,109 +345,197 @@ fn integer_shift(image: &Array2<f32>, dx: i32, dy: i32) -> Array2<f32> {
     out
 }
 
-#[derive(Clone, Copy, Default)]
-struct C64 {
-    re: f64,
-    im: f64,
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TemporalCacheKey {
+    files: Vec<(PathBuf, u128, u64)>,
+    target: usize,
+    window: usize,
 }
 
-impl C64 {
-    fn new(re: f64, im: f64) -> Self {
-        Self { re, im }
+struct TemporalCache {
+    entries: Vec<(TemporalCacheKey, Array2<f32>)>,
+}
+
+static TEMPORAL_CACHE: OnceLock<Mutex<TemporalCache>> = OnceLock::new();
+const TEMPORAL_CACHE_LIMIT: usize = 8;
+
+fn temporal_cache() -> &'static Mutex<TemporalCache> {
+    TEMPORAL_CACHE.get_or_init(|| {
+        Mutex::new(TemporalCache {
+            entries: Vec::new(),
+        })
+    })
+}
+
+fn temporal_cache_get(key: &TemporalCacheKey) -> Option<Array2<f32>> {
+    let mut cache = temporal_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let position = cache
+        .entries
+        .iter()
+        .position(|(entry_key, _)| entry_key == key)?;
+    let entry = cache.entries.remove(position);
+    let value = entry.1.clone();
+    cache.entries.push(entry);
+    Some(value)
+}
+
+fn temporal_cache_put(key: TemporalCacheKey, value: Array2<f32>) {
+    let mut cache = temporal_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(position) = cache
+        .entries
+        .iter()
+        .position(|(entry_key, _)| entry_key == &key)
+    {
+        cache.entries.remove(position);
     }
-    fn add(self, o: C64) -> C64 {
-        C64::new(self.re + o.re, self.im + o.im)
-    }
-    fn sub(self, o: C64) -> C64 {
-        C64::new(self.re - o.re, self.im - o.im)
-    }
-    fn mul(self, o: C64) -> C64 {
-        C64::new(
-            self.re * o.re - self.im * o.im,
-            self.re * o.im + self.im * o.re,
-        )
-    }
-    fn conj(self) -> C64 {
-        C64::new(self.re, -self.im)
-    }
-    fn abs(self) -> f64 {
-        (self.re * self.re + self.im * self.im).sqrt()
-    }
-    fn scale(self, s: f64) -> C64 {
-        C64::new(self.re * s, self.im * s)
+    cache.entries.push((key, value));
+    while cache.entries.len() > TEMPORAL_CACHE_LIMIT {
+        cache.entries.remove(0);
     }
 }
 
-fn next_pow2(n: usize) -> usize {
-    if n <= 1 {
-        return 1;
+#[cfg(test)]
+fn clear_temporal_cache() {
+    if let Some(cache) = TEMPORAL_CACHE.get() {
+        if let Ok(mut cache) = cache.lock() {
+            cache.entries.clear();
+        }
     }
-    let mut p = 1usize;
-    while p < n {
-        p <<= 1;
-    }
-    p
 }
 
-fn fft1d(a: &mut [C64], inverse: bool) {
-    let n = a.len();
-    if n <= 1 {
-        return;
+/// 2D complex FFT plans for one image size using rustfft. Reused across all
+/// frames in a temporal-average call; arbitrary sizes are supported natively
+/// (no power-of-two padding).
+struct Fft2Plans {
+    h: usize,
+    w: usize,
+    row_fwd: Arc<dyn Fft<f64>>,
+    row_inv: Arc<dyn Fft<f64>>,
+    col_fwd: Arc<dyn Fft<f64>>,
+    col_inv: Arc<dyn Fft<f64>>,
+    row_scratch: Vec<Complex64>,
+    col_scratch: Vec<Complex64>,
+    column: Vec<Complex64>,
+}
+
+impl Fft2Plans {
+    fn new(h: usize, w: usize) -> Self {
+        let mut planner = FftPlanner::<f64>::new();
+        let row_fwd = planner.plan_fft_forward(w);
+        let row_inv = planner.plan_fft_inverse(w);
+        let col_fwd = planner.plan_fft_forward(h);
+        let col_inv = planner.plan_fft_inverse(h);
+        let row_scratch_len = row_fwd
+            .get_inplace_scratch_len()
+            .max(row_inv.get_inplace_scratch_len());
+        let col_scratch_len = col_fwd
+            .get_inplace_scratch_len()
+            .max(col_inv.get_inplace_scratch_len());
+        Self {
+            h,
+            w,
+            row_fwd,
+            row_inv,
+            col_fwd,
+            col_inv,
+            row_scratch: vec![Complex64::new(0.0, 0.0); row_scratch_len],
+            col_scratch: vec![Complex64::new(0.0, 0.0); col_scratch_len],
+            column: vec![Complex64::new(0.0, 0.0); h],
+        }
     }
-    let bits = n.trailing_zeros();
-    for i in 0..n {
-        let mut j = 0usize;
-        for b in 0..bits {
-            if (i >> b) & 1 != 0 {
-                j |= 1 << (bits - 1 - b);
+
+    fn transform(&mut self, data: &mut [Complex64], inverse: bool) {
+        debug_assert_eq!(data.len(), self.h * self.w);
+        let row_plan = if inverse {
+            Arc::clone(&self.row_inv)
+        } else {
+            Arc::clone(&self.row_fwd)
+        };
+        for y in 0..self.h {
+            let row = &mut data[y * self.w..(y + 1) * self.w];
+            row_plan.process_with_scratch(row, &mut self.row_scratch);
+        }
+        let col_plan = if inverse {
+            Arc::clone(&self.col_inv)
+        } else {
+            Arc::clone(&self.col_fwd)
+        };
+        for x in 0..self.w {
+            for y in 0..self.h {
+                self.column[y] = data[y * self.w + x];
+            }
+            col_plan.process_with_scratch(&mut self.column, &mut self.col_scratch);
+            for y in 0..self.h {
+                data[y * self.w + x] = self.column[y];
             }
         }
-        if i < j {
-            a.swap(i, j);
-        }
     }
-    let mut len = 2usize;
-    while len <= n {
-        let ang = 2.0 * PI / len as f64 * if inverse { 1.0 } else { -1.0 };
-        let wlen = C64::new(ang.cos(), ang.sin());
-        let half = len / 2;
-        let mut i = 0usize;
-        while i < n {
-            let mut w = C64::new(1.0, 0.0);
-            for j in 0..half {
-                let u = a[i + j];
-                let v = a[i + j + half].mul(w);
-                a[i + j] = u.add(v);
-                a[i + j + half] = u.sub(v);
-                w = w.mul(wlen);
+
+    fn forward_spectrum(
+        &mut self,
+        image: &Array2<f32>,
+        han_y: &[f64],
+        han_x: &[f64],
+        out: &mut Vec<Complex64>,
+    ) {
+        let n = (self.h * self.w) as f64;
+        let mean: f64 = image.iter().map(|&v| v as f64).sum::<f64>() / n;
+        out.clear();
+        out.resize(self.h * self.w, Complex64::new(0.0, 0.0));
+        for y in 0..self.h {
+            let wy = han_y[y];
+            for x in 0..self.w {
+                let win = wy * han_x[x];
+                let value = (image[[y, x]] as f64 - mean) * win;
+                out[y * self.w + x] = Complex64::new(value, 0.0);
             }
-            i += len;
         }
-        len <<= 1;
-    }
-    if inverse {
-        let inv_n = 1.0 / n as f64;
-        for v in a.iter_mut() {
-            *v = v.scale(inv_n);
-        }
+        self.transform(out, false);
     }
 }
 
-fn fft2d(data: &mut Vec<C64>, ph: usize, pw: usize, inverse: bool) {
-    for y in 0..ph {
-        let row = &mut data[y * pw..(y + 1) * pw];
-        fft1d(row, inverse);
+fn phase_shift_from_spectrum(
+    ref_spec: &[Complex64],
+    moving_spec: &[Complex64],
+    corr: &mut Vec<Complex64>,
+    plans: &mut Fft2Plans,
+) -> (i32, i32) {
+    let h = plans.h;
+    let w = plans.w;
+    corr.resize(h * w, Complex64::new(0.0, 0.0));
+    for index in 0..(h * w) {
+        let c = ref_spec[index] * moving_spec[index].conj();
+        let denom = c.norm();
+        // Python sets denom = 1.0 for tiny values, leaving the numerator untouched.
+        corr[index] = if denom < 1e-6 { c } else { c / denom };
     }
-    let mut col = vec![C64::default(); ph];
-    for x in 0..pw {
-        for y in 0..ph {
-            col[y] = data[y * pw + x];
-        }
-        fft1d(&mut col, inverse);
-        for y in 0..ph {
-            data[y * pw + x] = col[y];
+    plans.transform(corr, true);
+    let mut best_val = f64::NEG_INFINITY;
+    let mut best_idx = 0usize;
+    for (index, value) in corr.iter().enumerate() {
+        if value.re > best_val {
+            best_val = value.re;
+            best_idx = index;
         }
     }
+    let mut y = (best_idx / w) as i32;
+    let mut x = (best_idx % w) as i32;
+    if y > (h / 2) as i32 {
+        y -= h as i32;
+    }
+    if x > (w / 2) as i32 {
+        x -= w as i32;
+    }
+    if x.abs() > (w / 4) as i32 || y.abs() > (h / 4) as i32 {
+        return (0, 0);
+    }
+    // `moving` was shifted relative to `ref`: the correlation peak at (x, y)
+    // already carries the inverse translation needed by `integer_shift`.
+    (x, y)
 }
 
 fn hanning(n: usize) -> Vec<f64> {
@@ -454,66 +545,6 @@ fn hanning(n: usize) -> Vec<f64> {
     (0..n)
         .map(|i| 0.5 - 0.5 * (2.0 * PI * i as f64 / (n - 1) as f64).cos())
         .collect()
-}
-
-fn phase_shift(ref_img: &Array2<f32>, moving: &Array2<f32>) -> (i32, i32) {
-    let (h, w) = ref_img.dim();
-    let (mh, mw) = moving.dim();
-    if h != mh || w != mw || h == 0 || w == 0 {
-        return (0, 0);
-    }
-    let n = (h * w) as f64;
-    let mean_a: f64 = ref_img.iter().map(|&v| v as f64).sum::<f64>() / n;
-    let mean_b: f64 = moving.iter().map(|&v| v as f64).sum::<f64>() / n;
-    let wy = hanning(h);
-    let wx = hanning(w);
-    let ph = next_pow2(h);
-    let pw = next_pow2(w);
-    let mut fa = vec![C64::default(); ph * pw];
-    let mut fb = vec![C64::default(); ph * pw];
-    for y in 0..h {
-        for x in 0..w {
-            let win = wy[y] * wx[x];
-            let a = (ref_img[[y, x]] as f64 - mean_a) * win;
-            let b = (moving[[y, x]] as f64 - mean_b) * win;
-            fa[y * pw + x] = C64::new(a, 0.0);
-            fb[y * pw + x] = C64::new(b, 0.0);
-        }
-    }
-    fft2d(&mut fa, ph, pw, false);
-    fft2d(&mut fb, ph, pw, false);
-    let mut corr = vec![C64::default(); ph * pw];
-    for i in 0..fa.len() {
-        let c = fa[i].mul(fb[i].conj());
-        let denom = c.abs();
-        if denom < 1e-6 {
-            // Python sets denom = 1.0, leaving numerator untouched.
-            corr[i] = c;
-        } else {
-            corr[i] = c.scale(1.0 / denom);
-        }
-    }
-    fft2d(&mut corr, ph, pw, true);
-    let mut best_val = f64::NEG_INFINITY;
-    let mut best_idx = 0usize;
-    for (i, c) in corr.iter().enumerate() {
-        if c.re > best_val {
-            best_val = c.re;
-            best_idx = i;
-        }
-    }
-    let mut y = (best_idx / pw) as i32;
-    let mut x = (best_idx % pw) as i32;
-    if y > (ph / 2) as i32 {
-        y -= ph as i32;
-    }
-    if x > (pw / 2) as i32 {
-        x -= pw as i32;
-    }
-    if x.abs() > (w / 4) as i32 || y.abs() > (h / 4) as i32 {
-        return (0, 0);
-    }
-    (-x, -y)
 }
 
 fn percentile_sorted(sorted: &[f32], q: f64) -> f64 {
@@ -610,6 +641,110 @@ fn gaussian_blur_f32(src: &Array2<f32>, sigma: f64) -> Array2<f32> {
     out
 }
 
+/// Pure-Rust contrast-limited adaptive histogram equalization (CLAHE).
+///
+/// Mirrors OpenCV's `createCLAHE(clipLimit=3.2, tileGridSize=(8,8)).apply`
+/// closely enough for low-dose fluoroscopy display: per-tile clipped
+/// histograms with excess redistribution, cumulative LUTs, and bilinear
+/// interpolation across tile centres.
+pub fn apply_clahe(gray: &Array2<u8>, clip_limit: f64, grid: usize) -> Array2<u8> {
+    let (h, w) = gray.dim();
+    if h == 0 || w == 0 || grid == 0 || clip_limit <= 0.0 {
+        return gray.clone();
+    }
+    let tiles_x = grid.min(w).max(1);
+    let tiles_y = grid.min(h).max(1);
+    let tile_count = tiles_x * tiles_y;
+    let mut luts = vec![[0u8; 256]; tile_count];
+
+    for ty in 0..tiles_y {
+        let y0 = ty * h / tiles_y;
+        let y1 = (ty + 1) * h / tiles_y;
+        for tx in 0..tiles_x {
+            let x0 = tx * w / tiles_x;
+            let x1 = (tx + 1) * w / tiles_x;
+            let area = ((x1 - x0) * (y1 - y0)).max(1) as u64;
+            let mut hist = [0u32; 256];
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    hist[gray[[y, x]] as usize] += 1;
+                }
+            }
+            let clip = ((clip_limit * area as f64 / 256.0).round_ties_even() as i64).max(1) as u32;
+            let mut excess = 0u64;
+            for bin in hist.iter_mut() {
+                if *bin > clip {
+                    excess += (*bin - clip) as u64;
+                    *bin = clip;
+                }
+            }
+            if excess > 0 {
+                let add = (excess / 256) as u32;
+                let remainder = (excess % 256) as usize;
+                for (index, bin) in hist.iter_mut().enumerate() {
+                    *bin += add;
+                    if index < remainder {
+                        *bin += 1;
+                    }
+                }
+            }
+            let scale = 255.0 / area as f64;
+            let mut sum = 0u32;
+            let lut = &mut luts[ty * tiles_x + tx];
+            for index in 0..256 {
+                sum += hist[index];
+                let mapped = (sum as f64 * scale)
+                    .round_ties_even()
+                    .clamp(0.0, 255.0) as u8;
+                lut[index] = mapped;
+            }
+        }
+    }
+
+    let axis_map = |len: usize, tiles: usize| -> (Vec<usize>, Vec<usize>, Vec<f64>) {
+        let mut lo = Vec::with_capacity(len);
+        let mut hi = Vec::with_capacity(len);
+        let mut weight = Vec::with_capacity(len);
+        let max_tile = (tiles - 1) as f64;
+        for index in 0..len {
+            let continuous =
+                ((index as f64 + 0.5) * tiles as f64 / len as f64 - 0.5).clamp(0.0, max_tile);
+            let first = continuous.floor() as usize;
+            let second = (first + 1).min(tiles - 1);
+            lo.push(first);
+            hi.push(second);
+            weight.push(continuous - first as f64);
+        }
+        (lo, hi, weight)
+    };
+    let (x_lo, x_hi, x_w) = axis_map(w, tiles_x);
+    let (y_lo, y_hi, y_w) = axis_map(h, tiles_y);
+
+    let mut out = Array2::zeros((h, w));
+    for y in 0..h {
+        let ty0 = y_lo[y];
+        let ty1 = y_hi[y];
+        let wy = y_w[y];
+        for x in 0..w {
+            let value = gray[[y, x]] as usize;
+            let tx0 = x_lo[x];
+            let tx1 = x_hi[x];
+            let wx = x_w[x];
+            let top = luts[ty0 * tiles_x + tx0][value] as f64
+                * (1.0 - wx)
+                + luts[ty0 * tiles_x + tx1][value] as f64 * wx;
+            let bottom = luts[ty1 * tiles_x + tx0][value] as f64
+                * (1.0 - wx)
+                + luts[ty1 * tiles_x + tx1][value] as f64 * wx;
+            let mapped = (top * (1.0 - wy) + bottom * wy)
+                .round_ties_even()
+                .clamp(0.0, 255.0) as u8;
+            out[[y, x]] = mapped;
+        }
+    }
+    out
+}
+
 pub fn normalize_display(
     gray: &Array2<f32>,
     invert: Option<bool>,
@@ -639,15 +774,16 @@ pub fn normalize_display(
             *v = (*v - lo as f32) * factor as f32;
         }
     }
-    // Quantize after min-max (matches numpy clip -> uint8).
-    let mut img: Array2<f32> = Array2::from_shape_fn((h, w), |(y, x)| {
-        arr[[y, x]].clamp(0.0, 255.0) as u8 as f32
+    // Quantize after min-max (matches numpy clip -> uint8), then apply CLAHE
+    // before denoise/contrast/sharpening (same order as the Python OpenCV path).
+    let quantized: Array2<u8> = Array2::from_shape_fn((h, w), |(y, x)| {
+        arr[[y, x]].clamp(0.0, 255.0) as u8
     });
-    // CLAHE is intentionally skipped (equivalent to the pure-Pillow fallback
-    // branch in Python when OpenCV is not installed).
+    let equalized = apply_clahe(&quantized, 3.2, 8);
+    let mut img: Array2<f32> = equalized.mapv(|v| v as f32);
     if denoise {
         let blurred = gaussian_blur_f32(&img, 1.1);
-        img = blurred.mapv(|v| v.round().clamp(0.0, 255.0));
+        img = blurred.mapv(|v| v.round_ties_even().clamp(0.0, 255.0));
     }
     // Contrast 1.25 (PIL ImageEnhance.Contrast equivalent).
     let mean: f32 = img.iter().sum::<f32>() / (h * w).max(1) as f32;
@@ -663,9 +799,24 @@ pub fn normalize_display(
         } else {
             src
         };
-        v.round().clamp(0.0, 255.0) as u8
+        v.round_ties_even().clamp(0.0, 255.0) as u8
     });
     (out, inv)
+}
+
+fn temporal_file_signature(path: &Path) -> (u128, u64) {
+    match fs::metadata(path) {
+        Ok(meta) => {
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0);
+            (mtime, meta.len())
+        }
+        Err(_) => (0, 0),
+    }
 }
 
 pub fn temporal_average_gray(
@@ -682,10 +833,30 @@ pub fn temporal_average_gray(
     if window == 0 {
         return load_gray(&paths[target_index]);
     }
-    let raw_target_gray = load_gray(&paths[target_index])?;
-    let raw_target = raw_target_gray;
-    let prep = |arr: &Array2<f32>| -> Array2<u8> {
-        let (h, w) = arr.dim();
+    let start = target_index.saturating_sub(window);
+    let end = (target_index + window + 1).min(paths.len());
+    let key = TemporalCacheKey {
+        files: (start..end)
+            .map(|index| {
+                let path = paths[index].clone();
+                let (mtime, size) = temporal_file_signature(&path);
+                (path, mtime, size)
+            })
+            .collect(),
+        target: target_index - start,
+        window,
+    };
+    if let Some(cached) = temporal_cache_get(&key) {
+        return Ok(cached);
+    }
+
+    let raw_target = load_gray(&paths[target_index])?;
+    let (h, w) = raw_target.dim();
+    if h == 0 || w == 0 {
+        return Ok(raw_target);
+    }
+    let prep = |arr: &Array2<f32>| -> Array2<f32> {
+        let (ph, pw) = arr.dim();
         let inv_flag = should_invert(arr);
         let vals: Vec<f32> = arr
             .iter()
@@ -694,46 +865,58 @@ pub fn temporal_average_gray(
         let lo = percentile(&vals, 1.0) as f32;
         let hi = percentile(&vals, 99.0) as f32;
         let scale = 255.0 / (hi - lo).max(1.0);
-        let mut scaled = Array2::from_shape_fn((h, w), |(y, x)| {
-            (vals[y * w + x] - lo) * scale
+        let mut scaled = Array2::from_shape_fn((ph, pw), |(y, x)| {
+            (vals[y * pw + x] - lo) * scale
         });
         scaled = gaussian_blur_f32(&scaled, 1.5);
-        Array2::from_shape_fn((h, w), |(y, x)| {
-            scaled[[y, x]].round().clamp(0.0, 255.0) as u8
+        // Python's prep returns a uint8 array before `_phase_shift` casts it
+        // back to float32; quantize here to match that intermediate step.
+        Array2::from_shape_fn((ph, pw), |(y, x)| {
+            scaled[[y, x]]
+                .round_ties_even()
+                .clamp(0.0, 255.0) as u8 as f32
         })
     };
-    let target_prep_u8 = prep(&raw_target);
-    let ref_prep = Array2::from_shape_fn(target_prep_u8.dim(), |(y, x)| {
-        target_prep_u8[[y, x]] as f32
-    });
+
+    let target_prep = prep(&raw_target);
+    let han_y = hanning(h);
+    let han_x = hanning(w);
+    let mut plans = Fft2Plans::new(h, w);
+    let mut ref_spec = Vec::new();
+    plans.forward_spectrum(&target_prep, &han_y, &han_x, &mut ref_spec);
+    let mut moving_spec = Vec::new();
+    let mut corr = Vec::new();
     let mut accumulated = raw_target.clone();
     let mut count = 1u32;
-    let start = target_index.saturating_sub(window);
-    let end = (target_index + window + 1).min(paths.len());
     for index in start..end {
         if index == target_index {
             continue;
         }
         let raw_moving = match load_gray(&paths[index]) {
-            Ok(v) => v,
+            Ok(value) => value,
             Err(_) => continue,
         };
         if raw_moving.dim() != raw_target.dim() {
             continue;
         }
-        let moving_prep_u8 = prep(&raw_moving);
-        let moving_prep = Array2::from_shape_fn(moving_prep_u8.dim(), |(y, x)| {
-            moving_prep_u8[[y, x]] as f32
-        });
-        let (dx, dy) = phase_shift(&ref_prep, &moving_prep);
+        let moving_prep = prep(&raw_moving);
+        plans.forward_spectrum(&moving_prep, &han_y, &han_x, &mut moving_spec);
+        let (dx, dy) = phase_shift_from_spectrum(
+            &ref_spec,
+            &moving_spec,
+            &mut corr,
+            &mut plans,
+        );
         let aligned = integer_shift(&raw_moving, dx, dy);
-        for (dst, v) in accumulated.iter_mut().zip(aligned.iter()) {
-            *dst += *v;
+        for (dst, value) in accumulated.iter_mut().zip(aligned.iter()) {
+            *dst += *value;
         }
         count += 1;
     }
     let count_f = count.max(1) as f32;
-    Ok(accumulated.mapv(|v| v / count_f))
+    let result = accumulated.mapv(|value| value / count_f);
+    temporal_cache_put(key, result.clone());
+    Ok(result)
 }
 
 pub fn load_tracking_image(path: &Path, enhance: bool) -> Result<Array2<f32>, String> {
@@ -762,8 +945,8 @@ pub fn render_display_png(
         let max_dim = gray_img.width().max(gray_img.height());
         if m > 0 && max_dim > m {
             let scale = m as f64 / max_dim as f64;
-            let nw = ((gray_img.width() as f64 * scale).round() as u32).max(1);
-            let nh = ((gray_img.height() as f64 * scale).round() as u32).max(1);
+            let nw = ((gray_img.width() as f64 * scale).round_ties_even() as u32).max(1);
+            let nh = ((gray_img.height() as f64 * scale).round_ties_even() as u32).max(1);
             gray_img = image::imageops::resize(
                 &gray_img,
                 nw,
@@ -854,9 +1037,9 @@ impl DrawCanvas {
             return;
         }
         let inv = 1.0 - a;
-        dst[0] = (color[0] as f32 * a + dst[0] as f32 * inv).round() as u8;
-        dst[1] = (color[1] as f32 * a + dst[1] as f32 * inv).round() as u8;
-        dst[2] = (color[2] as f32 * a + dst[2] as f32 * inv).round() as u8;
+        dst[0] = (color[0] as f32 * a + dst[0] as f32 * inv).round_ties_even() as u8;
+        dst[1] = (color[1] as f32 * a + dst[1] as f32 * inv).round_ties_even() as u8;
+        dst[2] = (color[2] as f32 * a + dst[2] as f32 * inv).round_ties_even() as u8;
         dst[3] = 255;
     }
 
@@ -935,7 +1118,7 @@ fn draw_line_f(
             let dist = ((px - qx).powi(2) + (py - qy).powi(2)).sqrt();
             let coverage = (r + 0.5 - dist).clamp(0.0, 1.0);
             if coverage > 0.0 {
-                let alpha = ((color[3] as f64) * coverage).round().clamp(0.0, 255.0) as u8;
+                let alpha = ((color[3] as f64) * coverage).round_ties_even().clamp(0.0, 255.0) as u8;
                 if alpha > 0 {
                     canvas.blend_pixel(
                         x as u32,
@@ -1055,7 +1238,7 @@ fn draw_circle_filled(
             let dist = (dx * dx + dy * dy).sqrt();
             let coverage = (radius + 0.5 - dist).clamp(0.0, 1.0);
             if coverage > 0.0 {
-                let alpha = ((color[3] as f64) * coverage).round().clamp(0.0, 255.0) as u8;
+                let alpha = ((color[3] as f64) * coverage).round_ties_even().clamp(0.0, 255.0) as u8;
                 if alpha > 0 {
                     canvas.blend_pixel(
                         x as u32,
@@ -1092,7 +1275,7 @@ fn draw_circle_outline(
             let dist = (dx * dx + dy * dy).sqrt();
             let coverage = (half + 0.5 - (dist - radius).abs()).clamp(0.0, 1.0);
             if coverage > 0.0 {
-                let alpha = ((color[3] as f64) * coverage).round().clamp(0.0, 255.0) as u8;
+                let alpha = ((color[3] as f64) * coverage).round_ties_even().clamp(0.0, 255.0) as u8;
                 if alpha > 0 {
                     canvas.blend_pixel(
                         x as u32,
@@ -1115,7 +1298,7 @@ fn fill_polygon(
     }
     let mut poly: Vec<ImgPoint<i32>> = pts
         .iter()
-        .map(|p| ImgPoint::new(p[0].round() as i32, p[1].round() as i32))
+        .map(|p| ImgPoint::new(p[0].round_ties_even() as i32, p[1].round_ties_even() as i32))
         .collect();
     // imageproc panics if first == last.
     while poly.len() > 1 && poly[0] == poly[poly.len() - 1] {
@@ -1279,8 +1462,8 @@ impl Font {
                 draw_text_mut(
                     canvas,
                     color,
-                    x.round() as i32,
-                    y.round() as i32,
+                    x.round_ties_even() as i32,
+                    y.round_ties_even() as i32,
                     PxScale::from(self.size),
                     f,
                     text,
@@ -1487,7 +1670,7 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
 // ---------------------------------------------------------------------------
 
 fn round3(v: f64) -> f64 {
-    (v * 1000.0).round() / 1000.0
+    crate::json_util::round_n(v, 3)
 }
 
 fn auto_grid_step(width: f64, height: f64) -> f64 {
@@ -1592,10 +1775,10 @@ fn validate_and_clamp_bbox(
     }
     let fw = width as f64;
     let fh = height as f64;
-    let x0 = bbox[0].clamp(0.0, fw).round();
-    let x1 = bbox[2].clamp(0.0, fw).round();
-    let y0 = bbox[1].clamp(0.0, fh).round();
-    let y1 = bbox[3].clamp(0.0, fh).round();
+    let x0 = bbox[0].clamp(0.0, fw).round_ties_even();
+    let x1 = bbox[2].clamp(0.0, fw).round_ties_even();
+    let y0 = bbox[1].clamp(0.0, fh).round_ties_even();
+    let y1 = bbox[3].clamp(0.0, fh).round_ties_even();
     if x1 <= x0 || y1 <= y0 {
         return Err(format!(
             "{name} is empty after clamping to image bounds"
@@ -1669,9 +1852,9 @@ pub fn render_annotation_png_with_options(
     let scale_cap = max_size as f64 / view_w.max(view_h).max(1.0);
     let scale = scale.min(scale_cap).max(0.01);
 
-    let out_w = ((view_w * scale).round() as i64)
+    let out_w = ((view_w * scale).round_ties_even() as i64)
         .clamp(1, max_size as i64) as u32;
-    let out_h = ((view_h * scale).round() as i64)
+    let out_h = ((view_h * scale).round_ties_even() as i64)
         .clamp(1, max_size as i64) as u32;
 
     let rgb = crop_resize_gray_to_rgb(
@@ -1787,7 +1970,7 @@ pub fn render_annotation_png_with_options(
         }
         let color = rgba_of(&item.color, 255);
         let pts: Vec<[f64; 2]> = item.contour.iter().map(&to_canvas).collect();
-        let line_width = (item.width.round() as i64).max(1) as f64;
+        let line_width = (item.width.round_ties_even() as i64).max(1) as f64;
         if item.dashed {
             for index in 0..pts.len() {
                 draw_dashed_line(
@@ -2088,8 +2271,8 @@ pub fn render_template_png(
     let world_h = span[1] + 2.0 * margin;
     let usable = (size as f64 - 20.0).max(1.0);
     let scale = (usable / world_w).min(usable / world_h);
-    let out_w = ((world_w * scale).round() as i64).max(1) as u32;
-    let out_h = ((world_h * scale).round() as i64).max(1) as u32;
+    let out_w = ((world_w * scale).round_ties_even() as i64).max(1) as u32;
+    let out_h = ((world_h * scale).round_ties_even() as i64).max(1) as u32;
     let mut canvas = DrawCanvas::new(out_w, out_h, Rgba([11, 17, 24, 255]));
 
     let to_canvas = |p: &[f64; 2]| -> [f64; 2] {
@@ -2352,8 +2535,8 @@ pub fn render_vertebra_workspace(
     let mut rgb = canvas.into_rgb();
     if rgb.width().max(rgb.height()) > max_size {
         let scale = max_size as f64 / rgb.width().max(rgb.height()) as f64;
-        let nw = ((rgb.width() as f64 * scale).round() as u32).max(1);
-        let nh = ((rgb.height() as f64 * scale).round() as u32).max(1);
+        let nw = ((rgb.width() as f64 * scale).round_ties_even() as u32).max(1);
+        let nh = ((rgb.height() as f64 * scale).round_ties_even() as u32).max(1);
         rgb = image::imageops::resize(
             &rgb,
             nw,
@@ -2418,9 +2601,9 @@ pub fn render_grid_png(
     scale = scale
         .min(max_size as f64 / view_w.max(view_h).max(1.0))
         .max(0.01);
-    let out_w = ((view_w * scale).round() as i64)
+    let out_w = ((view_w * scale).round_ties_even() as i64)
         .clamp(1, max_size as i64) as u32;
-    let out_h = ((view_h * scale).round() as i64)
+    let out_h = ((view_h * scale).round_ties_even() as i64)
         .clamp(1, max_size as i64) as u32;
     let (display, was_inverted) = normalize_display(
         &gray,
@@ -2467,7 +2650,7 @@ pub fn render_grid_png(
 
     let lib = FontLibrary::load();
     let cell_font_size =
-        (16.0 * scale.max(1.0)).round().clamp(14.0, 24.0);
+        (16.0 * scale.max(1.0)).round_ties_even().clamp(14.0, 24.0);
     let font_cell = lib.font(cell_font_size);
     let font_tick = lib.font(11.0);
 
@@ -2625,8 +2808,8 @@ pub fn render_contact_sheet(
         let image = load_rgb(path)?;
         let scale = (tile_size as f64 / image.width().max(1) as f64)
             .min(tile_size as f64 / image.height().max(1) as f64);
-        let nw = ((image.width() as f64 * scale).round() as u32).max(1);
-        let nh = ((image.height() as f64 * scale).round() as u32).max(1);
+        let nw = ((image.width() as f64 * scale).round_ties_even() as u32).max(1);
+        let nh = ((image.height() as f64 * scale).round_ties_even() as u32).max(1);
         let resized = if nw != image.width() || nh != image.height() {
             image::imageops::resize(
                 &image,
@@ -2687,8 +2870,8 @@ pub fn render_contact_sheet(
     let mut rgb = canvas.into_rgb();
     if rgb.width().max(rgb.height()) > options.max_size {
         let factor = options.max_size as f64 / rgb.width().max(rgb.height()) as f64;
-        let nw = ((rgb.width() as f64 * factor).round() as u32).max(1);
-        let nh = ((rgb.height() as f64 * factor).round() as u32).max(1);
+        let nw = ((rgb.width() as f64 * factor).round_ties_even() as u32).max(1);
+        let nh = ((rgb.height() as f64 * factor).round_ties_even() as u32).max(1);
         rgb = image::imageops::resize(
             &rgb,
             nw,
@@ -2942,4 +3125,115 @@ mod tests {
         assert!(sheet_path.exists());
         assert_eq!(sheet["tiles"], json!(2));
     }
+    #[test]
+    fn temporal_average_aligns_shifted_frames_and_uses_cache() {
+        clear_temporal_cache();
+        let dir = tempfile::tempdir().unwrap();
+        let mut base = Array2::from_elem((96, 96), 40.0f32);
+        for y in 0..96 {
+            for x in 0..96 {
+                let mut value = 40.0f32;
+                if (20..58).contains(&x) && (24..68).contains(&y) {
+                    value = 180.0;
+                }
+                if (66..82).contains(&x) && (52..80).contains(&y) {
+                    value = 112.0;
+                }
+                if y > 82 {
+                    value += x as f32 * 0.55;
+                }
+                base[[y, x]] = value.clamp(0.0, 255.0);
+            }
+        }
+        let shifted = integer_shift(&base, 5, -3);
+        let quantize = |image: &Array2<f32>| -> Array2<u8> {
+            Array2::from_shape_fn(image.dim(), |(y, x)| {
+                image[[y, x]].round_ties_even().clamp(0.0, 255.0) as u8
+            })
+        };
+        let base_q = quantize(&base);
+        let shifted_q = quantize(&shifted);
+        let base_path = dir.path().join("base.png");
+        let shifted_path = dir.path().join("shifted.png");
+        save_gray_png(&base_path, &base_q);
+        save_gray_png(&shifted_path, &shifted_q);
+        let paths = vec![base_path, shifted_path];
+        let averaged = temporal_average_gray(&paths, 0, 1).unwrap();
+        let base_f = Array2::from_shape_fn(base_q.dim(), |(y, x)| base_q[[y, x]] as f32);
+        let shifted_f =
+            Array2::from_shape_fn(shifted_q.dim(), |(y, x)| shifted_q[[y, x]] as f32);
+        let mean_abs = |a: &Array2<f32>, b: &Array2<f32>| -> f32 {
+            a.iter().zip(b.iter()).map(|(x, y)| (x - y).abs()).sum::<f32>() / a.len() as f32
+        };
+        let aligned_error = mean_abs(&averaged, &base_f);
+        let unaligned = (&base_f + &shifted_f) / 2.0;
+        let unaligned_error = mean_abs(&unaligned, &base_f);
+        assert!(
+            aligned_error < unaligned_error * 0.55,
+            "expected phase-correlation alignment: aligned={aligned_error} unaligned={unaligned_error}"
+        );
+        // Second call hits the temporal cache and returns the same array.
+        let again = temporal_average_gray(&paths, 0, 1).unwrap();
+        let max_diff = averaged
+            .iter()
+            .zip(again.iter())
+            .map(|(a, b)| (*a - *b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(max_diff < 1e-6);
+        clear_temporal_cache();
+    }
+
+    #[test]
+    fn clahe_enhances_low_contrast_and_preserves_shape() {
+        let mut gray = Array2::zeros((96, 96));
+        for y in 0..96 {
+            for x in 0..96 {
+                let value = 95.0 + x as f32 * 0.45 + y as f32 * 0.12;
+                gray[[y, x]] = value.round() as u8;
+            }
+        }
+        let input_min = *gray.iter().min().unwrap() as f64;
+        let input_max = *gray.iter().max().unwrap() as f64;
+        let input_mean = gray.iter().map(|&v| v as f64).sum::<f64>() / gray.len() as f64;
+        let input_std = (gray
+            .iter()
+            .map(|&v| {
+                let d = v as f64 - input_mean;
+                d * d
+            })
+            .sum::<f64>()
+            / gray.len() as f64)
+            .sqrt();
+        let enhanced = apply_clahe(&gray, 3.2, 8);
+        assert_eq!(enhanced.dim(), gray.dim());
+        let output_min = *enhanced.iter().min().unwrap() as f64;
+        let output_max = *enhanced.iter().max().unwrap() as f64;
+        let output_mean = enhanced.iter().map(|&v| v as f64).sum::<f64>() / enhanced.len() as f64;
+        let output_std = (enhanced
+            .iter()
+            .map(|&v| {
+                let d = v as f64 - output_mean;
+                d * d
+            })
+            .sum::<f64>()
+            / enhanced.len() as f64)
+            .sqrt();
+        assert!(
+            output_std > input_std * 1.15,
+            "CLAHE should expand local contrast: input_std={input_std} output_std={output_std}"
+        );
+        assert!(
+            output_max - output_min > input_max - input_min,
+            "CLAHE should use a wider range: input=({input_min},{input_max}) output=({output_min},{output_max})"
+        );
+        let deterministic = apply_clahe(&gray, 3.2, 8);
+        assert_eq!(enhanced, deterministic);
+    }
+
+    #[test]
+    fn bbox_rounding_matches_python_round_half_even() {
+        let bbox = validate_and_clamp_bbox([0.5, 2.5, 10.5, 12.5], 100, 100, "bbox").unwrap();
+        assert_eq!(bbox, [0.0, 2.0, 10.0, 12.0]);
+    }
+
 }
