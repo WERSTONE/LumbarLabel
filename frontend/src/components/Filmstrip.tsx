@@ -304,7 +304,7 @@ export function Filmstrip({
     (span) => currentIndex >= span.startIndex && currentIndex <= span.endIndex,
   );
   const trackWidth = frames.length * FILM_STEP - FILM_CELL_GAP;
-  const lanes = Math.min(branchSpans.length, 4);
+  const visibleBranchChips = branchSpans.slice(0, 3);
 
   const { firstIndex, lastIndex } = computeFilmstripWindow({
     frameCount: frames.length,
@@ -347,27 +347,36 @@ export function Filmstrip({
         ) : null}
         {branchSpans.length > 0 ? (
           <div className="film-branch-chips" aria-label="动作分支">
-            {branchSpans.map((span, index) => (
-              <button
-                key={`${span.label}-${index}`}
-                type="button"
-                className="branch-chip"
-                title={`${span.label}：${frames[span.startIndex]?.name ?? ''} → ${
-                  frames[span.endIndex]?.name ?? ''
-                }`}
-                onClick={() => {
-                  const target = frames[span.startIndex];
-                  if (target) onSelectFrame(target.name);
-                }}
-              >
-                <span
-                  className="branch-dot"
-                  style={{ backgroundColor: span.color }}
-                  aria-hidden="true"
-                />
-                {span.label}
-              </button>
-            ))}
+            {visibleBranchChips.map((span, index) => {
+              const isCurrent = currentBranches.some(
+                (current) =>
+                  current.startIndex === span.startIndex &&
+                  current.endIndex === span.endIndex &&
+                  current.label === span.label,
+              );
+              return (
+                <button
+                  key={`${span.label}-${index}`}
+                  type="button"
+                  className={`branch-chip ${isCurrent ? 'is-current' : ''}`}
+                  aria-current={isCurrent ? 'true' : undefined}
+                  title={`${span.label}：${frames[span.startIndex]?.name ?? ''} → ${
+                    frames[span.endIndex]?.name ?? ''
+                  }`}
+                  onClick={() => {
+                    const target = frames[span.startIndex];
+                    if (target) onSelectFrame(target.name);
+                  }}
+                >
+                  <span
+                    className="branch-dot"
+                    style={{ backgroundColor: span.color }}
+                    aria-hidden="true"
+                  />
+                  {span.label}
+                </button>
+              );
+            })}
           </div>
         ) : null}
         <span className="film-spacer" />
@@ -445,33 +454,6 @@ export function Filmstrip({
               );
             })}
           </div>
-          {branchSpans.length > 0 ? (
-            <div
-              className="film-branch-track"
-              style={{ height: lanes * 5 + 4 }}
-              aria-label="分支轨道"
-            >
-              {branchSpans.map((span, index) => (
-                <button
-                  key={`${span.label}-bar-${index}`}
-                  type="button"
-                  className="branch-bar"
-                  style={{
-                    left: span.startIndex * FILM_STEP,
-                    width: (span.endIndex - span.startIndex) * FILM_STEP + FILM_CELL_WIDTH,
-                    top: Math.min(index, lanes - 1) * 5,
-                    backgroundColor: span.color,
-                  }}
-                  title={`${span.label}（点击跳到起点）`}
-                  aria-label={`${span.label}，跳到起点`}
-                  onClick={() => {
-                    const target = frames[span.startIndex];
-                    if (target) onSelectFrame(target.name);
-                  }}
-                />
-              ))}
-            </div>
-          ) : null}
         </div>
       </div>
       )}

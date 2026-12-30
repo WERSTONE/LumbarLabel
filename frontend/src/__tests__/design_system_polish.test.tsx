@@ -1,3 +1,4 @@
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initializeApiConfig } from '../api/client';
 import type { ExportSummary } from '../api/types';
@@ -64,6 +65,11 @@ describe('Shared dialog and feedback primitives', () => {
       />,
     );
     await flush(2);
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve());
+      });
+    });
     const panel = document.querySelector<HTMLElement>('.modal-panel');
     expect(panel?.getAttribute('role')).toBe('alertdialog');
     expect(panel?.getAttribute('aria-modal')).toBe('true');

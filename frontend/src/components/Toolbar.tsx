@@ -158,7 +158,7 @@ export function Toolbar({
         {templateDraft ? (
           <>
             <span className="tool-mode-chip" title="模板编辑中">
-              <Icon name="polygon" size={14} />
+              <Icon name="polygon" size={15} />
               <span className="btn-label">模板编辑</span>
             </span>
             {canToggleArcLong ? (
@@ -178,12 +178,12 @@ export function Toolbar({
           <>
             <button
               type="button"
-              className="btn btn-accent-soft"
+              className="btn"
               disabled={locked}
               title="取消当前放置/调整（Esc）"
               onClick={onCancelCandidate}
             >
-              <Icon name="x" size={14} />
+              <Icon name="x" size={15} />
               <span className="btn-label">取消</span>
             </button>
           </>
@@ -304,7 +304,7 @@ export function Toolbar({
           title="缩小"
           onClick={onZoomOut}
         >
-          <Icon name="minus" size={14} />
+          <Icon name="minus" size={15} />
         </button>
         <span className="zoom-readout" aria-live="off" title="当前缩放">
           {hasFrame && zoom > 0 ? `${Math.round(zoom * 100)}%` : '—'}
@@ -317,7 +317,7 @@ export function Toolbar({
           title="放大"
           onClick={onZoomIn}
         >
-          <Icon name="plus" size={14} />
+          <Icon name="plus" size={15} />
         </button>
         <button
           type="button"
@@ -357,12 +357,12 @@ export function Toolbar({
           </button>
           <button
             type="button"
-            className="btn btn-accent-soft"
+            className="btn"
             disabled={locked}
             title="取消模板编辑（Esc）"
             onClick={onCancelDraft}
           >
-            <Icon name="x" size={14} />
+            <Icon name="x" size={15} />
             <span className="btn-label">取消</span>
           </button>
         </div>

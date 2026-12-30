@@ -7,26 +7,33 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 5px 12px 5px;
-  background: rgba(24, 24, 27, 0.94);
-  backdrop-filter: saturate(180%) blur(24px);
-  -webkit-backdrop-filter: saturate(180%) blur(24px);
-  border-top: 1px solid var(--border-soft);
+  gap: 6px;
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border-hairline);
 }
 
 .film-header {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 22px;
+  gap: var(--space-2);
+  min-height: var(--control-h-xs);
   overflow: hidden;
+}
+
+.film-header .section-label {
+  flex: none;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--faint);
+  white-space: nowrap;
 }
 
 .film-series {
   flex: 0 1 auto;
   min-width: 0;
-  font-size: 11px;
+  font-size: var(--text-sm);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -35,28 +42,19 @@
 }
 
 .film-current-branch {
-  flex: 0 1 auto;
-  min-width: 0;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 7px;
-  border-radius: 999px;
-  border: 1px solid rgba(10, 132, 255, 0.24);
-  background: rgba(10, 132, 255, 0.1);
-  font-size: 10.5px;
-  font-weight: 600;
-  color: #cfe8ff;
-  white-space: nowrap;
+  position: absolute;
+  width: 1px;
+  height: 1px;
   overflow: hidden;
-  text-overflow: ellipsis;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 .film-branch-chips {
   flex: 0 1 auto;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
   overflow: hidden;
 }
@@ -64,30 +62,40 @@
 .branch-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 20px;
-  padding: 0 7px;
-  border-radius: 999px;
-  border: 1px solid var(--border-soft);
-  background: rgba(255, 255, 255, 0.045);
+  gap: var(--space-1);
+  flex: 0 1 auto;
+  min-width: 0;
+  height: var(--control-h-xs);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  transition: background var(--motion-fast) ease, color var(--motion-fast) ease;
 }
 
 .branch-chip:hover {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: var(--border);
+  background: var(--bg-surface-hover);
   color: var(--text);
+}
+
+.branch-chip.is-current {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.branch-chip.is-current .branch-dot {
+  box-shadow: 0 0 0 2px rgba(10, 132, 255, 0.28);
 }
 
 .branch-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: var(--radius-pill);
   flex: none;
 }
 
@@ -98,18 +106,17 @@
 
 .film-count {
   flex: none;
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   color: var(--faint);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .film-progress {
-  width: 58px;
-  height: 4px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.09);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  width: 48px;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface-hover);
   overflow: hidden;
   flex: none;
 }
@@ -117,8 +124,8 @@
 .film-progress > span {
   display: block;
   height: 100%;
-  border-radius: 3px;
-  background: linear-gradient(90deg, #2fbf55, #4cd964);
+  border-radius: var(--radius-pill);
+  background: var(--green);
   transition: width 0.2s ease;
 }
 
@@ -128,7 +135,7 @@
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  padding-bottom: 2px;
+  padding-bottom: var(--space-1);
 }
 
 .film-track {
@@ -153,17 +160,16 @@
   align-items: stretch;
   gap: 2px;
   padding: 3px;
-  border-radius: 9px;
-  border: 1px solid transparent;
+  border: 0;
+  border-radius: var(--radius-md);
   background: transparent;
   cursor: pointer;
   min-width: 0;
-  transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  transition: background var(--motion-fast) ease;
 }
 
 .film-cell:hover {
-  background: rgba(255, 255, 255, 0.055);
-  border-color: rgba(255, 255, 255, 0.07);
+  background: var(--bg-surface-hover);
 }
 
 .film-cell:focus-visible {
@@ -171,14 +177,12 @@
 }
 
 .film-cell.is-active {
-  background: linear-gradient(180deg, rgba(10, 132, 255, 0.2), rgba(10, 132, 255, 0.12));
-  border-color: rgba(10, 132, 255, 0.62);
-  box-shadow: 0 0 0 1px rgba(10, 132, 255, 0.18), 0 2px 8px rgba(0, 0, 0, 0.18);
+  background: rgba(10, 132, 255, 0.08);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 
 .film-cell.is-active:hover {
-  background: linear-gradient(180deg, rgba(10, 132, 255, 0.24), rgba(10, 132, 255, 0.15));
-  border-color: rgba(10, 132, 255, 0.72);
+  background: rgba(10, 132, 255, 0.1);
 }
 
 .film-thumb {
@@ -186,16 +190,14 @@
   display: block;
   width: 100%;
   aspect-ratio: 60 / 64;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
-  background: #101114;
-  border: 1px solid rgba(255, 255, 255, 0.075);
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.24);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-hairline);
 }
 
 .film-cell.is-active .film-thumb {
-  border-color: rgba(10, 132, 255, 0.88);
-  box-shadow: 0 0 0 1px rgba(10, 132, 255, 0.38);
+  border-color: var(--accent);
 }
 
 .film-thumb img {
@@ -215,7 +217,7 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.015));
+  background: var(--bg-surface);
 }
 
 .film-placeholder::after {
@@ -225,7 +227,7 @@
   background: linear-gradient(
     100deg,
     rgba(255, 255, 255, 0) 20%,
-    rgba(255, 255, 255, 0.075) 50%,
+    rgba(255, 255, 255, 0.05) 50%,
     rgba(255, 255, 255, 0) 80%
   );
   background-size: 220% 100%;
@@ -255,9 +257,9 @@
   position: absolute;
   top: 3px;
   right: 3px;
-  width: 6.5px;
-  height: 6.5px;
-  box-shadow: 0 0 0 1.5px rgba(15, 16, 17, 0.92);
+  width: 6px;
+  height: 6px;
+  box-shadow: 0 0 0 1.5px rgba(15, 16, 17, 0.85);
 }
 
 .film-cell-branches {
@@ -265,7 +267,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  height: 3px;
+  height: 2px;
   display: flex;
 }
 
@@ -275,9 +277,9 @@
 }
 
 .film-caption {
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 1.3;
-  color: #98989f;
+  color: var(--muted);
   text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -286,39 +288,8 @@
 }
 
 .film-cell.is-active .film-caption {
-  color: #f2f8ff;
-  font-weight: 600;
-}
-
-.film-branch-track {
-  position: relative;
-  margin-top: 4px;
-}
-
-.branch-bar {
-  position: absolute;
-  height: 4px;
-  border: 0;
-  padding: 0;
-  border-radius: 2px;
-  cursor: pointer;
-  opacity: 0.82;
-  transition: opacity 0.12s ease;
-}
-
-.branch-bar::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: -6px;
-  bottom: -6px;
-  background: transparent;
-}
-
-.branch-bar:hover,
-.branch-bar:focus-visible {
-  opacity: 1;
+  color: var(--text);
+  font-weight: 500;
 }
 
 .film-ai-tag {
@@ -326,42 +297,60 @@
   top: 3px;
   left: 3px;
   z-index: 2;
-  background: rgba(191, 90, 242, 0.82);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: rgba(126, 58, 173, 0.85);
   color: #fff;
-  box-shadow: 0 0 0 1.5px rgba(15, 16, 17, 0.8);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.35;
 }
 
 /* Keep the filmstrip header controls compact and consistent with the strip. */
 .filmstrip .film-manage-btn {
-  height: 22px;
-  padding: 0 7px;
-  gap: 4px;
-  border-radius: 6px;
-  border: 1px solid var(--border-soft);
-  background: rgba(255, 255, 255, 0.045);
+  height: 28px;
+  padding: 0 var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
-  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  cursor: pointer;
+  transition: background var(--motion-fast) ease, color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease;
 }
 
 .filmstrip .film-manage-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: var(--border);
+  background: var(--bg-surface-hover);
+  border-color: var(--border-hairline);
   color: var(--text);
 }
 
 .filmstrip .film-collapse-btn {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
+  background: transparent;
   color: var(--muted);
+  cursor: pointer;
+  transition: background var(--motion-fast) ease, color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease;
 }
 
 .filmstrip .film-collapse-btn:hover {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: var(--border-soft);
+  background: var(--bg-surface-hover);
+  border-color: var(--border-hairline);
   color: var(--text);
 }
 
@@ -383,7 +372,6 @@
   .film-cell,
   .film-progress > span,
   .branch-chip,
-  .branch-bar,
   .filmstrip .film-manage-btn,
   .filmstrip .film-collapse-btn svg {
     transition: none;
