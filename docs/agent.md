@@ -11,7 +11,7 @@ AI 助手是可选的、任务型、**只生成草稿**的视觉标注助手。�
 - 复核任务（`review`）只开放只读/渲染/候选工具，不开放写入工具。
 - 盲标副本（`repeat`）作用域内只读写该 repeat，当前帧数据隐藏已有标注，渲染不叠加主标注；`annotate_*` 任务按盲标副本处理；repeat 下工具集移除 `get_qc_issues` 与 `track_from_previous`，预检/批量跟踪被拒绝，模板写操作在 UI 禁用。
 - 单次运行的写入合并为一条撤销历史（label 形如 `Agent：L3 草稿` / `Agent：草稿`），可在结果卡片中一次撤销。
-- 每个对象（按解析后的对象目录）同一时间只允许一个运行中的 AI 助手任务；根目录切换会取消运行中的任务，任务绑定启动时的数据根，不随根切换写到其他数据集。任务有最大步骤、模型超时和取消控制；取消会主动关闭进行中的 HTTP 连接/socket 并及时返回（ProviderError "已取消"）。任务快照提供显式 `step_limit_reached`，前端据此区分 `partial`（达到步骤上限）与正常完成。
+- 每个对象（按解析后的对象目录）同一时间只允许一个运行中的 AI 助手任务；根目录切换会取消运行中的任务，任务绑定启动时的数据根，不随根切换写到其他数据集。任务有最大步骤、模型超时和取消控制；取消会主动关闭进行中的 HTTP 连接/socket 并及时返回（ProviderError "已取消"）。任务快照提供显式 `step_limit_reached`，前端据此区分 `partial`（达到步骤上限）与正常完成。暂停是协作式的：`pause` 请求立即返回 `paused=true`，若 worker 仍在等待 provider 响应或执行当前步骤，则同时返回 `pause_pending=true`；worker 到达 `wait_while_paused` 边界并实际进入等待后 `pause_pending` 变为 `false`（并已有“已暂停”状态事件）。`resume` 或 `cancel` 会立即清除 `paused` 与 `pause_pending`。
 - 终态任务（失败/取消/达到步骤上限）可在结果卡片中重试；`track_frames` 显示“继续剩余帧”，会跳过已记录帧；有结果草稿/缺失时可直接“前往待复核队列”。
 
 ## 支持的任务
@@ -19,13 +19,13 @@ AI 助手是可选的、任务型、**只生成草稿**的视觉标注助手。�
 | 任务值 | 前端名称 | 行为 |
 | --- | --- | --- |
 | `annotate_vertebra` | 标注 L1–S1 当前椎体 | 仅允许保存/标记当前椎体草稿 |
-| `annotate_frame` | 标注当前帧 | 可保存/标记当前帧各椎体草稿 |
+| `annotate_frame` | 标注当前帧 | 可保存/标记当前帧各椎体草稿；所需目标仅包含当前帧（盲标 repeat 下仅检查该 repeat 记录）尚未记录且有模板的椎体，全部已记录时直接跳过模型请求并完成 |
 | `review` | 复核当前帧 | 只读检查当前帧标注、缺失与 QC（repeat 下不调用主标注 QC），返回简短中文要点 |
 | `track_frames` | 批量跟踪后续帧 | 对当前帧之后的 1–10 帧逐帧生成初值草稿；只写各帧尚未记录的椎体，每帧需要视觉核对；可选 `frame_count`（默认 3，盲标 repeat 内禁用） |
 
 标注任务可选使用只读初值/拟合工具：`track_from_previous`（仅主标注/非盲标可用，repeat 作用域自动隐藏）、`propose_chain_from_seed(s)` 和 `fit_template`（在粗略候选附近按轮廓/终板边缘自动拟合 `cx/cy/lam/phi_deg`，返回分数与 top 备选，不写盘）；`edge_score`、拟合分数与跟踪置信度均不作为自动验收门槛，仍需渲染看图并人工复核。
 
-`track_frames` 以当前帧之后的剩余帧为上限自动截断；每帧最多 5 个模型步骤，已有记录/缺失的椎体不会被改写；整批写入合并为一条撤销历史（`Agent：批量跟踪草稿`）。缺少可跟踪后续帧或处于盲标 repeat 时 API 返回 400。
+`track_frames` 以当前帧之后的剩余帧为上限自动截断；每帧最多 5 个模型步骤，已有记录/缺失的椎体不会被改写；整批写入合并为一条撤销历史（`Agent：批量跟踪草稿`）。缺少可跟踪后续帧或处于盲标 repeat 时 API 返回 400。`annotate_frame` 也会排除当前作用域已有记录（measurement 或 missing，含 confirmed/draft）的椎体，只把尚未记录且有模板的节段作为必需目标；盲标 repeat 只读取 repeat 记录，不读取主标注。
 
 ## 配置
 
@@ -60,12 +60,12 @@ AI 助手是可选的、任务型、**只生成草稿**的视觉标注助手。�
 | GET | `/api/agent/track_preflight?subject=&series=&frame=&frame_count=` | 批量跟踪目标预检（目标帧/待标注/跳过原因）；`repeat` 非空返回 400 |
 | GET | `/api/agent/jobs?subject=&limit=` | 某对象最近任务（内存中保留最近 24 个） |
 | POST | `/api/agent/jobs` | 创建任务：`subject/series/frame/task/vertebra?/repeat?/frame_count?` |
-| GET | `/api/agent/jobs/<id>?after=` | 轮询任务状态、事件序、结果、预览版本；含 `step_limit_reached`、`paused`；工具事件含结构化 `data`（动作、几何变换、预览版本、冲突）与 `updated_seq` |
+| GET | `/api/agent/jobs/<id>?after=` | 轮询任务状态、事件序、结果、预览版本；含 `step_limit_reached`、`paused`、`pause_pending`；工具事件含结构化 `data`（动作、几何变换、预览版本、冲突、1-based 模型轮次 `round`）与 `updated_seq`；状态事件不带 `data` |
 | POST | `/api/agent/jobs/<id>/cancel` | 请求取消，关闭进行中的 provider HTTP 连接；已完成写入仍可撤销 |
-| POST | `/api/agent/jobs/<id>/pause` | 请求在下一个模型/工具边界暂停（当前步骤结束后停住），返回含 `paused=true` 的快照；人工操作不受阻塞 |
-| POST | `/api/agent/jobs/<id>/resume` | 继续已暂停任务，返回 `paused=false` 快照 |
+| POST | `/api/agent/jobs/<id>/pause` | 请求在下一个模型/工具边界暂停（当前步骤结束后停住），返回含 `paused=true` 的快照；尚未停稳时 `pause_pending=true`（queued 任务在 worker 实际进入暂停边界前同样为 true），worker 进入等待后变 false；人工操作不受阻塞 |
+| POST | `/api/agent/jobs/<id>/resume` | 继续已暂停任务，返回 `paused=false`、`pause_pending=false` 快照 |
 | POST | `/api/agent/jobs/<id>/retry` | 重试终态任务，创建新任务并记录 `retry_of`；运行中返回 409；`track_frames` 会跳过已记录帧 |
-| GET | `/api/agent/jobs/<id>/preview` | 最近一次渲染预览 PNG；`?v=<version>` 可取保留的近期历史快照（供过程时间线缩略图） |
+| GET | `/api/agent/jobs/<id>/preview` | 最近一次渲染预览 PNG；`?v=<version>` 可取保留的最近 32 个历史快照（供过程时间线缩略图），更早版本返回 404 |
 
 任务状态为内存态，重启 sidecar 后清空；预览图只保存在内存中，不写入数据目录。导出摘要与导出 ZIP 只扫描主标注，不统计 AI 助手运行记录。
 

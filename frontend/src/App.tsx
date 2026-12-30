@@ -35,7 +35,12 @@ import { Toolbar } from './components/Toolbar';
 import { WorkbenchEdgeHandle } from './components/WorkbenchEdgeHandle';
 import { frameDraftEntries, type DialogState } from './dialogs';
 import { dedupeAgentWarnings, effectiveAgentStatus } from './lib/agentRun';
-import { foldAgentGhosts, latestActionEvent } from './lib/agentProcess';
+import {
+  describeAgentAction,
+  foldAgentGhosts,
+  isLlmSource,
+  latestActionEvent,
+} from './lib/agentProcess';
 import { preloadAgentPanel, scheduleIdlePreload } from './lib/dialogPreload';
 import { buildCommandActions } from './lib/commandActions';
 import { useAgent } from './hooks/useAgent';
@@ -114,6 +119,8 @@ export default function App() {
   );
   const [agentFollow, setAgentFollow] = useState(false);
   const [agentStepSeq, setAgentStepSeq] = useState<number | null>(null);
+  const [agentPauseBusy, setAgentPauseBusy] = useState(false);
+  const [agentResumeBusy, setAgentResumeBusy] = useState(false);
 
   useEffect(() => {
     try {
@@ -197,6 +204,7 @@ export default function App() {
     const subject = state.subject;
     const series = state.series;
     const frame = state.frame;
+    if (!agentShowProcess) return [];
     if (!job || !subject || !series || !frame) return [];
     if (job.subject !== subject) return [];
     if ((job.repeat ?? null) !== (state.activeRepeat ?? null)) return [];
@@ -216,10 +224,7 @@ export default function App() {
       if (replaying || !detail) return true;
       if (ghost.state === 'draft') {
         const measurement = detail.vertebrae?.[ghost.vertebra];
-        if (
-          measurement &&
-          (measurement.source ?? '').toLowerCase().startsWith('llm')
-        ) {
+        if (measurement && isLlmSource(measurement.source)) {
           if (!ghost.transform) return false;
           if (measurement.transform) {
             const t = measurement.transform;
@@ -244,7 +249,7 @@ export default function App() {
       }
       if (ghost.state === 'missing') {
         const record = detail.missing?.[ghost.vertebra];
-        if (record && (record.source ?? '').toLowerCase().startsWith('llm')) {
+        if (record && isLlmSource(record.source)) {
           return false;
         }
       }
@@ -258,6 +263,7 @@ export default function App() {
     state.frame,
     state.activeRepeat,
     state.context,
+    agentShowProcess,
   ]);
 
   useEffect(() => {
@@ -344,8 +350,59 @@ export default function App() {
     return liveAgentJob?.series ?? null;
   })();
   const agentPaused = Boolean(
-    agent.job?.paused || agent.activeJob?.paused,
+    agent.job?.paused ||
+      agent.activeJob?.paused ||
+      agent.job?.pause_pending ||
+      agent.activeJob?.pause_pending ||
+      agentPauseBusy ||
+      agentResumeBusy,
   );
+  const liveAgentPausePending =
+    Boolean(liveAgentJob?.pause_pending) || agentPauseBusy;
+  const liveAgentPausedConfirmed =
+    Boolean(liveAgentJob?.paused) &&
+    liveAgentJob?.pause_pending !== true &&
+    !agentPauseBusy;
+  const liveAgentStatusLabel = !liveAgentJob
+    ? ''
+    : liveAgentJob.cancel_requested
+      ? 'AI 停止中'
+      : liveAgentPausePending
+        ? 'AI 暂停中…'
+        : liveAgentPausedConfirmed
+          ? 'AI 已暂停'
+          : 'AI 正在处理';
+  const liveAgentProgress = (() => {
+    if (!liveAgentJob) return '';
+    if (liveAgentJob.task === 'track_frames') {
+      const done = liveAgentJob.result.frames?.length ?? 0;
+      const total =
+        liveAgentJob.frame_count ?? liveAgentJob.target_frames?.length ?? 0;
+      if (total > 0) return `跟踪 ${done}/${total} 帧`;
+    }
+    return `步骤 ${liveAgentJob.step}/${liveAgentJob.max_steps}`;
+  })();
+  const liveAgentAction = liveAgentLatest
+    ? describeAgentAction(liveAgentLatest)
+    : '准备中';
+  const liveAgentSummary = liveAgentJob
+    ? `${liveAgentProgress} · ${liveAgentAction}`
+    : '';
+
+  const handleLivePause = () => {
+    if (agentPauseBusy) return;
+    setAgentPauseBusy(true);
+    void agentRef.current
+      .pauseJob()
+      .finally(() => setAgentPauseBusy(false));
+  };
+  const handleLiveResume = () => {
+    if (agentResumeBusy) return;
+    setAgentResumeBusy(true);
+    void agentRef.current
+      .resumeJob()
+      .finally(() => setAgentResumeBusy(false));
+  };
 
   const handleAgentViewFrame = useCallback(
     (job: AgentJobSnapshot, targetFrame: string, targetSeries: string) => {
@@ -1102,6 +1159,7 @@ export default function App() {
             candidate={state.candidate}
             templateDraft={templateDraft}
             agentGhosts={agentGhosts}
+            agentReplay={agentStepSeq !== null}
             activeRepeat={state.activeRepeat}
             imageNonce={state.imageNonce}
             contextLoading={state.contextLoading}
@@ -1127,18 +1185,16 @@ export default function App() {
               className="agent-live-bar"
               role="status"
               aria-live="polite"
-              aria-label="AI 正在处理"
+              aria-label={`AI 状态：${liveAgentStatusLabel}`}
             >
               <span
-                className={`agent-live-status${liveAgentJob.paused ? ' is-paused' : ''}`}
+                className={`agent-live-status${
+                  liveAgentPausedConfirmed ? ' is-paused' : ''
+                }${liveAgentPausePending ? ' is-pausing' : ''}`}
               >
                 <span className="agent-live-dot" aria-hidden="true" />
                 <span className="agent-live-label">
-                  {liveAgentJob.cancel_requested
-                    ? 'AI 停止中'
-                    : liveAgentJob.paused
-                      ? 'AI 已暂停'
-                      : 'AI 正在处理'}
+                  {liveAgentStatusLabel}
                 </span>
               </span>
               {liveAgentFrame ? (
@@ -1146,6 +1202,9 @@ export default function App() {
                   {liveAgentFrame}
                 </span>
               ) : null}
+              <span className="agent-live-summary" title={liveAgentSummary}>
+                {liveAgentSummary}
+              </span>
               <span className="agent-live-actions">
                 {liveAgentFrame &&
                 (liveAgentFrame !== state.frame ||
@@ -1164,6 +1223,35 @@ export default function App() {
                     查看
                   </button>
                 ) : null}
+                {liveAgentPausedConfirmed ? (
+                  <button
+                    type="button"
+                    className="btn btn-xs agent-live-pause-btn"
+                    onClick={handleLiveResume}
+                    disabled={agentResumeBusy}
+                    title="继续 AI 任务"
+                  >
+                    继续
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-xs agent-live-pause-btn"
+                    onClick={handleLivePause}
+                    disabled={
+                      liveAgentJob.cancel_requested ||
+                      liveAgentPausePending ||
+                      agentPauseBusy
+                    }
+                    title={
+                      liveAgentPausePending
+                        ? '正在等待当前步骤结束并暂停'
+                        : '暂停 AI 任务'
+                    }
+                  >
+                    {liveAgentPausePending ? '暂停中…' : '暂停'}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-xs"
@@ -1321,6 +1409,9 @@ export default function App() {
                 onSelectJob={agent.selectJob}
                 onClearJob={agent.clearJob}
                 onRetryJob={(job) => void agent.retryJob(job.id)}
+                onViewFrame={(job) =>
+                  handleAgentViewFrame(job, job.frame, job.series)
+                }
                 onOpenReviewQueue={() => {
                   if (stateRef.current.subject) setDialog({ type: 'reviewQueue' });
                 }}
@@ -1330,9 +1421,9 @@ export default function App() {
                 onToggleFollowAgent={setAgentFollow}
                 selectedStepSeq={agentStepSeq}
                 onSelectStepSeq={setAgentStepSeq}
-                onPause={() => void agent.pauseJob()}
-                onResume={() => void agent.resumeJob()}
-                onTakeover={() => void handleAgentTakeover()}
+                onPause={() => agent.pauseJob()}
+                onResume={() => agent.resumeJob()}
+                onTakeover={() => handleAgentTakeover()}
               />
             </Suspense>
           )}

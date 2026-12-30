@@ -56,6 +56,8 @@ export interface AgentActionData {
   frame?: string | null;
   series?: string | null;
   vertebra?: string | null;
+  /** 1-based model round that produced this event (optional, backend may omit). */
+  round?: number | null;
   before?: Partial<AgentActionCandidate> | null;
   transform?: AgentActionCandidate | null;
   candidates?: AgentActionCandidate[];
@@ -164,6 +166,8 @@ export interface AgentJobSnapshot {
   step_limit_reached?: boolean;
   cancel_requested: boolean;
   paused?: boolean;
+  /** Pause requested but the worker has not reached a safe boundary yet. */
+  pause_pending?: boolean;
   progress: number;
   events: AgentToolEvent[];
   next_seq: number;

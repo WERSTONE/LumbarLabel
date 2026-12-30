@@ -1201,3 +1201,402 @@
     animation: none;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Process timeline hierarchy, compact density and narrow inspector    */
+/* ------------------------------------------------------------------ */
+.agent-panel .agent-process-list {
+  max-height: clamp(120px, 30vh, 252px);
+  padding: 4px 4px 5px;
+  gap: 2px;
+  scrollbar-gutter: stable;
+}
+
+.agent-process-step-btn {
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 6px 5px 4px;
+}
+
+.agent-step-index {
+  flex: none;
+  min-width: 15px;
+  margin-top: 3px;
+  text-align: right;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-process-step .agent-step-icon {
+  width: 20px;
+  height: 20px;
+  margin-top: 0;
+  flex: none;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.065);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--step-color, var(--muted));
+}
+
+.agent-process-step .agent-step-icon .spinner {
+  width: 10px;
+  height: 10px;
+}
+
+.agent-process-step.is-kind-read {
+  --step-color: #9ba8ba;
+}
+
+.agent-process-step.is-kind-render {
+  --step-color: #64d2ff;
+}
+
+.agent-process-step.is-kind-observe {
+  --step-color: #5ac8fa;
+}
+
+.agent-process-step.is-kind-candidate {
+  --step-color: #bf5af2;
+}
+
+.agent-process-step.is-kind-fit {
+  --step-color: #ff9f0a;
+}
+
+.agent-process-step.is-kind-adjust {
+  --step-color: #ffd60a;
+}
+
+.agent-process-step.is-kind-save {
+  --step-color: #30d158;
+}
+
+.agent-process-step.is-kind-missing {
+  --step-color: #ffb35c;
+}
+
+.agent-process-step.is-kind-error {
+  --step-color: #ff6961;
+}
+
+.agent-process-step.is-kind-error .agent-step-icon,
+.agent-process-step.is-error .agent-step-icon {
+  --step-color: var(--red);
+  background: rgba(255, 69, 58, 0.12);
+  border-color: rgba(255, 69, 58, 0.24);
+}
+
+.agent-process-step.is-kind-missing .agent-step-icon {
+  background: rgba(255, 159, 10, 0.1);
+  border-color: rgba(255, 159, 10, 0.22);
+}
+
+.agent-process-step.is-active .agent-process-step-btn {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.agent-process-step.is-active .agent-step-index {
+  color: #9cc9ff;
+}
+
+.agent-step-flag {
+  flex: none;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(10, 132, 255, 0.3);
+  background: rgba(10, 132, 255, 0.16);
+  color: #d4ebff;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 13px;
+}
+
+.agent-step-meta-row {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.agent-step-kind {
+  flex: none;
+  color: var(--step-color, var(--muted));
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.agent-process .agent-step-detail,
+.agent-process-step.is-error .agent-step-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  -webkit-line-clamp: unset;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.agent-process-step.is-conflict .agent-step-kind {
+  color: #ffb35c;
+}
+
+.agent-round-header {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 1px;
+  color: var(--faint);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+}
+
+.agent-round-header::after {
+  content: '';
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--border-soft);
+  opacity: 0.72;
+}
+
+.agent-process-thumb {
+  width: 46px;
+  height: 32px;
+}
+
+.agent-process-thumb.is-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-style: dashed;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--faint);
+  font-size: 9px;
+  line-height: 1.1;
+  text-align: center;
+}
+
+.agent-process-toolbar {
+  gap: 4px 6px;
+}
+
+.agent-process-playback {
+  gap: 3px;
+}
+
+.agent-process-hint {
+  flex: 1 1 88px;
+  text-align: right;
+}
+
+.agent-preview {
+  min-width: 0;
+}
+
+.agent-preview img {
+  max-width: 100%;
+  max-height: clamp(96px, 20vh, 180px);
+}
+
+.agent-preview.is-fallback {
+  min-height: 72px;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.025);
+  border-style: dashed;
+}
+
+.agent-preview-fallback {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.agent-status.is-running.is-pausing {
+  color: #ffe066;
+  background: rgba(255, 214, 10, 0.1);
+  border-color: rgba(255, 214, 10, 0.28);
+}
+
+.agent-status.is-running.is-pausing .agent-status-dot {
+  background: var(--yellow);
+  box-shadow: 0 0 0 2.5px rgba(255, 214, 10, 0.16);
+  animation: agent-pulse 1.1s ease-in-out infinite;
+}
+
+.agent-control-btn.agent-pause-btn.is-pausing:disabled {
+  opacity: 0.72;
+  color: #ffe066;
+  border-color: rgba(255, 214, 10, 0.28);
+  background: rgba(255, 214, 10, 0.08);
+}
+
+.agent-running-actions .btn {
+  white-space: nowrap;
+}
+
+@media (max-width: 1100px) {
+  .agent-scroll {
+    padding: 8px 9px 10px;
+    gap: 6px;
+  }
+
+  .agent-job {
+    padding: 8px 9px;
+  }
+
+  .agent-process-playback .btn {
+    padding: 0 6px;
+  }
+
+  .agent-process-tool {
+    max-width: 64px;
+  }
+
+  .agent-result-actions .btn {
+    height: 28px;
+  }
+}
+
+@media (max-height: 700px) {
+  .agent-panel .agent-process-list {
+    max-height: clamp(150px, 30vh, 210px);
+  }
+
+  .agent-job {
+    padding: 7px 8px;
+    gap: 5px;
+  }
+
+  .agent-process-step-btn {
+    gap: 5px;
+    padding: 4px 5px 4px 3px;
+  }
+
+  .agent-process-thumb {
+    width: 40px;
+    height: 28px;
+  }
+
+  .agent-preview img {
+    max-height: 112px;
+  }
+
+  .agent-process .agent-step-title {
+    font-size: 10.5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-status.is-running.is-pausing .agent-status-dot {
+    animation: none;
+    opacity: 1;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Layout stability: keep panel/job/timeline rows from flex-shrinking  */
+/* so scrolling happens in .agent-scroll and .agent-process-list.      */
+/* ------------------------------------------------------------------ */
+.agent-scroll > .agent-job,
+.agent-scroll > .agent-head,
+.agent-scroll > .agent-controls,
+.agent-scroll > .agent-track-row,
+.agent-scroll > .agent-track-targets,
+.agent-scroll > .agent-recent,
+.agent-scroll > .agent-idle,
+.agent-scroll > .agent-error,
+.agent-scroll > .agent-empty {
+  flex: 0 0 auto;
+}
+
+.agent-job {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.agent-job > * {
+  flex: 0 0 auto;
+}
+
+.agent-panel .agent-process,
+.agent-panel .agent-process-list,
+.agent-panel .agent-steps,
+.agent-panel .agent-results,
+.agent-panel .agent-frames,
+.agent-panel .agent-warnings,
+.agent-panel .agent-result-actions,
+.agent-panel .agent-preview {
+  flex: 0 0 auto;
+}
+
+.agent-panel .agent-process-list {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.agent-panel .agent-process-list > *,
+.agent-panel .agent-process-step,
+.agent-panel .agent-process-step-btn {
+  flex: 0 0 auto;
+}
+
+.agent-job-frame-btn {
+  display: inline-flex;
+  align-items: center;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  font: inherit;
+  font-size: 10px;
+}
+
+.agent-job-frame-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.agent-controls.is-running > .agent-task-dropdown {
+  flex: 1 1 100%;
+}
+
+.agent-controls.is-running > .agent-running-actions {
+  flex: 1 1 100%;
+  width: 100%;
+}
+
+.agent-controls.is-running > .agent-running-actions .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-inline: 6px;
+}
+
+.agent-controls.is-running > .agent-foreign-job {
+  flex: 1 1 100%;
+}
+
+.agent-step-round {
+  flex: none;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 13px;
+  letter-spacing: 0.02em;
+}

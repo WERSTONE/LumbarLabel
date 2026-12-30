@@ -158,6 +158,7 @@ pub fn build_action_data(
     frame: &str,
     series: &str,
     preview_version: Option<u64>,
+    round: i32,
 ) -> Value {
     let mut map = Map::new();
     map.insert("tool".to_string(), Value::String(tool.to_string()));
@@ -167,6 +168,7 @@ pub fn build_action_data(
     );
     map.insert("frame".to_string(), Value::String(frame.to_string()));
     map.insert("series".to_string(), Value::String(series.to_string()));
+    map.insert("round".to_string(), json!(round));
     insert_opt(
         &mut map,
         "preview_version",
@@ -379,8 +381,18 @@ mod tests {
             "score": 0.62, "initial_score": 0.31, "improvement": 0.31,
             "alternatives": [{"candidate": {"vertebra": "L3", "cx": 14, "cy": 21, "lam": 0.5, "phi_deg": 6}, "score": 0.55}]
         });
-        let data = build_action_data("fit_template", &args, Some(&result), None, "f0233.jpg", "low", Some(4));
+        let data = build_action_data(
+            "fit_template",
+            &args,
+            Some(&result),
+            None,
+            "f0233.jpg",
+            "low",
+            Some(4),
+            2,
+        );
         assert_eq!(data["action"], "fit");
+        assert_eq!(data["round"], 2);
         assert_eq!(data["preview_version"], 4);
         assert_eq!(data["candidate"], Value::Null); // only transform, not raw nested
         assert_eq!(data["transform"]["cx"], 12.5);
@@ -400,8 +412,10 @@ mod tests {
             "f0233.jpg",
             "low",
             None,
+            1,
         );
         assert_eq!(adjusted["action"], "transform");
+        assert_eq!(adjusted["round"], 1);
         assert_eq!(adjusted["before"]["cy"], 20.0);
         assert_eq!(adjusted["transform"]["cy"], 23.0);
         assert_eq!(adjusted["delta"]["dy"], 3.0);
@@ -424,8 +438,10 @@ mod tests {
             "f0233.jpg",
             "low",
             None,
+            2,
         );
         assert_eq!(save["action"], "save_draft");
+        assert_eq!(save["round"], 2);
         assert_eq!(save["candidates"][0]["vertebra"], "L1");
         assert_eq!(save["transform"]["vertebra"], "L1");
         assert_eq!(save["skipped"][0]["vertebra"], "L2");
@@ -439,8 +455,10 @@ mod tests {
             "f0233.jpg",
             "low",
             None,
+            3,
         );
         assert_eq!(missing["action"], "mark_missing");
+        assert_eq!(missing["round"], 3);
         assert_eq!(missing["reason"], "endplate_not_visible");
 
         let conflict = build_action_data(
@@ -451,8 +469,10 @@ mod tests {
             "f0233.jpg",
             "low",
             None,
+            1,
         );
         assert_eq!(conflict["status"], "error");
+        assert_eq!(conflict["round"], 1);
         assert_eq!(conflict["conflict"], "confirmed");
         assert_eq!(conflict["vertebra"], "L1");
 
@@ -464,8 +484,10 @@ mod tests {
             "f0233.jpg",
             "low",
             None,
+            1,
         );
         assert_eq!(manual["conflict"], "manual_draft");
+        assert_eq!(manual["round"], 1);
     }
 
     #[test]
@@ -483,8 +505,10 @@ mod tests {
             "R01.jpg",
             "high",
             Some(1),
+            1,
         );
         assert_eq!(render["action"], "observe_frame");
+        assert_eq!(render["round"], 1);
         assert_eq!(render["candidates"].as_array().unwrap().len(), 2);
         assert_eq!(render["preview_version"], 1);
         assert!(render.get("transform").is_none());
@@ -500,8 +524,10 @@ mod tests {
             "R01.jpg",
             "high",
             None,
+            2,
         );
         assert_eq!(chain["action"], "propose");
+        assert_eq!(chain["round"], 2);
         assert_eq!(chain["skipped_levels"], json!(["S1"]));
     }
 }

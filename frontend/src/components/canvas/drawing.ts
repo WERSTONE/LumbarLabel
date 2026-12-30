@@ -1,5 +1,5 @@
 import type { Measurement, Point, TemplateVariant } from '../../api/types';
-import type { AgentGhost } from '../../lib/agentProcess';
+import { conciseGhostReason, type AgentGhost } from '../../lib/agentProcess';
 import {
   boundingBox,
   buildTemplateDraftGeometry,
@@ -70,6 +70,135 @@ function roundRectPath(
   ctx.closePath();
 }
 
+export interface LabelRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface LabelBounds {
+  width: number;
+  height: number;
+}
+
+interface ChipLayout {
+  text: string;
+  width: number;
+  height: number;
+  padX: number;
+}
+
+function measureTextWidth(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  fontSize: number,
+): number {
+  try {
+    if (typeof ctx.measureText === 'function') {
+      const measured = ctx.measureText(text);
+      if (measured && Number.isFinite(measured.width)) return measured.width;
+    }
+  } catch {
+    // jsdom test doubles may not implement measureText.
+  }
+  return Array.from(text).length * fontSize * 0.62;
+}
+
+function truncateToWidth(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  fontSize: number,
+): string {
+  if (maxWidth <= 0) return '';
+  if (measureTextWidth(ctx, text, fontSize) <= maxWidth) return text;
+  const chars = Array.from(text);
+  let low = 0;
+  let high = chars.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    const candidate = `${chars.slice(0, mid).join('')}…`;
+    if (measureTextWidth(ctx, candidate, fontSize) <= maxWidth) low = mid;
+    else high = mid - 1;
+  }
+  if (low <= 0) return '…';
+  return `${chars.slice(0, low).join('')}…`;
+}
+
+function layoutChip(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  fontSize: number,
+  chip: boolean,
+  bounds?: LabelBounds | null,
+  maxWidth?: number,
+): ChipLayout {
+  const padX = chip ? 5 : 4;
+  const height = fontSize + (chip ? 8 : 7);
+  let allowed = Number.POSITIVE_INFINITY;
+  if (bounds && bounds.width > 0) allowed = Math.max(16, bounds.width - 6);
+  if (typeof maxWidth === 'number' && maxWidth > 0) {
+    allowed = Math.min(allowed, maxWidth);
+  }
+  const innerMax = Number.isFinite(allowed)
+    ? Math.max(4, allowed - padX * 2)
+    : Number.POSITIVE_INFINITY;
+  const fitted = Number.isFinite(innerMax)
+    ? truncateToWidth(ctx, text, innerMax, fontSize)
+    : text;
+  const width = measureTextWidth(ctx, fitted, fontSize) + padX * 2;
+  return { text: fitted, width, height, padX };
+}
+
+function clampChipPosition(
+  x: number,
+  yTop: number,
+  width: number,
+  height: number,
+  bounds?: LabelBounds | null,
+): { x: number; y: number } {
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
+    return { x, y: yTop };
+  }
+  const margin = 3;
+  const maxX = Math.max(margin, bounds.width - width - margin);
+  const maxY = Math.max(margin, bounds.height - height - margin);
+  return {
+    x: Math.min(Math.max(margin, x), maxX),
+    y: Math.min(Math.max(margin, yTop), maxY),
+  };
+}
+
+function renderChipLayout(
+  ctx: CanvasRenderingContext2D,
+  layout: ChipLayout,
+  x: number,
+  yTop: number,
+  color: string,
+  fontSize: number,
+  chip: boolean,
+  emphasis: boolean,
+): void {
+  ctx.save();
+  ctx.font = `600 ${fontSize}px ${FONT_STACK}`;
+  ctx.textBaseline = 'middle';
+  if (chip) {
+    roundRectPath(ctx, x, yTop, layout.width, layout.height, 4);
+    ctx.fillStyle = emphasis ? LABEL_BG_EMPHASIS : LABEL_BG;
+    ctx.fill();
+    ctx.strokeStyle = withAlpha(color, emphasis ? 0.72 : 0.46);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
+    ctx.fillText(layout.text, x + layout.padX + 1, yTop + layout.height / 2 + 1.5);
+  }
+  ctx.fillStyle = color;
+  ctx.fillText(layout.text, x + layout.padX, yTop + layout.height / 2 + 0.5);
+  ctx.restore();
+}
+
 function drawChip(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -79,27 +208,130 @@ function drawChip(
   fontSize: number,
   chip = true,
   emphasis = false,
-): void {
-  ctx.save();
-  ctx.font = `600 ${fontSize}px ${FONT_STACK}`;
-  ctx.textBaseline = 'middle';
-  const padX = chip ? 5 : 4;
-  const height = fontSize + (chip ? 8 : 7);
-  const width = ctx.measureText(text).width + padX * 2;
-  if (chip) {
-    roundRectPath(ctx, x, yTop, width, height, 4);
-    ctx.fillStyle = emphasis ? LABEL_BG_EMPHASIS : LABEL_BG;
-    ctx.fill();
-    ctx.strokeStyle = withAlpha(color, emphasis ? 0.72 : 0.46);
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  } else {
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
-    ctx.fillText(text, x + padX + 1, yTop + height / 2 + 1.5);
+  bounds?: LabelBounds | null,
+  maxWidth?: number,
+): LabelRect {
+  const layout = layoutChip(ctx, text, fontSize, chip, bounds, maxWidth);
+  const pos = clampChipPosition(x, yTop, layout.width, layout.height, bounds);
+  renderChipLayout(ctx, layout, pos.x, pos.y, color, fontSize, chip, emphasis);
+  return { x: pos.x, y: pos.y, width: layout.width, height: layout.height };
+}
+
+function canvasLabelBounds(ctx: CanvasRenderingContext2D): LabelBounds | null {
+  const canvas = ctx.canvas as { width?: number; height?: number } | null | undefined;
+  if (!canvas) return null;
+  const width = canvas.width;
+  const height = canvas.height;
+  if (
+    typeof width === 'number' &&
+    Number.isFinite(width) &&
+    width > 0 &&
+    typeof height === 'number' &&
+    Number.isFinite(height) &&
+    height > 0
+  ) {
+    return { width, height };
   }
-  ctx.fillStyle = color;
-  ctx.fillText(text, x + padX, yTop + height / 2 + 0.5);
-  ctx.restore();
+  return null;
+}
+
+function overlapArea(a: LabelRect, b: LabelRect, pad = 0): number {
+  const x1 = Math.max(a.x, b.x - pad);
+  const y1 = Math.max(a.y, b.y - pad);
+  const x2 = Math.min(a.x + a.width, b.x + b.width + pad);
+  const y2 = Math.min(a.y + a.height, b.y + b.height + pad);
+  if (x2 <= x1 || y2 <= y1) return 0;
+  return (x2 - x1) * (y2 - y1);
+}
+
+function drawPlacedGhostChip(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  color: string,
+  fontSize: number,
+  anchor: LabelRect,
+  bounds: LabelBounds | null,
+  occupied: LabelRect[] | undefined,
+  chip = true,
+  emphasis = false,
+  maxWidth?: number,
+): LabelRect {
+  const layout = layoutChip(ctx, text, fontSize, chip, bounds, maxWidth);
+  const gap = 5;
+  const candidates: Array<{ x: number; y: number }> = [
+    { x: anchor.x, y: anchor.y - layout.height - gap },
+    { x: anchor.x + anchor.width - layout.width, y: anchor.y - layout.height - gap },
+    { x: anchor.x, y: anchor.y + anchor.height + gap },
+    {
+      x: anchor.x + anchor.width - layout.width,
+      y: anchor.y + anchor.height + gap,
+    },
+    {
+      x: anchor.x + anchor.width + gap,
+      y: anchor.y + (anchor.height - layout.height) / 2,
+    },
+    {
+      x: anchor.x - layout.width - gap,
+      y: anchor.y + (anchor.height - layout.height) / 2,
+    },
+    {
+      x: anchor.x + (anchor.width - layout.width) / 2,
+      y: anchor.y - layout.height - gap,
+    },
+    {
+      x: anchor.x + (anchor.width - layout.width) / 2,
+      y: anchor.y + anchor.height + gap,
+    },
+  ];
+  let bestPos = clampChipPosition(
+    candidates[0].x,
+    candidates[0].y,
+    layout.width,
+    layout.height,
+    bounds,
+  );
+  let bestRect: LabelRect = {
+    x: bestPos.x,
+    y: bestPos.y,
+    width: layout.width,
+    height: layout.height,
+  };
+  let bestOverlap = Number.POSITIVE_INFINITY;
+  for (const candidate of candidates) {
+    const pos = clampChipPosition(
+      candidate.x,
+      candidate.y,
+      layout.width,
+      layout.height,
+      bounds,
+    );
+    const rect: LabelRect = {
+      x: pos.x,
+      y: pos.y,
+      width: layout.width,
+      height: layout.height,
+    };
+    const overlap = occupied
+      ? occupied.reduce((sum, item) => sum + overlapArea(rect, item, 3), 0)
+      : 0;
+    if (overlap < bestOverlap) {
+      bestOverlap = overlap;
+      bestPos = pos;
+      bestRect = rect;
+    }
+  }
+  renderChipLayout(
+    ctx,
+    layout,
+    bestPos.x,
+    bestPos.y,
+    color,
+    fontSize,
+    chip,
+    emphasis,
+  );
+  if (occupied) occupied.push(bestRect);
+  return bestRect;
 }
 
 function drawDotCross(
@@ -192,7 +424,7 @@ function drawArrow(
 }
 
 function labelPosition(
-  ctx: CanvasRenderingContext2D,
+  _ctx: CanvasRenderingContext2D,
   contour: readonly Point[],
   view: Viewport,
   fontSize: number,
@@ -204,9 +436,7 @@ function labelPosition(
   const height = fontSize + 8;
   let yTop = top - height - 6;
   if (yTop < 4) yTop = bottom + 6;
-  let x = left;
-  const maxWidth = Math.max(40, ctx.canvas.width); // rough guard; clipped by canvas anyway
-  if (x > maxWidth) x = maxWidth - 1;
+  const x = left;
   return { x, yTop };
 }
 
@@ -257,8 +487,9 @@ export function drawMeasurement(
   labelMode: LabelMode,
   project: (x: number, y: number) => [number, number],
   hovered = false,
-): void {
-  if (measurement.contour.length < 2) return;
+  bounds?: LabelBounds | null,
+): LabelRect | null {
+  if (measurement.contour.length < 2) return null;
   const isDraft = measurement.review_state === 'draft';
   const statusColor = isDraft ? C_DRAFT : C_CONFIRMED;
   const color = selected ? C_SELECTED : statusColor;
@@ -318,7 +549,7 @@ export function drawMeasurement(
     );
   }
 
-  if (labelMode === 'off') return;
+  if (labelMode === 'off') return null;
   const full = selected || labelMode === 'full';
   let label: string;
   if (!full) {
@@ -333,7 +564,17 @@ export function drawMeasurement(
   }
   const fontSize = full ? 12 : 11;
   const pos = labelPosition(ctx, measurement.contour, view, fontSize);
-  drawChip(ctx, pos.x, pos.yTop, label, color, fontSize, true, selected);
+  return drawChip(
+    ctx,
+    pos.x,
+    pos.yTop,
+    label,
+    color,
+    fontSize,
+    true,
+    selected,
+    bounds ?? canvasLabelBounds(ctx),
+  );
 }
 
 export function drawCandidate(
@@ -699,6 +940,10 @@ export function drawTemplateDraft(
 export interface AgentGhostDrawOptions {
   /** Image-space fallback anchor (e.g. existing missing record anchor). */
   anchor?: [number, number] | null;
+  /** Canvas viewport in CSS pixels used to clamp ghost labels. */
+  bounds?: LabelBounds | null;
+  /** Rects already occupied by manual labels / earlier ghost labels. */
+  occupied?: LabelRect[];
 }
 
 const C_GHOST_CANDIDATE = '#bf5af2';
@@ -709,10 +954,6 @@ const C_GHOST_CONFLICT = '#ff453a';
 function ghostAngleText(angle: number): string {
   const rounded = Number(angle.toFixed(1));
   return `${Object.is(rounded, -0) ? 0 : rounded}°`;
-}
-
-function truncateGhostText(value: string, max: number): string {
-  return value.length > max ? `${value.slice(0, Math.max(1, max - 1))}…` : value;
 }
 
 function ghostActionVerb(action: string | null | undefined): string {
@@ -752,10 +993,12 @@ export function drawAgentGhost(
   ctx: CanvasRenderingContext2D,
   ghost: AgentGhost,
   template: TemplateVariant | null,
-  view: Viewport,
+  _view: Viewport,
   project: (x: number, y: number) => [number, number],
   options: AgentGhostDrawOptions = {},
 ): void {
+  const bounds = options.bounds ?? canvasLabelBounds(ctx);
+  const occupied = options.occupied;
   const transform = ghost.transform;
   const geom =
     transform && template
@@ -806,16 +1049,19 @@ export function drawAgentGhost(
     ctx.lineWidth = 1.9;
     ctx.stroke();
     ctx.restore();
-    const reason = ghost.reason
-      ? ` · ${truncateGhostText(ghost.reason, 28)}`
-      : '';
-    drawChip(
+    const concise = conciseGhostReason(ghost.reason);
+    const reason = concise ? ` · ${concise}` : '';
+    drawPlacedGhostChip(
       ctx,
-      x + radius + 6,
-      y - 12,
       `AI 缺失 · ${ghost.vertebra}${reason}`,
       C_GHOST_MISSING,
       11,
+      { x: x - radius, y: y - radius, width: radius * 2, height: radius * 2 },
+      bounds,
+      occupied,
+      true,
+      false,
+      320,
     );
     return;
   }
@@ -830,6 +1076,14 @@ export function drawAgentGhost(
   if (geom && geom.contour.length >= 2) {
     const points = geom.contour.map(([x, y]) => project(x, y));
     const [cx, cy] = project(geom.centroid[0], geom.centroid[1]);
+    const xs = points.map(([x]) => x);
+    const ys = points.map(([, y]) => y);
+    const anchorBox: LabelRect = {
+      x: Math.min(...xs),
+      y: Math.min(...ys),
+      width: Math.max(1, Math.max(...xs) - Math.min(...xs)),
+      height: Math.max(1, Math.max(...ys) - Math.min(...ys)),
+    };
 
     ctx.save();
     ctx.lineJoin = 'round';
@@ -896,15 +1150,12 @@ export function drawAgentGhost(
 
     drawDotCross(ctx, cx, cy, color);
 
-    const pos = labelPosition(ctx, geom.contour, view, 12);
     let label: string;
     if (ghost.state === 'draft') {
       label = `AI 草稿 · ${ghost.vertebra}`;
     } else if (ghost.state === 'conflict') {
-      const reason = ghost.reason
-        ? `：${truncateGhostText(ghost.reason, 24)}`
-        : '';
-      label = `AI 冲突 · ${ghost.vertebra}${reason}`;
+      const reason = conciseGhostReason(ghost.reason);
+      label = `AI 冲突 · ${ghost.vertebra}${reason ? ` · ${reason}` : ''}`;
     } else {
       const angle = transform?.angle_deg ?? transform?.phi_deg ?? 0;
       const lam = transform?.lam ?? 1;
@@ -914,12 +1165,20 @@ export function drawAgentGhost(
         ghostAngleText(angle),
         `· ${ghostActionVerb(ghost.action)}`,
       ];
-      if (typeof ghost.score === 'number' && Number.isFinite(ghost.score)) {
-        parts.push(`score ${ghost.score.toFixed(2)}`);
-      }
       label = parts.join(' ');
     }
-    drawChip(ctx, pos.x, pos.yTop, label, color, 12, true, ghost.state === 'candidate');
+    drawPlacedGhostChip(
+      ctx,
+      label,
+      color,
+      12,
+      anchorBox,
+      bounds,
+      occupied,
+      true,
+      ghost.state === 'candidate',
+      320,
+    );
     return;
   }
 
@@ -940,14 +1199,23 @@ export function drawAgentGhost(
   if (ghost.state === 'draft') {
     fallbackLabel = `AI 草稿 · ${ghost.vertebra}`;
   } else if (ghost.state === 'conflict') {
-    const reason = ghost.reason
-      ? `：${truncateGhostText(ghost.reason, 24)}`
-      : '';
-    fallbackLabel = `AI 冲突 · ${ghost.vertebra}${reason}`;
+    const reason = conciseGhostReason(ghost.reason);
+    fallbackLabel = `AI 冲突 · ${ghost.vertebra}${reason ? ` · ${reason}` : ''}`;
   } else {
     const angle = transform?.angle_deg ?? transform?.phi_deg ?? 0;
     const lam = transform?.lam ?? 1;
     fallbackLabel = `AI ${ghost.vertebra} ×${lam.toFixed(2)} ${ghostAngleText(angle)} · ${ghostActionVerb(ghost.action)}`;
   }
-  drawChip(ctx, px + 10, py - 24, fallbackLabel, color, 11.5);
+  drawPlacedGhostChip(
+    ctx,
+    fallbackLabel,
+    color,
+    11.5,
+    { x: px - 10, y: py - 10, width: 20, height: 20 },
+    bounds,
+    occupied,
+    true,
+    false,
+    320,
+  );
 }

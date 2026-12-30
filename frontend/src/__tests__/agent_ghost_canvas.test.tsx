@@ -5,12 +5,13 @@ import { Canvas } from '../components/Canvas';
 import { drawAgentGhost } from '../components/canvas/drawing';
 import { render } from './test_utils';
 
-function createRecordingContext() {
+function createRecordingContext(canvasSize = { width: 800, height: 600 }) {
   const texts: string[] = [];
+  const textCalls: Array<{ text: string; x: number; y: number }> = [];
   const strokes: Array<{ strokeStyle: string; lineWidth: number }> = [];
   const state = { fillStyle: '', strokeStyle: '', lineWidth: 1 };
   const ctx: Record<string, unknown> = {
-    canvas: { width: 800, height: 600 },
+    canvas: canvasSize,
   };
   Object.defineProperties(ctx, {
     fillStyle: {
@@ -45,11 +46,17 @@ function createRecordingContext() {
   ctx.stroke = () => {
     strokes.push({ strokeStyle: state.strokeStyle, lineWidth: state.lineWidth });
   };
-  ctx.fillText = (text: string) => {
+  ctx.fillText = (text: string, x: number, y: number) => {
     texts.push(text);
+    textCalls.push({ text, x, y });
   };
   ctx.measureText = (text: string) => ({ width: String(text).length * 7 });
-  return { ctx: ctx as unknown as CanvasRenderingContext2D, texts, strokes };
+  return {
+    ctx: ctx as unknown as CanvasRenderingContext2D,
+    texts,
+    textCalls,
+    strokes,
+  };
 }
 
 const template: TemplateVariant = {
@@ -100,7 +107,7 @@ afterEach(() => {
 });
 
 describe('drawAgentGhost', () => {
-  it('draws candidate contour, endplate, label with score and movement trail', () => {
+  it('draws candidate contour, endplate, compact label and movement trail', () => {
     const { ctx, texts } = createRecordingContext();
     drawAgentGhost(ctx, makeGhost({ score: 0.42 }), template, view, project, {
       anchor: null,
@@ -110,7 +117,7 @@ describe('drawAgentGhost', () => {
     expect(label).toContain('×0.31');
     expect(label).toContain('12°');
     expect(label).toContain('拟合');
-    expect(label).toContain('score 0.42');
+    expect(label).not.toContain('score 0.42');
   });
 
   it('draws before-transform path when the candidate moved', () => {
@@ -153,7 +160,7 @@ describe('drawAgentGhost', () => {
       { anchor: [320, 560] },
     );
     expect(missing.texts.join(' ')).toContain('AI 缺失 · L3');
-    expect(missing.texts.join(' ')).toContain('endplate_not_visible');
+    expect(missing.texts.join(' ')).toContain('终板不可见');
 
     const conflict = createRecordingContext();
     drawAgentGhost(
@@ -168,7 +175,7 @@ describe('drawAgentGhost', () => {
       project,
     );
     expect(conflict.texts.join(' ')).toContain('AI 冲突 · L3');
-    expect(conflict.texts.join(' ')).toContain('manual draft exists');
+    expect(conflict.texts.join(' ')).toContain('人工草稿');
 
     const anchorOnly = createRecordingContext();
     drawAgentGhost(
@@ -180,6 +187,66 @@ describe('drawAgentGhost', () => {
       { anchor: [10, 10] },
     );
     expect(anchorOnly.texts.join(' ')).toContain('AI 缺失 · L3');
+  });
+
+  it('clamps and truncates ghost chips inside narrow canvas bounds', () => {
+    const width = 150;
+    const height = 110;
+    const { ctx, textCalls } = createRecordingContext({ width, height });
+    drawAgentGhost(
+      ctx,
+      makeGhost({
+        vertebra: 'L3',
+        state: 'conflict',
+        transform: { cx: 142, cy: 96, lam: 0.31, phi_deg: 12 },
+        beforeTransform: null,
+        reason: 'a_very_long_conflict_reason_for_narrow_canvas',
+      }),
+      template,
+      view,
+      project,
+      { bounds: { width, height } },
+    );
+    const label = textCalls[textCalls.length - 1];
+    expect(label).toBeDefined();
+    expect(label.x).toBeGreaterThanOrEqual(3);
+    expect(label.y).toBeGreaterThan(0);
+    expect(label.y).toBeLessThan(height);
+    const textWidth = Array.from(label.text).length * 7;
+    const chipLeft = label.x - 5;
+    expect(chipLeft).toBeGreaterThanOrEqual(2.5);
+    expect(chipLeft + textWidth + 10).toBeLessThanOrEqual(width - 2.5);
+    expect(label.text).toContain('…');
+  });
+
+  it('moves duplicate ghost labels away from occupied manual labels', () => {
+    const first = createRecordingContext();
+    const occupied: Array<{ x: number; y: number; width: number; height: number }> = [];
+    drawAgentGhost(
+      first.ctx,
+      makeGhost({ vertebra: 'L3' }),
+      template,
+      view,
+      project,
+      { bounds: { width: 800, height: 600 }, occupied },
+    );
+    const second = createRecordingContext();
+    drawAgentGhost(
+      second.ctx,
+      makeGhost({ vertebra: 'L4' }),
+      template,
+      view,
+      project,
+      { bounds: { width: 800, height: 600 }, occupied },
+    );
+    const firstLabel = first.textCalls.find((call) => call.text.includes('AI L3'));
+    const secondLabel = second.textCalls.find((call) => call.text.includes('AI L4'));
+    expect(firstLabel).toBeDefined();
+    expect(secondLabel).toBeDefined();
+    expect(
+      firstLabel!.x !== secondLabel!.x || firstLabel!.y !== secondLabel!.y,
+    ).toBe(true);
+    expect(occupied).toHaveLength(2);
   });
 });
 

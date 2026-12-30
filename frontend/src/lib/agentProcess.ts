@@ -60,6 +60,18 @@ const TOOL_ACTION_MAP: Record<string, string> = {
   get_qc_issues: 'read',
 };
 
+export type AgentActionKind =
+  | 'read'
+  | 'render'
+  | 'observe'
+  | 'candidate'
+  | 'fit'
+  | 'adjust'
+  | 'save'
+  | 'missing'
+  | 'error'
+  | 'other';
+
 const CANDIDATE_ACTIONS = new Set([
   'observe_frame',
   'observe_vertebra',
@@ -140,6 +152,161 @@ function inferAction(event: AgentToolEvent, data: AgentActionData): string {
   if (explicit) return explicit;
   const tool = text(data.tool) ?? text(event.name) ?? '';
   return TOOL_ACTION_MAP[tool] ?? tool;
+}
+
+/** Classify a tool event for timeline iconography and color coding. */
+export function agentActionKind(
+  event: AgentToolEvent | null | undefined,
+): AgentActionKind {
+  if (!event || typeof event !== 'object') return 'other';
+  const data = event.data;
+  if (!data || typeof data !== 'object') return 'other';
+  const action = inferAction(event, data);
+  if (
+    event.status === 'error' ||
+    data.status === 'error' ||
+    Boolean(text(data.conflict)) ||
+    action === 'error'
+  ) {
+    return 'error';
+  }
+  if (action === 'mark_missing') return 'missing';
+  if (action === 'save_draft' || action === 'save_drafts') return 'save';
+  if (action === 'fit') return 'fit';
+  if (action === 'transform' || action === 'adjust_candidate') return 'adjust';
+  if (action === 'propose' || action === 'track') return 'candidate';
+  if (action === 'read' || action === 'context') return 'read';
+  if (
+    action === 'select_template' ||
+    action === 'observe_frame' ||
+    action === 'observe_grid' ||
+    action === 'observe_landmarks'
+  ) {
+    return 'render';
+  }
+  if (action === 'observe_vertebra') return 'observe';
+  return 'other';
+}
+
+/** 1-based model round for a step, when the backend provides it. */
+export function agentEventRound(
+  event: AgentToolEvent | null | undefined,
+): number | null {
+  const value = event?.data?.round;
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  const round = Math.floor(value);
+  return round >= 1 ? round : null;
+}
+
+function truncateText(value: string, max: number): string {
+  const chars = Array.from(value);
+  if (chars.length <= max) return value;
+  return `${chars.slice(0, Math.max(1, max - 1)).join('')}…`;
+}
+
+const MISSING_REASON_TEXT: Record<string, string> = {
+  out_of_view: '出视野',
+  occluded: '遮挡',
+  blurred: '模糊',
+  endplate_not_visible: '终板不可见',
+  template_fail: '模板拟合失败',
+  other: '其他',
+};
+
+/** Localized missing-reason label (UI display only; API keeps raw codes). */
+export function formatMissingReason(reason: string | null | undefined): string {
+  const raw = text(reason);
+  if (!raw) return '';
+  return MISSING_REASON_TEXT[raw] ?? raw;
+}
+
+/** Translate common backend tool errors into concise Chinese UI copy. */
+export function readableAgentError(message: string | null | undefined): string {
+  const raw = text(message);
+  if (!raw) return '';
+  const lower = raw.toLowerCase();
+  const only = raw.match(/this task only allows ([A-Z0-9]+); refusing to write ([A-Z0-9]+)/i);
+  if (only) return `仅允许写入 ${only[1]}（已拒绝 ${only[2]}）`;
+  const pending = raw.match(/^([A-Z0-9]+) is not a pending target level/i);
+  if (pending) return `${pending[1]} 不是当前待标注节段`;
+  const tool = raw.match(/^tool not available:\s*(.+)$/i);
+  if (tool) return `工具不可用：${tool[1]}`;
+  const unknown = raw.match(/^unknown vertebra:\s*([A-Z0-9]+)/i);
+  if (unknown) return `未知椎体：${unknown[1]}`;
+  const duplicate = raw.match(/^([A-Z0-9]+) was already saved or marked missing/i);
+  if (duplicate) return `${duplicate[1]} 本次已写入，不能重复保存`;
+  if (lower.includes('candidates must not be empty')) return '候选列表为空';
+  if (lower.includes('at most 6 candidates')) return '单次最多保存 6 个候选';
+  if (lower.includes('review task is read-only')) return '复核任务为只读';
+  if (lower.includes('manual draft') || raw.includes('人工草稿')) return '与人工草稿冲突';
+  if (lower.includes('confirmed') || raw.includes('已确认')) return '与已确认记录冲突';
+  return raw;
+}
+
+/**
+ * Compact Chinese reason for canvas ghost chips. The full reason stays in the
+ * timeline; the canvas label only needs the short actionable keyword.
+ */
+export function conciseGhostReason(
+  reason: string | null | undefined,
+  max = 10,
+): string | null {
+  const raw = text(reason);
+  if (!raw) return null;
+  const lower = raw.toLowerCase();
+  if (
+    lower.includes('manual_draft') ||
+    lower.includes('manual draft') ||
+    lower.includes('人工草稿') ||
+    lower.includes('non-llm measurement draft')
+  ) {
+    return '人工草稿';
+  }
+  if (lower.includes('confirmed') || lower.includes('已确认')) return '已确认记录';
+  if (lower.includes('duplicate') || lower.includes('重复')) return '重复记录';
+  if (
+    lower.includes('already_recorded') ||
+    lower.includes('existing') ||
+    lower.includes('已存在')
+  ) {
+    return '记录已存在';
+  }
+  if (
+    lower.includes('endplate_not_visible') ||
+    lower.includes('endplate not visible') ||
+    lower.includes('终板不可见')
+  ) {
+    return '终板不可见';
+  }
+  if (lower.includes('occluded') || lower.includes('遮挡')) return '遮挡';
+  if (lower.includes('low_confidence') || lower.includes('置信度低')) {
+    return '置信度低';
+  }
+  if (lower.includes('no_template') || lower.includes('缺少模板')) return '缺少模板';
+  if (lower.includes('not_visible') || lower.includes('不可见')) return '不可见';
+  if (lower === 'out_of_view' || lower.includes('out of view')) return '出视野';
+  if (lower === 'blurred' || lower.includes('模糊')) return '模糊';
+  if (lower.includes('template_fail') || lower.includes('模板拟合失败')) return '模板失败';
+  if (lower.includes('other')) return '其他';
+  return truncateText(raw, max);
+}
+
+/** True for measurements/drafts created by the LLM agent. */
+export function isLlmSource(source: string | null | undefined): boolean {
+  return (source ?? '').toLowerCase().startsWith('llm');
+}
+
+/**
+ * During process replay, hide the saved LLM measurement for a vertebra that
+ * also has a ghost at the selected step, so the ghost is readable. Manual
+ * measurements are never hidden.
+ */
+export function shouldHideReplayMeasurement(
+  source: string | null | undefined,
+  vertebra: string,
+  ghostVertebrae: ReadonlySet<string>,
+): boolean {
+  return isLlmSource(source) && ghostVertebrae.has(vertebra);
 }
 
 function pickVertebra(
@@ -620,14 +787,17 @@ export function describeAgentAction(event: AgentToolEvent | null | undefined): s
     return names.length > 0 ? `保存草稿 ${names.join('、')}` : '保存草稿';
   }
   if (action === 'mark_missing') {
-    const reason = text(data.reason) ?? text(data.note) ?? text(data.message);
+    const rawReason = text(data.reason);
+    const reason = rawReason
+      ? formatMissingReason(rawReason)
+      : text(data.note);
     const head = ['标记缺失', vertebra].filter(Boolean).join(' ');
     return reason ? `${head}（${reason}）` : head;
   }
   if (action === 'error') {
     const message = text(data.message) ?? text(data.reason);
-    if (data.conflict) return `AI 冲突：${message ?? data.conflict}`;
-    return message ? `AI 操作失败：${message}` : 'AI 操作失败';
+    if (data.conflict) return `AI 冲突：${message ? readableAgentError(message) : data.conflict}`;
+    return message ? `AI 操作失败：${readableAgentError(message)}` : 'AI 操作失败';
   }
   if (action === 'read' || action === 'context') {
     return text(data.message) ?? fallback;

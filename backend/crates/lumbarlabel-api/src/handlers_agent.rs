@@ -794,4 +794,64 @@ mod tests {
         .unwrap_err();
         assert_eq!(bad_repeat.status, 400);
     }
+
+    #[tokio::test]
+    async fn pause_resume_snapshot_exposes_pause_pending() {
+        let _guard = crate::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let (_temp, _env, state, data_root) = setup();
+        make_image(
+            &data_root
+                .join("0001")
+                .join("高剂量X线")
+                .join("R01.jpg"),
+        );
+        agent_config_update_payload(
+            &state,
+            &body(json!({
+                "enabled": true,
+                "base_url": "http://127.0.0.1:9/v1",
+                "model": "fake-vision",
+                "api_key": "test-secret-key",
+            })),
+        )
+        .await
+        .unwrap();
+
+        let job = agent_job_create_payload(
+            &state,
+            &body(json!({
+                "subject": "0001",
+                "series": "高剂量X线",
+                "frame": "R01.jpg",
+                "task": "review",
+            })),
+        )
+        .await
+        .unwrap();
+        let id = job["id"].as_str().unwrap().to_string();
+        assert_eq!(job["paused"], false);
+        assert_eq!(job["pause_pending"], false);
+
+        // The job is still queued (worker has not reached a pause boundary),
+        // so a pause request is reported as pending until the worker settles.
+        let paused = agent_job_pause_payload(&state, &id).await.unwrap();
+        assert_eq!(paused["paused"], true);
+        assert_eq!(paused["pause_pending"], true);
+        let fetched = agent_job_get_payload(&state, &id, &Query::new())
+            .await
+            .unwrap();
+        assert_eq!(fetched["paused"], true);
+        assert_eq!(fetched["pause_pending"], true);
+        assert!(!paused.to_string().contains("test-secret-key"));
+
+        let resumed = agent_job_resume_payload(&state, &id).await.unwrap();
+        assert_eq!(resumed["paused"], false);
+        assert_eq!(resumed["pause_pending"], false);
+        let cancelled = agent_job_cancel_payload(&state, &id).await.unwrap();
+        assert_eq!(cancelled["status"], "cancelled");
+        assert_eq!(cancelled["paused"], false);
+        assert_eq!(cancelled["pause_pending"], false);
+    }
 }

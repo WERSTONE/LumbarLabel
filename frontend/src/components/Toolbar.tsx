@@ -315,6 +315,7 @@ export function Toolbar({
             <button
               type="button"
               className="btn toolbar-place-btn"
+              aria-label="放置模板"
               disabled={!hasFrame || !hasTemplate || locked}
               title={hasTemplate ? '放置模板（T），再单击定位中心' : '当前椎体还没有模板'}
               onClick={onPlaceTemplate}
@@ -507,6 +508,7 @@ export function Toolbar({
           <button
             type="button"
             className="btn btn-primary"
+            aria-label="保存模板"
             disabled={!canSaveTemplate || locked}
             title="保存模板（Enter）"
             onClick={onSaveTemplate}
@@ -517,6 +519,7 @@ export function Toolbar({
           <button
             type="button"
             className="btn btn-accent-soft"
+            aria-label="取消模板编辑"
             disabled={locked}
             title="取消模板编辑（Esc）"
             onClick={onCancelDraft}
@@ -530,6 +533,7 @@ export function Toolbar({
           <button
             type="button"
             className="btn"
+            aria-label="保存草稿"
             disabled={!canSaveDraft || locked}
             title={saveDraftTitle}
             onClick={onSaveDraft}
@@ -540,6 +544,7 @@ export function Toolbar({
           <button
             type="button"
             className="btn btn-primary"
+            aria-label="确认"
             disabled={!canConfirm || locked}
             title="保存为已确认（Enter）"
             onClick={onConfirm}

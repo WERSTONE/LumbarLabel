@@ -246,16 +246,35 @@ impl AgentToolbox {
                 .unwrap_or_default()
         } else if task == "annotate_frame" {
             let session = Session::new(&root).map_err(|err| err.to_string())?;
-            let levels: Vec<String> = VERTEBRAE
+            let mut template_levels: Vec<String> = VERTEBRAE
                 .iter()
                 .filter(|level| session.template(level).is_some())
                 .map(|level| (*level).to_string())
                 .collect();
-            if levels.is_empty() {
-                VERTEBRAE.iter().map(|level| (*level).to_string()).collect()
-            } else {
-                levels
+            if template_levels.is_empty() {
+                template_levels =
+                    VERTEBRAE.iter().map(|level| (*level).to_string()).collect();
             }
+            // Only target levels that have no measurement or missing record
+            // in the active scope yet. In blind/repeat scope this reads the
+            // repeat annotation file exclusively (never the primary frame).
+            let annotation = match repeat.as_deref() {
+                Some(repeat_id) => session
+                    .store
+                    .load_repeat(&image_path, repeat_id, width, height)
+                    .map_err(|err| err.to_string())?,
+                None => session.load_frame_for(&image_path, width, height),
+            };
+            let recorded: HashSet<String> = annotation
+                .vertebrae
+                .keys()
+                .chain(annotation.missing.keys())
+                .cloned()
+                .collect();
+            template_levels
+                .into_iter()
+                .filter(|level| !recorded.contains(level))
+                .collect()
         } else {
             Vec::new()
         };
@@ -2198,6 +2217,133 @@ mod tests {
         assert!(toolbox.pending_remaining().is_empty());
         assert!(toolbox.write_complete());
         assert_eq!(toolbox.completion_summary(), "已保存 L1、L2 草稿");
+    }
+
+    fn confirmed_measurement(template: &Template, vertebra: &str) -> Measurement {
+        let mut measurement = Measurement::from_template(
+            template,
+            &Transform {
+                cx: 66.0,
+                cy: 46.0,
+                lam: 0.9,
+                phi_deg: 0.0,
+            },
+        );
+        measurement.vertebra = vertebra.to_string();
+        measurement.review_state = "confirmed".to_string();
+        measurement.source = "human".to_string();
+        measurement
+    }
+
+    #[test]
+    fn annotate_frame_targets_only_unrecorded_levels_and_keeps_explicit_targets() {
+        let fixture = make_fixture();
+        let mut session = Session::new(&fixture.subject_root).unwrap();
+        let template = session.template("L1").unwrap().clone();
+        session.open_image(&fixture.image_path, 160, 120);
+        session
+            .add_measurement(confirmed_measurement(&template, "L1"))
+            .unwrap();
+
+        let mut toolbox = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_frame", None, None),
+            None,
+        );
+        assert_eq!(toolbox.required_levels(), ["L2"]);
+        assert_eq!(toolbox.pending_remaining(), ["L2"]);
+        assert!(!toolbox.write_complete());
+        let l2 = json!({
+            "vertebra": "L2", "cx": 70, "cy": 50, "lam": 0.8,
+            "phi_deg": 0, "template_version": 1
+        });
+        let (saved, _) = toolbox.execute("save_draft", &l2).unwrap();
+        assert_eq!(saved["ok"], true);
+        assert!(toolbox.pending_remaining().is_empty());
+        assert!(toolbox.write_complete());
+
+        // Explicit annotate_vertebra still targets its requested level and
+        // surfaces the confirmed overwrite conflict.
+        let mut explicit = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_vertebra", Some("L1"), None),
+            None,
+        );
+        assert_eq!(explicit.required_levels(), ["L1"]);
+        assert_eq!(explicit.pending_remaining(), ["L1"]);
+        let err = explicit.execute("save_draft", &draft_args()).unwrap_err();
+        assert!(err.contains("confirmed"), "{err}");
+    }
+
+    #[test]
+    fn annotate_frame_with_all_levels_recorded_has_no_targets() {
+        let fixture = make_fixture();
+        let mut session = Session::new(&fixture.subject_root).unwrap();
+        let l1 = session.template("L1").unwrap().clone();
+        session.open_image(&fixture.image_path, 160, 120);
+        session
+            .add_measurement(confirmed_measurement(&l1, "L1"))
+            .unwrap();
+        let mut missing = MissingRecord::new("L2");
+        missing.review_state = "confirmed".to_string();
+        missing.source = "human".to_string();
+        session.mark_missing(missing).unwrap();
+
+        let toolbox = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_frame", None, None),
+            None,
+        );
+        assert!(toolbox.required_levels().is_empty());
+        assert!(toolbox.pending_remaining().is_empty());
+    }
+
+    #[test]
+    fn annotate_frame_repeat_targets_read_repeat_records_only() {
+        let fixture = make_fixture();
+        let mut session = Session::new(&fixture.subject_root).unwrap();
+        let l1 = session.template("L1").unwrap().clone();
+        session.open_image(&fixture.image_path, 160, 120);
+        session
+            .add_measurement(confirmed_measurement(&l1, "L1"))
+            .unwrap();
+        let mut primary_missing = MissingRecord::new("L2");
+        primary_missing.review_state = "confirmed".to_string();
+        primary_missing.source = "human".to_string();
+        session.mark_missing(primary_missing).unwrap();
+
+        // Primary frame is fully recorded, but the blind repeat is empty so
+        // both templated levels are still pending in repeat scope.
+        let repeat_job = make_job(&fixture, "annotate_frame", None, Some("R2"));
+        let repeat = make_toolbox(&fixture, repeat_job, None);
+        assert_eq!(repeat.required_levels(), ["L1", "L2"]);
+        assert_eq!(repeat.pending_remaining(), ["L1", "L2"]);
+        let repeat_path = SubjectStore::new(&fixture.subject_root)
+            .unwrap()
+            .repeat_path(&fixture.image_path, "R2")
+            .unwrap();
+        assert!(
+            !repeat_path.exists(),
+            "constructing the toolbox must not create repeat files"
+        );
+
+        // Recording L2 in the repeat leaves L1 pending, even though L1 is
+        // confirmed on the primary frame (no primary leak into targets).
+        let mut repeat_session = Session::new(&fixture.subject_root).unwrap();
+        let l2 = repeat_session.template("L2").unwrap().clone();
+        repeat_session
+            .open_repeat(&fixture.image_path, "R2", 160, 120)
+            .unwrap();
+        repeat_session
+            .add_measurement(confirmed_measurement(&l2, "L2"))
+            .unwrap();
+        let repeat_after = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_frame", None, Some("R2")),
+            None,
+        );
+        assert_eq!(repeat_after.required_levels(), ["L1"]);
+        assert_eq!(repeat_after.pending_remaining(), ["L1"]);
     }
 
 }

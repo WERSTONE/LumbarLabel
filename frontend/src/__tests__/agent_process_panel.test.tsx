@@ -1,3 +1,4 @@
+import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentConfig, AgentJobSnapshot, AgentToolEvent } from '../api/types';
 import { AgentPanel } from '../components/AgentPanel';
@@ -328,6 +329,191 @@ describe('AgentPanel running controls and paused state', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
     click(findButton('接管'));
     expect(onTakeover).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+});
+
+
+describe('AgentPanel timeline polish and pending states', () => {
+  it('groups steps by optional model round with step indexes and action kinds', () => {
+    const roundEvents: AgentToolEvent[] = [
+      {
+        ...events[0],
+        seq: 1,
+        data: { ...events[0].data, round: 1 },
+      },
+      {
+        ...events[1],
+        seq: 2,
+        data: { ...events[1].data, round: 1 },
+      },
+      {
+        ...events[2],
+        seq: 3,
+        data: { ...events[2].data, round: 2 },
+      },
+    ];
+    const job = makeJob({ events: roundEvents });
+    const { unmount } = render(<AgentPanel {...panelProps({ job })} />);
+    const headers = Array.from(document.querySelectorAll('.agent-round-header'));
+    expect(headers.map((item) => item.textContent?.trim())).toEqual(['第 1 轮']);
+    expect(document.querySelector('.agent-step-round')?.textContent).toBe('R2');
+    expect(document.querySelectorAll('.agent-process-step')).toHaveLength(3);
+    expect(document.querySelectorAll('.agent-step-index')[0]?.textContent).toBe('1');
+    expect(document.querySelectorAll('.agent-process-step')[0]?.className).toContain(
+      'is-kind-render',
+    );
+    expect(document.querySelectorAll('.agent-process-step')[1]?.className).toContain(
+      'is-kind-fit',
+    );
+    expect(document.querySelectorAll('.agent-process-step')[2]?.className).toContain(
+      'is-kind-error',
+    );
+    expect(document.querySelector('.agent-step-flag')?.textContent).toBe('当前');
+    unmount();
+  });
+
+  it('falls back to placeholders when timeline or main preview images fail', () => {
+    const job = makeJob({ has_preview: true, preview_version: 7 });
+    const { unmount } = render(<AgentPanel {...panelProps({ job })} />);
+    const thumb = document.querySelector<HTMLImageElement>('.agent-process-thumb');
+    expect(thumb).not.toBeNull();
+    act(() => {
+      thumb!.dispatchEvent(new Event('error'));
+    });
+    expect(
+      document.querySelector('.agent-process-thumb.is-fallback')?.textContent,
+    ).toContain('无预览');
+
+    const preview = document.querySelector<HTMLImageElement>('.agent-preview img');
+    expect(preview).not.toBeNull();
+    act(() => {
+      preview!.dispatchEvent(new Event('error'));
+    });
+    expect(
+      document.querySelector('.agent-preview-fallback')?.textContent,
+    ).toContain('预览不可用');
+    unmount();
+  });
+
+  it('shows pausing state instead of paused until pause_pending clears', () => {
+    const pausing = makeJob({
+      status: 'running',
+      paused: true,
+      pause_pending: true,
+      events: [],
+    });
+    const { unmount } = render(
+      <AgentPanel
+        {...panelProps({
+          job: pausing,
+          recentJobs: [pausing],
+          onPause: vi.fn(),
+          onResume: vi.fn(),
+        })}
+      />,
+    );
+    expect(document.querySelector('.agent-status.is-pausing')?.textContent).toContain(
+      '暂停中…',
+    );
+    expect(findButton('继续')).toBeNull();
+    const pendingButton = findButton('暂停中…');
+    expect(pendingButton).not.toBeNull();
+    expect(pendingButton?.disabled).toBe(true);
+    unmount();
+  });
+
+  it('disables the pause button while the pause request is in flight', async () => {
+    let resolvePause: () => void = () => undefined;
+    const onPause = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolvePause = resolve;
+        }),
+    );
+    const running = makeJob({ status: 'running', paused: false, events: [] });
+    const { unmount } = render(
+      <AgentPanel
+        {...panelProps({
+          job: running,
+          recentJobs: [running],
+          onPause,
+          onResume: vi.fn(),
+        })}
+      />,
+    );
+    click(findButton('暂停'));
+    expect(onPause).toHaveBeenCalledTimes(1);
+    expect(findButton('暂停中…')?.disabled).toBe(true);
+    await act(async () => {
+      resolvePause();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(findButton('暂停')?.disabled).toBe(false);
+    unmount();
+  });
+
+  it('shows concise Chinese conflict warnings without raw API wording', () => {
+    const base = makeJob();
+    const raw =
+      '已确认记录未覆盖：refusing to overwrite confirmed annotation(s): L1: confirmed measurement; pass overwrite_confirmed=True to override explicitly';
+    const job = makeJob({
+      result: { ...base.result, warnings: [raw] },
+    });
+    const { unmount } = render(<AgentPanel {...panelProps({ job })} />);
+    const warning = document.querySelector('.agent-warning');
+    expect(warning?.textContent).toContain('L1 为已确认记录，AI 未覆盖');
+    expect(warning?.textContent).not.toContain('overwrite_confirmed');
+    expect(warning?.getAttribute('title')).toBe(
+      '已确认记录未覆盖：L1 为已确认记录，AI 未覆盖',
+    );
+    unmount();
+  });
+
+  it('localizes missing reason codes in timeline detail and tooltip', () => {
+    const missingEvent: AgentToolEvent = {
+      seq: 1,
+      kind: 'tool',
+      name: 'mark_missing',
+      title: '标记缺失',
+      detail: 'S1 · out_of_view',
+      status: 'done',
+      time: 1,
+      data: {
+        action: 'mark_missing',
+        frame: 'f1.jpg',
+        vertebra: 'S1',
+        reason: 'out_of_view',
+        status: 'done',
+      },
+    };
+    const job = makeJob({ events: [missingEvent] });
+    const { unmount } = render(<AgentPanel {...panelProps({ job })} />);
+    const row = document.querySelector('.agent-process-step');
+    expect(row?.textContent).toContain('出视野');
+    expect(row?.textContent).not.toContain('out_of_view');
+    const button = row?.querySelector('.agent-process-step-btn');
+    expect(button?.getAttribute('title')).toContain('出视野');
+    expect(button?.getAttribute('title')).not.toContain('out_of_view');
+    unmount();
+  });
+
+  it('offers a button to view the job frame when the current frame differs', () => {
+    const job = makeJob({ frame: 'f1.jpg' });
+    const onViewFrame = vi.fn();
+    const { unmount } = render(
+      <AgentPanel
+        {...panelProps({ job, frame: 'f2.jpg', onViewFrame })}
+      />,
+    );
+    const frameButton = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (item) => item.classList.contains('agent-job-frame-btn'),
+    );
+    expect(frameButton?.textContent).toContain('任务帧 f1.jpg');
+    expect(frameButton).toBeTruthy();
+    click(frameButton ?? null);
+    expect(onViewFrame).toHaveBeenCalledWith(job);
     unmount();
   });
 });

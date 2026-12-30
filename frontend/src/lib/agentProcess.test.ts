@@ -2,10 +2,16 @@ import { describe, expect, it } from 'vitest';
 import type { AgentActionData, AgentToolEvent } from '../api/types';
 import {
   actionableEvents,
+  agentActionKind,
+  agentEventRound,
+  conciseGhostReason,
   describeAgentAction,
   foldAgentGhosts,
+  formatMissingReason,
+  readableAgentError,
   ghostsForFrame,
   latestActionEvent,
+  shouldHideReplayMeasurement,
   transformSummary,
 } from './agentProcess';
 
@@ -348,7 +354,7 @@ describe('event helpers and descriptions', () => {
           reason: 'endplate_not_visible',
         }),
       ),
-    ).toBe('标记缺失 S1（endplate_not_visible）');
+    ).toBe('标记缺失 S1（终板不可见）');
 
     expect(
       describeAgentAction(
@@ -365,5 +371,70 @@ describe('event helpers and descriptions', () => {
       '(1,2) ×1.00 12.3°',
     );
     expect(transformSummary(null)).toBe('');
+  });
+});
+
+describe('timeline kinds, rounds and compact ghost helpers', () => {
+  it('classifies action kinds and extracts optional 1-based rounds', () => {
+    expect(agentActionKind(event(1, { action: 'read', frame: 'f1.jpg' }))).toBe('read');
+    expect(
+      agentActionKind(event(2, { action: 'select_template', frame: 'f1.jpg' })),
+    ).toBe('render');
+    expect(
+      agentActionKind(event(3, { action: 'propose', frame: 'f1.jpg', candidates: [baseCandidate] })),
+    ).toBe('candidate');
+    expect(agentActionKind(event(4, { action: 'fit', frame: 'f1.jpg' }))).toBe('fit');
+    expect(
+      agentActionKind(event(5, { action: 'transform', frame: 'f1.jpg' })),
+    ).toBe('adjust');
+    expect(agentActionKind(event(6, { action: 'save_draft', frame: 'f1.jpg' }))).toBe('save');
+    expect(
+      agentActionKind(event(7, { action: 'mark_missing', frame: 'f1.jpg' })),
+    ).toBe('missing');
+    expect(
+      agentActionKind(event(8, { action: 'save_draft', frame: 'f1.jpg', conflict: 'manual_draft' })),
+    ).toBe('error');
+    expect(agentActionKind(event(9, null, { kind: 'tool', title: 'raw' }))).toBe('other');
+
+    expect(agentEventRound(event(1, { round: 2 }))).toBe(2);
+    expect(agentEventRound(event(2, { round: 0 }))).toBeNull();
+    expect(agentEventRound(event(3, { round: null }))).toBeNull();
+    expect(agentEventRound(event(4, null))).toBeNull();
+  });
+
+  it('condenses ghost reasons while keeping unknown reasons short', () => {
+    expect(conciseGhostReason('manual draft exists')).toBe('人工草稿');
+    expect(conciseGhostReason('existing non-LLM measurement draft')).toBe('人工草稿');
+    expect(conciseGhostReason('endplate_not_visible')).toBe('终板不可见');
+    expect(conciseGhostReason('occluded')).toBe('遮挡');
+    expect(conciseGhostReason('out_of_view')).toBe('出视野');
+    expect(conciseGhostReason('a_very_long_custom_reason')).toBe('a_very_lo…');
+    expect(conciseGhostReason(null)).toBeNull();
+  });
+
+  it('localizes missing reasons and translates common backend tool errors', () => {
+    expect(formatMissingReason('out_of_view')).toBe('出视野');
+    expect(formatMissingReason('endplate_not_visible')).toBe('终板不可见');
+    expect(formatMissingReason('custom_code')).toBe('custom_code');
+    expect(
+      readableAgentError('this task only allows L3; refusing to write L1'),
+    ).toBe('仅允许写入 L3（已拒绝 L1）');
+    expect(readableAgentError('tool not available: save_drafts')).toBe(
+      '工具不可用：save_drafts',
+    );
+    expect(
+      readableAgentError(
+        'refusing to overwrite confirmed annotation(s): L1: confirmed measurement; pass overwrite_confirmed=True to override explicitly',
+      ),
+    ).toBe('与已确认记录冲突');
+  });
+
+  it('hides only LLM measurements that overlap a replayed ghost vertebra', () => {
+    const ghosts = new Set(['L3']);
+    expect(shouldHideReplayMeasurement('llm', 'L3', ghosts)).toBe(true);
+    expect(shouldHideReplayMeasurement('LLM_v2', 'L3', ghosts)).toBe(true);
+    expect(shouldHideReplayMeasurement('manual', 'L3', ghosts)).toBe(false);
+    expect(shouldHideReplayMeasurement('llm', 'L4', ghosts)).toBe(false);
+    expect(shouldHideReplayMeasurement(undefined, 'L3', ghosts)).toBe(false);
   });
 });

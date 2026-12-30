@@ -861,12 +861,19 @@ impl AgentManager {
 
     async fn wait_while_paused(&self, job: &AgentJob) {
         let mut announced = false;
+        let cancel_token = job.cancel_token();
         while job.is_paused() && !job.cancel_requested() {
             if !announced {
                 job.add_event_with("status", "已暂停", "", "等待继续或取消", "done");
                 announced = true;
             }
-            tokio::time::sleep(Duration::from_millis(40)).await;
+            // The "已暂停" event is emitted before clearing pause_pending so
+            // clients that observe the settled state always see the event.
+            job.mark_pause_settled();
+            tokio::select! {
+                _ = cancel_token.cancelled() => break,
+                _ = tokio::time::sleep(Duration::from_millis(40)) => {}
+            }
         }
         if announced && !job.cancel_requested() {
             job.add_event_with("status", "继续运行", "", "", "done");
@@ -1034,6 +1041,7 @@ impl AgentManager {
                             &toolbox.frame_name,
                             &toolbox.series_name,
                             error_preview,
+                            step,
                         );
                         job.update_event_with_data(
                             event_seq,
@@ -1114,6 +1122,7 @@ impl AgentManager {
                             &toolbox.frame_name,
                             &toolbox.series_name,
                             preview_version,
+                            step,
                         );
                         job.update_event_with_data(
                             event_seq,
@@ -1161,6 +1170,7 @@ impl AgentManager {
                             &toolbox.frame_name,
                             &toolbox.series_name,
                             None,
+                            step,
                         );
                         job.update_event_with_data(
                             event_seq,
@@ -1453,50 +1463,98 @@ impl AgentManager {
                 .map_err(RunFailure::Other)?;
                 toolboxes.push(toolbox);
                 let index = toolboxes.len() - 1;
-                let required_levels = toolboxes[index].required_levels().to_vec();
-                let pending_arg = if job.task == "annotate_frame" && !required_levels.is_empty() {
-                    Some(required_levels.as_slice())
-                } else {
-                    None
-                };
-                let mut messages = vec![
-                    json!({"role": "system", "content": SYSTEM_PROMPT}),
-                    json!({
-                        "role": "user",
-                        "content": task_prompt(&job, None, pending_arg),
-                    }),
-                ];
-                let conversation = {
-                    let toolbox = &mut toolboxes[index];
-                    self.run_conversation(
-                        provider.as_ref(),
-                        &job,
-                        &config,
-                        toolbox,
-                        &mut messages,
-                        job.max_steps,
+                if job.task == "annotate_frame"
+                    && toolboxes[index].required_levels().is_empty()
+                {
+                    // Every templated level is already recorded (or the repeat
+                    // scope has its own complete record): nothing for the model
+                    // to annotate, so complete without an unnecessary request.
+                    job.add_event_with(
+                        "status",
+                        "跳过当前帧",
                         "",
-                    )
-                    .await
-                };
-                let conversation = conversation.map_err(RunFailure::Provider)?;
-                let mut final_message = conversation.final_message;
-                if conversation.status == "cancelled" {
-                    status = "cancelled".to_string();
-                    error = Some("已取消".to_string());
-                } else if final_message.is_empty() {
-                    final_message =
-                        if !toolboxes[index].drafts.is_empty()
-                            || !toolboxes[index].missing.is_empty()
-                        {
-                            "已生成草稿".to_string()
-                        } else {
-                            "未执行任何写入".to_string()
-                        };
+                        "当前帧所有可用节段均已记录",
+                        "done",
+                    );
+                    job.set_drafts(Vec::new());
+                    job.set_missing(Vec::new());
+                    job.set_message("当前帧无待处理节段");
+                } else {
+                    let required_levels = toolboxes[index].required_levels().to_vec();
+                    let pending_arg = if job.task == "annotate_frame"
+                        && !required_levels.is_empty()
+                    {
+                        Some(required_levels.as_slice())
+                    } else {
+                        None
+                    };
+                    let mut messages = vec![
+                        json!({"role": "system", "content": SYSTEM_PROMPT}),
+                        json!({
+                            "role": "user",
+                            "content": task_prompt(&job, None, pending_arg),
+                        }),
+                    ];
+                    let conversation = {
+                        let toolbox = &mut toolboxes[index];
+                        self.run_conversation(
+                            provider.as_ref(),
+                            &job,
+                            &config,
+                            toolbox,
+                            &mut messages,
+                            job.max_steps,
+                            "",
+                        )
+                        .await
+                    };
+                    let conversation = conversation.map_err(RunFailure::Provider)?;
+                    let mut final_message = conversation.final_message;
+                    if conversation.status == "cancelled" {
+                        status = "cancelled".to_string();
+                        error = Some("已取消".to_string());
+                    } else if final_message.is_empty() {
+                        final_message =
+                            if !toolboxes[index].drafts.is_empty()
+                                || !toolboxes[index].missing.is_empty()
+                            {
+                                "已生成草稿".to_string()
+                            } else {
+                                "未执行任何写入".to_string()
+                            };
+                    }
+                    if job.task != "review"
+                        && conversation.status != "cancelled"
+                        && toolboxes[index].drafts.is_empty()
+                        && toolboxes[index].missing.is_empty()
+                    {
+                        let remaining = toolboxes[index].pending_remaining();
+                        if !remaining.is_empty() {
+                            let model_text = final_message.trim().to_string();
+                            let claims_success = model_text.contains("已保存")
+                                || model_text.contains("已完成")
+                                || model_text.contains("已标记");
+                            if !model_text.is_empty()
+                                && !claims_success
+                                && !model_text.contains("未执行任何写入")
+                            {
+                                job.update_result(|result| {
+                                    result.insert(
+                                        "model_note".to_string(),
+                                        Value::String(model_text.clone()),
+                                    );
+                                });
+                            }
+                            final_message = format!(
+                                "未执行任何写入；未处理节段：{}",
+                                remaining.join("、")
+                            );
+                        }
+                    }
+                    job.set_drafts(toolboxes[index].drafts.clone());
+                    job.set_missing(toolboxes[index].missing.clone());
+                    job.set_message(&final_message);
                 }
-                job.set_drafts(toolboxes[index].drafts.clone());
-                job.set_missing(toolboxes[index].missing.clone());
-                job.set_message(&final_message);
             }
             Ok(())
         }
@@ -3138,12 +3196,24 @@ mod tests {
             .forget();
         let paused = env.manager.pause_job(&id).unwrap();
         assert_eq!(paused["paused"], true);
+        // The provider request is still in flight, so the worker has not yet
+        // reached the pause boundary.
+        assert_eq!(paused["pause_pending"], true);
         assert_eq!(paused["status"], "running");
         release.add_permits(1);
         tokio::time::sleep(Duration::from_millis(80)).await;
         let mid = env.manager.get_job(&id, 0).unwrap();
         assert_eq!(mid["status"], "running", "{mid}");
         assert_eq!(mid["paused"], true);
+        assert_eq!(mid["pause_pending"], false);
+        assert!(
+            mid["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|event| event["kind"] == "status" && event["title"] == "已暂停"),
+            "missing paused status event: {mid}"
+        );
         assert!(
             mid["events"]
                 .as_array()
@@ -3154,6 +3224,7 @@ mod tests {
         );
         let resumed = env.manager.resume_job(&id).unwrap();
         assert_eq!(resumed["paused"], false);
+        assert_eq!(resumed["pause_pending"], false);
         let done = wait_job(&env.manager, &id).await;
         assert_eq!(done["status"], "completed", "{done}");
         let tool_events: Vec<&Value> = done["events"]
@@ -3167,9 +3238,11 @@ mod tests {
         assert_eq!(tool_events[0]["data"]["action"], "observe_vertebra");
         assert_eq!(tool_events[0]["data"]["transform"]["cx"], 70.0);
         assert_eq!(tool_events[0]["data"]["preview_version"], 1);
+        assert_eq!(tool_events[0]["data"]["round"], 1);
         assert_eq!(tool_events[1]["name"], "save_draft");
         assert_eq!(tool_events[1]["data"]["action"], "save_draft");
         assert_eq!(tool_events[1]["data"]["candidates"][0]["vertebra"], "L1");
+        assert_eq!(tool_events[1]["data"]["round"], 2);
         assert!(env
             .manager
             .get_preview_version(&id, Some(1))
@@ -3212,21 +3285,174 @@ mod tests {
             .unwrap()
             .unwrap()
             .forget();
-        assert_eq!(env.manager.pause_job(&id).unwrap()["paused"], true);
+        let paused = env.manager.pause_job(&id).unwrap();
+        assert_eq!(paused["paused"], true);
+        assert_eq!(paused["pause_pending"], true);
         release.add_permits(1);
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(env.manager.get_job(&id, 0).unwrap()["paused"], true);
+        let waiting = env.manager.get_job(&id, 0).unwrap();
+        assert_eq!(waiting["paused"], true);
+        assert_eq!(waiting["pause_pending"], false);
         let cancelled = env.manager.cancel_job(&id).unwrap();
         assert_eq!(cancelled["status"], "running");
         assert_eq!(cancelled["cancel_requested"], true);
+        assert_eq!(cancelled["paused"], false);
+        assert_eq!(cancelled["pause_pending"], false);
         let done = wait_job(&env.manager, &id).await;
         assert_eq!(done["status"], "cancelled", "{done}");
         assert_eq!(done["paused"], false);
+        assert_eq!(done["pause_pending"], false);
         assert!(done["events"]
             .as_array()
             .unwrap()
             .iter()
             .all(|event| event["kind"] != "tool"));
+    }
+
+    #[tokio::test]
+    async fn annotate_without_writes_does_not_echo_model_success_claim() {
+        let provider = make_job(vec![
+            tool_call("c1", "save_draft", draft_args()),
+            final_turn("已完成：保存 L1 草稿"),
+        ]);
+        let env = fixture(provider);
+        let manager = &env.manager;
+        let job = start(
+            manager,
+            json!({
+                "subject": "0001",
+                "series": "高剂量X线",
+                "frame": "R01.jpg",
+                "task": "annotate_vertebra",
+                "vertebra": "L2",
+            }),
+        );
+        let done = wait_job(manager, job["id"].as_str().unwrap()).await;
+        assert_eq!(done["status"], "completed", "{done}");
+        assert_eq!(done["result"]["drafts"], json!([]));
+        assert_eq!(done["result"]["missing"], json!([]));
+        let message = done["result"]["message"].as_str().unwrap();
+        assert!(message.contains("未执行任何写入"), "{message}");
+        assert!(message.contains("L2"), "{message}");
+        assert!(
+            done["result"].get("model_note").is_none(),
+            "misleading success claim must not be stored as model_note: {done}"
+        );
+        let warnings = done["result"]["warnings"].as_array().unwrap();
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.as_str().unwrap().contains("未处理节段：L2")));
+    }
+
+    #[tokio::test]
+    async fn annotate_frame_excludes_recorded_levels_from_targets_and_warnings() {
+        let mut l2 = draft_args();
+        l2["vertebra"] = json!("L2");
+        let provider = make_job(vec![
+            tool_call("s1", "save_draft", l2),
+            final_turn("不应到达"),
+        ]);
+        let env = fixture(provider.clone());
+        let manager = &env.manager;
+        let mut session = Session::new(&env.subject_root).unwrap();
+        let template = session.template("L1").unwrap().clone();
+        let mut confirmed = Measurement::from_template(
+            &template,
+            &Transform {
+                cx: 66.0,
+                cy: 46.0,
+                lam: 0.9,
+                phi_deg: 0.0,
+            },
+        );
+        confirmed.vertebra = "L1".to_string();
+        confirmed.review_state = "confirmed".to_string();
+        confirmed.source = "human".to_string();
+        session.open_image(&env.image_path, 160, 120);
+        session.add_measurement(confirmed).unwrap();
+
+        let job = start(
+            manager,
+            json!({
+                "subject": "0001", "series": "高剂量X线", "frame": "R01.jpg",
+                "task": "annotate_frame"
+            }),
+        );
+        let done = wait_job(manager, job["id"].as_str().unwrap()).await;
+        assert_eq!(done["status"], "completed", "{done}");
+        // Only L2 was required, so saving it auto-completed after one model call.
+        assert_eq!(provider.calls.lock().unwrap().len(), 1);
+        let calls = provider.calls.lock().unwrap();
+        let user_prompt = calls[0][1]["content"].as_str().unwrap();
+        assert!(user_prompt.contains("Required levels: L2."), "{user_prompt}");
+        assert!(!user_prompt.contains("L1"), "{user_prompt}");
+        assert_eq!(done["result"]["drafts"].as_array().unwrap().len(), 1);
+        assert_eq!(done["result"]["drafts"][0]["vertebra"], "L2");
+        assert_eq!(done["result"]["message"], "已保存 L2 草稿");
+        let warnings = done["result"]["warnings"].as_array().unwrap();
+        assert!(warnings
+            .iter()
+            .all(|warning| !warning.as_str().unwrap().contains("未处理节段")));
+        assert!(done["result"].get("incomplete_levels").is_none());
+        // Confirmed L1 remains untouched.
+        let saved = SubjectStore::new(&env.subject_root)
+            .unwrap()
+            .load_frame(&env.image_path, 160, 120);
+        assert_eq!(saved.vertebrae["L1"].review_state, "confirmed");
+        assert_eq!(saved.vertebrae["L1"].source, "human");
+        assert_eq!(saved.vertebrae["L2"].review_state, "draft");
+    }
+
+    #[tokio::test]
+    async fn annotate_frame_with_all_levels_recorded_completes_without_model_call() {
+        let provider = make_job(vec![final_turn("不应到达")]);
+        let env = fixture(provider.clone());
+        let manager = &env.manager;
+        let mut session = Session::new(&env.subject_root).unwrap();
+        let template = session.template("L1").unwrap().clone();
+        let mut confirmed = Measurement::from_template(
+            &template,
+            &Transform {
+                cx: 66.0,
+                cy: 46.0,
+                lam: 0.9,
+                phi_deg: 0.0,
+            },
+        );
+        confirmed.vertebra = "L1".to_string();
+        confirmed.review_state = "confirmed".to_string();
+        confirmed.source = "human".to_string();
+        session.open_image(&env.image_path, 160, 120);
+        session.add_measurement(confirmed).unwrap();
+        let mut missing = MissingRecord::new("L2");
+        missing.review_state = "confirmed".to_string();
+        missing.source = "human".to_string();
+        session.mark_missing(missing).unwrap();
+
+        let job = start(
+            manager,
+            json!({
+                "subject": "0001", "series": "高剂量X线", "frame": "R01.jpg",
+                "task": "annotate_frame"
+            }),
+        );
+        let done = wait_job(manager, job["id"].as_str().unwrap()).await;
+        assert_eq!(done["status"], "completed", "{done}");
+        assert!(provider.calls.lock().unwrap().is_empty());
+        assert_eq!(done["result"]["message"], "当前帧无待处理节段");
+        assert_eq!(done["result"]["drafts"], json!([]));
+        assert_eq!(done["result"]["missing"], json!([]));
+        let warnings = done["result"]["warnings"].as_array().unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(done["result"].get("incomplete_levels").is_none());
+        assert!(done["events"].as_array().unwrap().iter().any(|event| {
+            event["kind"] == "status" && event["title"] == "跳过当前帧"
+        }));
+        let saved = SubjectStore::new(&env.subject_root)
+            .unwrap()
+            .load_frame(&env.image_path, 160, 120);
+        assert_eq!(saved.vertebrae["L1"].review_state, "confirmed");
+        assert_eq!(saved.missing["L2"].review_state, "confirmed");
     }
 
 }

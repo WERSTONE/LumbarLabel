@@ -15,6 +15,8 @@ use tokio_util::sync::CancellationToken;
 use crate::json_util::{json_f64, py_int, py_truthy};
 
 const MAX_EVENTS: usize = 120;
+/// Number of recent preview snapshots retained for timeline thumbnails.
+const MAX_PREVIEW_HISTORY: usize = 32;
 
 /// Current Unix timestamp in seconds as ``f64`` (matches Python ``time.time()``).
 pub fn now_secs() -> f64 {
@@ -89,6 +91,9 @@ struct JobState {
     error: Option<String>,
     cancel_requested: bool,
     paused: bool,
+    /// True while a pause request has been recorded but the worker has not
+    /// yet reached and entered `wait_while_paused`.
+    pause_pending: bool,
     step_limit_reached: bool,
     preview_bytes: Option<Vec<u8>>,
     /// Recent preview snapshots keyed by preview_version so the process
@@ -159,6 +164,7 @@ impl AgentJob {
                 error: None,
                 cancel_requested: false,
                 paused: false,
+                pause_pending: false,
                 step_limit_reached: false,
                 preview_bytes: None,
                 preview_history: VecDeque::new(),
@@ -236,6 +242,7 @@ impl AgentJob {
         }
         state.cancel_requested = true;
         state.paused = false;
+        state.pause_pending = false;
         self.cancel_token.cancel();
         if state.status == "queued" {
             state.status = "cancelled".to_string();
@@ -260,6 +267,12 @@ impl AgentJob {
         self.lock_state().paused
     }
 
+    /// True when a pause has been requested but the worker has not yet
+    /// reached the pause boundary and entered its waiting loop.
+    pub fn is_pause_pending(&self) -> bool {
+        self.lock_state().pause_pending
+    }
+
     /// Request a cooperative pause for an active job. The worker stops at the
     /// next provider/tool boundary; human edits remain possible meanwhile.
     pub fn pause(&self) -> bool {
@@ -270,8 +283,24 @@ impl AgentJob {
         {
             return false;
         }
-        state.paused = true;
+        if !state.paused {
+            state.paused = true;
+            state.pause_pending = true;
+        }
         true
+    }
+
+    /// Mark that the worker has reached the pause boundary and is actually
+    /// waiting (or about to wait) while paused. Idempotent and ignored when
+    /// the job is no longer paused.
+    pub fn mark_pause_settled(&self) -> bool {
+        let mut state = self.lock_state();
+        if state.paused && !state.cancel_requested && !self.cancel_token.is_cancelled() {
+            let changed = state.pause_pending;
+            state.pause_pending = false;
+            return changed;
+        }
+        false
     }
 
     pub fn resume(&self) -> bool {
@@ -282,6 +311,7 @@ impl AgentJob {
             return false;
         }
         state.paused = false;
+        state.pause_pending = false;
         true
     }
 
@@ -320,6 +350,8 @@ impl AgentJob {
         let mut state = self.lock_state();
         if self.cancel_token.is_cancelled() || state.cancel_requested {
             state.cancel_requested = true;
+            state.paused = false;
+            state.pause_pending = false;
             state.status = "cancelled".to_string();
             state.finished_at = Some(now);
             state.error = Some("已取消".to_string());
@@ -336,6 +368,8 @@ impl AgentJob {
         state.status = status.to_string();
         state.finished_at = Some(now);
         state.error = error.map(str::to_string);
+        state.paused = false;
+        state.pause_pending = false;
     }
 
     pub fn step(&self) -> i32 {
@@ -612,7 +646,7 @@ impl AgentJob {
         state.preview_bytes = Some(bytes.clone());
         state.preview_version = version;
         state.preview_history.push_back((version, bytes));
-        while state.preview_history.len() > 8 {
+        while state.preview_history.len() > MAX_PREVIEW_HISTORY {
             state.preview_history.pop_front();
         }
     }
@@ -757,6 +791,10 @@ impl AgentJob {
             ),
         );
         payload.insert("paused".to_string(), Value::Bool(state.paused));
+        payload.insert(
+            "pause_pending".to_string(),
+            Value::Bool(state.pause_pending),
+        );
         payload.insert("progress".to_string(), json_f64(progress));
         payload.insert("events".to_string(), Value::Array(events));
         payload.insert(
@@ -883,6 +921,7 @@ mod tests {
             "step_limit_reached",
             "cancel_requested",
             "paused",
+            "pause_pending",
             "progress",
             "events",
             "next_seq",
@@ -904,6 +943,7 @@ mod tests {
         assert_eq!(snapshot["step_limit_reached"], false);
         assert_eq!(snapshot["cancel_requested"], false);
         assert_eq!(snapshot["paused"], false);
+        assert_eq!(snapshot["pause_pending"], false);
         assert_eq!(snapshot["progress"], json!(0.05));
         assert_eq!(snapshot["events"], json!([]));
         assert_eq!(snapshot["next_seq"], 0);
@@ -1110,12 +1150,29 @@ mod tests {
     fn pause_resume_and_event_data_are_snapshotted() {
         let job = make_job();
         assert!(!job.is_paused());
+        assert!(!job.is_pause_pending());
         assert!(job.pause());
         assert!(job.is_paused());
+        assert!(job.is_pause_pending());
         assert_eq!(job.to_value()["paused"], true);
+        assert_eq!(job.to_value()["pause_pending"], true);
+        // Repeating pause while already pending keeps the pending flag set.
+        assert!(job.pause());
+        assert!(job.is_pause_pending());
+        // Worker reaches the boundary: paused stays true, pending clears.
+        assert!(job.mark_pause_settled());
+        assert!(job.is_paused());
+        assert!(!job.is_pause_pending());
+        assert_eq!(job.to_value()["paused"], true);
+        assert_eq!(job.to_value()["pause_pending"], false);
+        // Repeating pause on a settled paused job stays settled.
+        assert!(job.pause());
+        assert!(!job.is_pause_pending());
         assert!(job.resume());
         assert!(!job.is_paused());
+        assert!(!job.is_pause_pending());
         assert_eq!(job.to_value()["paused"], false);
+        assert_eq!(job.to_value()["pause_pending"], false);
 
         let event = job.add_event_with("tool", "拟合模板", "fit_template", "L3", "running");
         assert!(event.data.is_none());
@@ -1133,12 +1190,15 @@ mod tests {
         let before_update = job.snapshot(event.seq);
         assert_eq!(before_update["events"][0]["status"], "done");
 
-        // Pausing/cancelling only active jobs; cancelling resumes cancellation state.
+        // Pausing/cancelling only active jobs; cancelling clears pause state.
         assert!(job.pause());
+        assert!(job.is_pause_pending());
         job.cancel(now_secs());
         // queued cancellation makes status cancelled and clears paused.
         assert_eq!(job.status(), "cancelled");
         assert!(!job.is_paused());
+        assert!(!job.is_pause_pending());
+        assert_eq!(job.to_value()["pause_pending"], false);
         assert!(!job.pause());
         assert!(!job.resume());
     }
@@ -1146,15 +1206,28 @@ mod tests {
     #[test]
     fn preview_history_keeps_recent_versions() {
         let job = make_job();
-        for i in 1..=10u8 {
-            job.set_preview(Some(vec![i]));
+        let total = MAX_PREVIEW_HISTORY + 8;
+        for i in 1..=total {
+            job.set_preview(Some(vec![i as u8]));
         }
-        assert_eq!(job.preview_version(), 10);
-        assert_eq!(job.preview_bytes(), Some(vec![10]));
-        assert_eq!(job.preview_bytes_version(Some(10)), Some(vec![10]));
-        assert_eq!(job.preview_bytes_version(Some(3)), Some(vec![3]));
-        assert_eq!(job.preview_bytes_version(Some(2)), None);
-        assert_eq!(job.preview_bytes_version(None), Some(vec![10]));
+        assert_eq!(job.preview_version(), total as u64);
+        assert_eq!(job.preview_bytes(), Some(vec![total as u8]));
+        assert_eq!(
+            job.preview_bytes_version(Some(total as u64)),
+            Some(vec![total as u8])
+        );
+        let oldest_kept = total - MAX_PREVIEW_HISTORY + 1;
+        assert_eq!(
+            job.preview_bytes_version(Some(oldest_kept as u64)),
+            Some(vec![oldest_kept as u8])
+        );
+        assert_eq!(
+            job.preview_bytes_version(Some((oldest_kept - 1) as u64)),
+            None
+        );
+        assert_eq!(job.preview_bytes_version(Some(1)), None);
+        assert_eq!(job.preview_bytes_version(None), Some(vec![total as u8]));
+        assert_eq!(MAX_PREVIEW_HISTORY, 32);
     }
 
 }

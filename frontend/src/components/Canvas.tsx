@@ -28,7 +28,10 @@ import {
   type LabelMode,
   type TemplateDraft,
 } from '../state';
-import type { AgentGhost } from '../lib/agentProcess';
+import {
+  shouldHideReplayMeasurement,
+  type AgentGhost,
+} from '../lib/agentProcess';
 import { Icon } from './Icons';
 import {
   RAD,
@@ -37,6 +40,7 @@ import {
   drawMeasurement,
   drawOnionMeasurement,
   drawTemplateDraft,
+  type LabelRect,
   type Viewport,
 } from './canvas/drawing';
 
@@ -97,6 +101,8 @@ interface CanvasProps {
   candidate: Candidate | null;
   templateDraft: TemplateDraft | null;
   agentGhosts?: AgentGhost[];
+  /** True while replaying a selected timeline step (hides duplicate LLM measurements). */
+  agentReplay?: boolean;
   activeRepeat: string | null;
   imageNonce: number;
   contextLoading: boolean;
@@ -131,6 +137,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     candidate,
     templateDraft,
     agentGhosts = EMPTY_AGENT_GHOSTS,
+    agentReplay = false,
     activeRepeat,
     imageNonce,
     contextLoading,
@@ -574,12 +581,40 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
         drawOnionMeasurement(ctx, measurement, currentView, project);
       }
     }
+    const cand = candidateRef.current;
+    const ghosts = agentGhostsRef.current;
+    const visibleFrame = frame;
+    const visibleSeries = series;
+    const frameGhosts = ghosts.filter((ghost) => {
+      if (ghost.frame !== visibleFrame) return false;
+      if (
+        ghost.series != null &&
+        visibleSeries != null &&
+        ghost.series !== visibleSeries
+      ) {
+        return false;
+      }
+      return true;
+    });
+    const ghostVertebrae = new Set(frameGhosts.map((ghost) => ghost.vertebra));
+    const manualLabelRects: LabelRect[] = [];
+
     if (overlay && ctxData && !draft) {
       const vertebrae = ctxData.frame_detail?.vertebrae ?? {};
-      const activeCandidate = candidateRef.current;
+      const activeCandidate = cand;
       for (const [vertebra, measurement] of Object.entries(vertebrae)) {
         if (activeCandidate && vertebra === activeCandidate.vertebra) continue;
-        drawMeasurement(
+        if (
+          agentReplay &&
+          shouldHideReplayMeasurement(
+            measurement.source,
+            vertebra,
+            ghostVertebrae,
+          )
+        ) {
+          continue;
+        }
+        const labelRect = drawMeasurement(
           ctx,
           measurement,
           vertebra,
@@ -588,24 +623,14 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
           labelMode,
           project,
           vertebra === hoverRef.current && vertebra !== selected,
+          { width: w, height: h },
         );
+        if (labelRect) manualLabelRects.push(labelRect);
       }
     }
 
-    const cand = candidateRef.current;
-    const ghosts = agentGhostsRef.current;
-    if (overlay && ctxData && ghosts.length > 0) {
-      const visibleFrame = frame;
-      const visibleSeries = series;
-      for (const ghost of ghosts) {
-        if (ghost.frame !== visibleFrame) continue;
-        if (
-          ghost.series != null &&
-          visibleSeries != null &&
-          ghost.series !== visibleSeries
-        ) {
-          continue;
-        }
+    if (overlay && ctxData && frameGhosts.length > 0) {
+      for (const ghost of frameGhosts) {
         if (cand && cand.vertebra === ghost.vertebra) continue;
         if (draft && draft.vertebra === ghost.vertebra) continue;
         const template = selectGhostTemplate(
@@ -616,7 +641,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
           ctxData.frame_detail?.missing?.[ghost.vertebra]?.anchor ??
           ctxData.frame_detail?.vertebrae?.[ghost.vertebra]?.centroid ??
           null;
-        drawAgentGhost(ctx, ghost, template, currentView, project, { anchor });
+        drawAgentGhost(ctx, ghost, template, currentView, project, {
+          anchor,
+          bounds: { width: w, height: h },
+          occupied: manualLabelRects,
+        });
       }
     }
     if (cand && ctxData && !draft) {
@@ -639,6 +668,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     candidate,
     templateDraft,
     agentGhosts,
+    agentReplay,
     frame,
     series,
     view,
