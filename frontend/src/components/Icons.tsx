@@ -38,7 +38,8 @@ export type IconName =
   | 'stop'
   | 'archive'
   | 'chart'
-  | 'history';
+  | 'history'
+  | 'more';
 
 const PATHS: Record<IconName, ReactNode> = {
   search: (
@@ -239,6 +240,13 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M3 8a5 5 0 1 0 1.5-3.6L3 6" />
       <path d="M3 3v3h3M8 4.9v3.2l2.2 1.3" />
+    </>
+  ),
+  more: (
+    <>
+      <circle cx="3.4" cy="8" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="8" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="12.6" cy="8" r="1.15" fill="currentColor" stroke="none" />
     </>
   ),
 };

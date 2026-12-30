@@ -139,31 +139,41 @@ export function MissingDialog({
         onClose={onClose}
         closeDisabled={submitting}
         width={410}
+        className="missing-modal"
       >
         <form className="dialog-form" onSubmit={handleSubmit}>
           {existingConfirmed ? (
             <div className="dialog-intro">
-              <p className="dialog-warning">
-                该椎体已有已确认记录；保存或清除前会再次确认覆盖，已确认内容不会被自动改写。
+              <p
+                className="dialog-warning"
+                title="保存或清除前会再次确认，不会自动覆盖已确认内容"
+              >
+                已有已确认记录；保存或清除前会再次确认，不会自动改写。
               </p>
             </div>
           ) : null}
           {position !== 'measured' && measurement ? (
             <div className="dialog-intro">
-              <p className="dialog-warning">
-                位置设为“整椎缺失/未评估”会移除当前 {vertebra} 的标注轮廓，并保存缺失记录。
+              <p
+                className="dialog-warning"
+                title={`将移除当前 ${vertebra} 的标注轮廓并保存缺失记录`}
+              >
+                设为“整椎缺失/未评估”会移除 {vertebra} 轮廓并保存缺失记录。
               </p>
             </div>
           ) : position === 'measured' && direction !== 'measured' ? (
             <div className="dialog-intro">
-              <p className="dialog-warning">
-                仅将方向设为缺失：保留轮廓与质心，隐藏方向箭头；可随时用“清除/恢复”还原。
+              <p
+                className="dialog-warning"
+                title="保留轮廓与质心，仅隐藏方向箭头；可用“清除/恢复”还原"
+              >
+                仅隐藏方向箭头，保留轮廓与质心；可随时清除恢复。
               </p>
             </div>
           ) : position === 'measured' && direction === 'measured' && !measurement ? (
             <div className="dialog-intro">
               <p className="dialog-hint">
-                当前没有 {vertebra} 的标注轮廓；标记为已测量前请先应用模板完成标注。
+                当前无 {vertebra} 轮廓；请先应用模板。
               </p>
             </div>
           ) : null}
@@ -232,7 +242,7 @@ export function MissingDialog({
           </div>
 
           <p className="dialog-hint">
-            “保存草稿”可稍后在待复核队列中确认；“确认”会直接保存为已确认记录。
+            “保存草稿”可稍后在待复核队列中确认。
           </p>
 
           {error ? (
@@ -285,10 +295,10 @@ export function MissingDialog({
           }
           message={
             pending.kind === 'clear'
-              ? `将清除 ${vertebra} 已确认的缺失/可见性状态并恢复为已测量，可用撤销恢复。`
+              ? `将清除 ${vertebra} 已确认的缺失/可见性状态并恢复为已测量；可用撤销恢复。`
               : pending.reviewState === 'draft'
-                ? `将以草稿形式覆盖 ${vertebra} 的已确认记录，确认状态会改为草稿；可用撤销恢复。`
-                : `将覆盖 ${vertebra} 已确认的记录并保存为已确认；可用撤销恢复。`
+                ? `将以草稿覆盖 ${vertebra} 已确认记录，确认状态改为草稿；可用撤销恢复。`
+                : `将覆盖 ${vertebra} 已确认记录并保存为已确认；可用撤销恢复。`
           }
           confirmLabel={pending.kind === 'clear' ? '确认清除' : '确认覆盖'}
           danger={pending.kind === 'clear'}

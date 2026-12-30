@@ -136,6 +136,8 @@ export function CurveDashboardDialog({
   const ranges = useMemo(() => vertebraRanges(curves), [curves]);
   const hasData = curves.some((item) => item.points.length > 0);
   const thresholds = response?.thresholds;
+  const hoveredX = hovered ? xFor(hovered.index) : null;
+  const hoveredY = hovered ? yFor(hovered.value) : null;
 
   const jumpToPoint = (targetSeries: string, frame: string, vertebra?: string) => {
     onJump(targetSeries, frame, vertebra);
@@ -175,7 +177,10 @@ export function CurveDashboardDialog({
               type="button"
               className={`btn btn-sm ${metric === item.value ? 'is-active' : ''}`}
               aria-pressed={metric === item.value}
-              onClick={() => setMetric(item.value)}
+              onClick={() => {
+                setMetric(item.value);
+                setHovered(null);
+              }}
             >
               {item.label}
             </button>
@@ -184,8 +189,11 @@ export function CurveDashboardDialog({
         <span className="modal-actions-spacer" />
         {repeat ? <span className="chip chip-repeat">盲标 {repeat}</span> : null}
         {!loading && response ? (
-          <span className="muted-inline curve-toolbar-summary">
-            {measuredFrames}/{framesKey?.length ?? 0} 帧有测量 · QC 疑点 {issues.length}
+          <span
+            className="muted-inline curve-toolbar-summary"
+            title={`${measuredFrames}/${framesKey?.length ?? 0} 帧有测量 · ${issues.length} 条质控疑点`}
+          >
+            测量 {measuredFrames}/{framesKey?.length ?? 0} · 疑点 {issues.length}
           </span>
         ) : null}
         <button
@@ -263,7 +271,7 @@ export function CurveDashboardDialog({
         <div className="dialog-empty curve-empty">
           <Icon name="chart" size={22} />
           <span>该序列尚无测量标注</span>
-          <span className="curve-empty-hint">请先完成帧测量标注，再查看角度曲线与 λ 曲线。</span>
+          <span className="curve-empty-hint">完成测量后显示曲线</span>
         </div>
       ) : (
         <>
@@ -347,12 +355,23 @@ export function CurveDashboardDialog({
                       d={buildSegmentPath(segment, xFor, yFor)}
                       fill="none"
                       stroke={seriesItem.color}
-                      strokeWidth={1.8}
+                      strokeWidth={1.6}
                       strokeLinecap="round"
                       strokeLinejoin="round"
                     />
                   )),
                 )}
+
+                {hoveredX !== null && hoveredY !== null ? (
+                  <line
+                    className="curve-hover-guide"
+                    x1={hoveredX}
+                    x2={hoveredX}
+                    y1={CHART_TOP}
+                    y2={CHART_TOP + PLOT_HEIGHT}
+                    aria-hidden="true"
+                  />
+                ) : null}
 
                 {curves.flatMap((seriesItem) =>
                   seriesItem.points.map((point) => {
@@ -437,9 +456,22 @@ export function CurveDashboardDialog({
                     );
                   }),
                 )}
+                {hoveredX !== null && hoveredY !== null ? (
+                  <circle
+                    className="curve-hover-ring"
+                    cx={hoveredX}
+                    cy={hoveredY}
+                    r={8}
+                    aria-hidden="true"
+                  />
+                ) : null}
               </svg>
             </div>
-            <div className="curve-hover-info" aria-live="polite">
+            <div
+              className="curve-hover-info"
+              aria-live="polite"
+              title="悬停或聚焦数据点查看详情；点击跳转，聚焦后按 Enter / 空格跳转。"
+            >
               {hovered
                 ? `${hovered.frame} · ${hovered.vertebra} · ${formatMetricValue(
                     hovered.value,
@@ -451,7 +483,7 @@ export function CurveDashboardDialog({
                           .join('、')}`
                       : ''
                   }`
-                : '悬停查看数据点详情，点击数据点或红色菱形可跳转到对应帧；聚焦后按 Enter / 空格跳转。'}
+                : '悬停或聚焦数据点查看详情'}
             </div>
           </div>
 

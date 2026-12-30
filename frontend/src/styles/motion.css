@@ -67,6 +67,17 @@
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
   }
+
+  .modal-panel,
+  .modal-backdrop,
+  .toast,
+  .dropdown-menu {
+    animation: none !important;
+  }
+
+  .btn:active:not(:disabled) {
+    transform: none !important;
+  }
 }
 
 @media (prefers-reduced-transparency: reduce) {

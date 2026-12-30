@@ -206,7 +206,12 @@ export function BranchesDialog({
               正在编辑 #{editingIndex + 1}
             </span>
           ) : (
-            <span className="muted-inline">两端帧之间的帧自动属于该分支</span>
+            <span
+              className="muted-inline branch-form-hint"
+              title="两端帧之间的帧自动属于该分支"
+            >
+              两端帧之间自动归入
+            </span>
           )}
           <span className="modal-actions-spacer" />
           {editingIndex !== null ? (
@@ -223,7 +228,7 @@ export function BranchesDialog({
 
       <div className="branch-list" role="list" aria-label="现有分支">
         {branches.length === 0 ? (
-          <div className="list-empty">还没有动作分支。选择起止帧后在上方新建。</div>
+          <div className="list-empty">还没有动作分支</div>
         ) : (
           branches.map((branch, index) => (
             <div

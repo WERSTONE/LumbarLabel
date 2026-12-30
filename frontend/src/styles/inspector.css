@@ -17,18 +17,18 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 8px 8px 18px 10px;
+  padding: 7px 8px 14px 9px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  scroll-padding-bottom: 18px;
+  gap: 5px;
+  scroll-padding-bottom: 14px;
 }
 
 .card {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 8px 12px 9px;
+  gap: 4px;
+  padding: 7px 10px 8px;
   border-radius: var(--radius-card);
   background: linear-gradient(180deg, #202023 0%, #1d1d20 100%);
   border: 1px solid var(--border-soft);
@@ -39,37 +39,41 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  min-height: 22px;
+  gap: 6px;
+  min-height: 20px;
 }
 
 .card-head-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  min-width: 0;
 }
 
 .card-title {
   margin: 0;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  letter-spacing: 0.035em;
+  line-height: 1.3;
+  letter-spacing: 0.045em;
   color: #9b9ba1;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 21px;
-  padding: 0 7px;
+  height: 20px;
+  padding: 0 6px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   white-space: nowrap;
   border: 1px solid transparent;
   line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
 .chip-accent {
@@ -109,8 +113,14 @@
 .readout-main {
   display: flex;
   align-items: baseline;
-  gap: 8px;
-  min-height: 27px;
+  gap: 6px;
+  min-height: 24px;
+}
+
+.readout-empty {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--faint);
 }
 
 .lambda-value.is-empty {
@@ -119,7 +129,7 @@
 }
 
 .lambda-value {
-  font-size: 25px;
+  font-size: 23px;
   font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 1;
@@ -128,7 +138,7 @@
 }
 
 .lambda-percent {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -136,7 +146,7 @@
 .readout-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 20px;
+  gap: 4px 16px;
   padding-top: 0;
 }
 
@@ -144,19 +154,20 @@
   display: flex;
   flex-direction: column;
   gap: 0;
-  min-width: 56px;
+  min-width: 52px;
 }
 
 .metric-label {
-  font-size: 11px;
+  font-size: 10.5px;
   color: #8e8e93;
   letter-spacing: 0.015em;
   white-space: nowrap;
   line-height: 1.3;
+  font-variant-numeric: tabular-nums;
 }
 
 .metric-value {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -174,17 +185,17 @@
 .measure-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11.5px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
 .measure-table th {
   text-align: left;
   font-weight: 500;
-  font-size: 11px;
+  font-size: 10.5px;
   letter-spacing: 0.035em;
   color: #87878d;
-  padding: 0 4px 3px;
+  padding: 0 4px 2px;
   border-bottom: 1px solid var(--border-soft);
   white-space: nowrap;
 }
@@ -200,7 +211,7 @@
 }
 
 .measure-table td {
-  padding: 2px 4px;
+  padding: 1.5px 4px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.035);
   white-space: nowrap;
   color: var(--muted);
@@ -292,13 +303,13 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 3px;
-  padding: 5px 7px;
+  margin-top: 2px;
+  padding: 4px 7px;
   border-radius: 7px;
   background: rgba(10, 132, 255, 0.08);
   border: 1px solid rgba(10, 132, 255, 0.24);
   color: #cfe8ff;
-  font-size: 11px;
+  font-size: 10.5px;
 }
 
 .guidance-title {
@@ -364,17 +375,18 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
-  padding: 4px 8px;
-  border-radius: 8px;
+  padding: 3px 7px;
+  border-radius: 7px;
   background: rgba(255, 255, 255, 0.028);
   border: 1px solid var(--border-soft);
 }
 
 .detail-line {
-  font-size: 11px;
-  line-height: 1.4;
+  font-size: 10.5px;
+  line-height: 1.35;
   color: var(--muted);
   overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 
 .detail-line strong {
@@ -384,20 +396,20 @@
 
 .detail-muted {
   color: var(--faint);
-  font-size: 11px;
+  font-size: 10.5px;
 }
 
 .detail-warning {
   display: flex;
   align-items: flex-start;
   gap: 5px;
-  font-size: 11px;
-  line-height: 1.45;
+  font-size: 10.5px;
+  line-height: 1.4;
   color: #ffbf69;
   background: rgba(255, 159, 10, 0.08);
   border: 1px solid rgba(255, 159, 10, 0.22);
   border-radius: 7px;
-  padding: 5px 7px;
+  padding: 4px 7px;
 }
 
 .detail-warning svg {
@@ -406,9 +418,10 @@
 }
 
 .frame-summary {
-  font-size: 11px;
+  font-size: 10.5px;
   line-height: 1.35;
   padding: 0 1px;
+  font-variant-numeric: tabular-nums;
 }
 
 .frame-summary.is-complete {
@@ -421,28 +434,40 @@
 
 /* Template card */
 .template-card {
-  gap: 5px;
+  gap: 4px;
 }
 
 .template-card .card-head {
   flex-wrap: wrap;
-  row-gap: 5px;
+  row-gap: 4px;
 }
 
 .template-card .card-head-right {
   flex-wrap: wrap;
   justify-content: flex-end;
-  row-gap: 4px;
+  row-gap: 3px;
+}
+
+.template-card .btn-icon-plain {
+  width: 22px;
+  height: 22px;
 }
 
 .template-action-btn {
-  height: 24px;
-  padding: 0 7px;
+  height: 22px;
+  padding: 0 6px;
   gap: 4px;
   border-radius: 6px;
-  font-size: 11px;
-  background: rgba(255, 255, 255, 0.06);
+  font-size: 10.5px;
+  background: transparent;
+  border-color: transparent;
+  color: #b9b9bf;
+}
+
+.template-action-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.075);
   border-color: var(--border-soft);
+  color: var(--text);
 }
 
 .template-action-btn svg {
@@ -475,10 +500,10 @@
 }
 
 .template-place-btn {
-  height: 24px;
-  padding: 0 8px;
+  height: 22px;
+  padding: 0 7px;
   gap: 4px;
-  font-size: 11px;
+  font-size: 10.5px;
   border-radius: 6px;
 }
 
@@ -495,11 +520,11 @@
 }
 
 .template-preview-empty {
-  height: 78px;
+  height: 64px;
   display: grid;
   place-items: center;
   color: var(--faint);
-  font-size: 11.5px;
+  font-size: 11px;
 }
 
 .template-preview-svg {
@@ -514,9 +539,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 4px 8px;
-  font-size: 11px;
-  line-height: 1.4;
+  padding: 3px 7px;
+  font-size: 10.5px;
+  line-height: 1.35;
   color: var(--muted);
   background: rgba(17, 17, 19, 0.82);
   border-top: 1px solid var(--border-soft);
@@ -533,8 +558,8 @@
 .template-metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.032);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.026);
   border: 1px solid var(--border-soft);
   overflow: hidden;
 }
@@ -543,7 +568,7 @@
   display: flex;
   flex-direction: column;
   gap: 0;
-  padding: 3px 6px 4px;
+  padding: 2px 6px 3px;
   border-radius: 0;
   background: transparent;
   border: 0;
@@ -556,7 +581,7 @@
 }
 
 .template-metrics .metric-label {
-  font-size: 11px;
+  font-size: 10.5px;
 }
 
 .template-metrics .metric-value {
@@ -568,8 +593,8 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 7px 10px 8px;
+  gap: 4px;
+  padding: 6px 8px 7px;
   background: rgba(25, 25, 28, 0.94);
   border-top: 1px solid var(--border-soft);
   backdrop-filter: saturate(180%) blur(20px);
@@ -579,21 +604,21 @@
 
 .actions-row {
   display: flex;
-  gap: 5px;
+  gap: 4px;
 }
 
 .actions-row:first-child .action-btn {
-  height: 30px;
+  height: 29px;
   font-weight: 600;
 }
 
 .action-btn {
   flex: 1;
   min-width: 0;
-  height: 28px;
+  height: 27px;
   padding: 0 6px;
-  gap: 5px;
-  font-size: 11.5px;
+  gap: 4px;
+  font-size: 11px;
 }
 
 .actions-row:last-child .action-btn {
@@ -621,5 +646,31 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .measure-table td,
+  .action-btn {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .inspector-actions {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--panel-solid);
+  }
+}
+
+@media (prefers-contrast: more) {
+  .card {
+    border-color: rgba(255, 255, 255, 0.32);
+  }
+
+  .metric-label,
+  .card-title {
+    color: #d0d0d6;
+  }
 }
 

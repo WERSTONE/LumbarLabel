@@ -658,37 +658,38 @@ export function ReviewQueueDialog({
               <span className="chip chip-muted chip-stat">涉及帧 {counts.frames}</span>
             ) : null}
           </div>
-          <span className="modal-actions-spacer" />
-          <Dropdown
-            value={repeatActive ? subject : subjectFilter}
-            options={subjectOptions}
-            onChange={(value) => {
-              setSubjectFilter(value);
-              setSeriesFilter('all');
-            }}
-            ariaLabel="按对象筛选待复核草稿"
-            size="sm"
-            className="review-subject-filter"
-            disabled={Boolean(repeatActive) || subjectOptions.length <= 1}
-          />
-          <Dropdown
-            value={seriesFilter}
-            options={seriesOptions}
-            onChange={setSeriesFilter}
-            ariaLabel="按序列筛选待复核草稿"
-            size="sm"
-            className="review-series-filter"
-            disabled={seriesOptions.length <= 1}
-          />
-          <Dropdown
-            value={filter}
-            options={FILTER_OPTIONS}
-            onChange={(value) => setFilter(value as ReviewFilter)}
-            ariaLabel="筛选待复核草稿类型"
-            size="sm"
-            className="review-filter"
-            disabled={!data}
-          />
+          <div className="review-queue-filters">
+            <Dropdown
+              value={repeatActive ? subject : subjectFilter}
+              options={subjectOptions}
+              onChange={(value) => {
+                setSubjectFilter(value);
+                setSeriesFilter('all');
+              }}
+              ariaLabel="按对象筛选待复核草稿"
+              size="sm"
+              className="review-subject-filter"
+              disabled={Boolean(repeatActive) || subjectOptions.length <= 1}
+            />
+            <Dropdown
+              value={seriesFilter}
+              options={seriesOptions}
+              onChange={setSeriesFilter}
+              ariaLabel="按序列筛选待复核草稿"
+              size="sm"
+              className="review-series-filter"
+              disabled={seriesOptions.length <= 1}
+            />
+            <Dropdown
+              value={filter}
+              options={FILTER_OPTIONS}
+              onChange={(value) => setFilter(value as ReviewFilter)}
+              ariaLabel="筛选待复核草稿类型"
+              size="sm"
+              className="review-filter"
+              disabled={!data}
+            />
+          </div>
         </div>
 
         <div className="review-queue-meta">
@@ -703,11 +704,15 @@ export function ReviewQueueDialog({
             </>
           )}
           {loading || refreshing ? (
-            <span className="muted-inline">
-              <span className="spinner spinner-sm" /> 刷新中…
+            <span className="muted-inline review-queue-status" role="status">
+              <span className="spinner spinner-sm" />{' '}
+              {refreshing ? '刷新中…' : '载入中…'}
             </span>
           ) : null}
-          <span className="review-queue-hints">
+          <span
+            className="review-queue-hints"
+            title="快捷键：J/K 选择 · A 接受 · R 拒绝 · Enter 跳转"
+          >
             J/K 选择 · A 接受 · R 拒绝 · Enter 跳转
           </span>
         </div>
@@ -767,11 +772,16 @@ export function ReviewQueueDialog({
         ) : null}
 
         {loading && items.length === 0 ? (
-          <div className="dialog-loading">
-            <span className="spinner spinner-sm" /> 正在载入待复核草稿…
+          <div className="review-queue-skeleton" role="status" aria-live="polite">
+            <div className="review-queue-skeleton-label">
+              <span className="spinner spinner-sm" /> 正在载入待复核草稿…
+            </div>
+            <div className="skeleton-row" aria-hidden="true" />
+            <div className="skeleton-row" aria-hidden="true" />
+            <div className="skeleton-row" aria-hidden="true" />
           </div>
         ) : error && items.length === 0 ? null : !data ? null : items.length === 0 ? (
-          <div className="dialog-empty">
+          <div className="dialog-empty review-queue-empty">
             <Icon name="inbox" size={22} />
             <span>没有待复核草稿</span>
           </div>
@@ -832,11 +842,28 @@ export function ReviewQueueDialog({
                           onChange={() => toggleSelected(key)}
                         />
                       </td>
-                      <td className="cell-muted">{item.subject ?? subject}</td>
-                      <td className="cell-muted">{item.series}</td>
-                      <td className="cell-mono">{item.frame}</td>
+                      <td
+                        className="cell-muted"
+                        title={item.subject ?? subject}
+                      >
+                        {item.subject ?? subject}
+                      </td>
+                      <td className="cell-muted" title={item.series}>
+                        {item.series}
+                      </td>
+                      <td className="cell-mono" title={item.frame}>
+                        {item.frame}
+                      </td>
                       <td className="cell-strong">{item.vertebra}</td>
-                      <td>{missing ? '缺失' : '标注'}</td>
+                      <td>
+                        <span
+                          className={`review-type ${
+                            missing ? 'is-missing' : 'is-measurement'
+                          }`}
+                        >
+                          {missing ? '缺失' : '标注'}
+                        </span>
+                      </td>
                       <td className={missing ? 'cell-message' : undefined}>
                         {missing ? (
                           <div className="queue-cell-stack">
@@ -929,7 +956,7 @@ export function ReviewQueueDialog({
       {rejectTarget ? (
         <ConfirmDialog
           title={`拒绝 ${rejectTarget.vertebra} 草稿？`}
-          message={`将删除 ${rejectTarget.subject ?? subject} · ${rejectTarget.series} · ${rejectTarget.frame} 的 ${rejectTarget.vertebra} 待复核草稿；不会影响已确认记录，可用撤销恢复。`}
+          message={`将删除 ${rejectTarget.subject ?? subject} · ${rejectTarget.series} · ${rejectTarget.frame} 的 ${rejectTarget.vertebra} 待复核草稿；不影响已确认记录，可用撤销恢复。`}
           confirmLabel="拒绝并删除"
           danger
           onCancel={() => setRejectTarget(null)}

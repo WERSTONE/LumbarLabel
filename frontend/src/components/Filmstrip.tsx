@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildThumbnailUrl } from '../api/client';
 import type { BranchInfo, BranchRecord, ContextResponse, FrameInfo, FrameStatus } from '../api/types';
 import {
+  computeFilmstripPrefetchIndices,
   computeFilmstripScrollTarget,
   computeFilmstripWindow,
   FILM_CELL_GAP,
@@ -61,8 +62,20 @@ function LazyThumb({
   activeRepeat?: string | null;
   onSelect: (name: string) => void;
 }) {
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const src = buildThumbnailUrl(
+    {
+      subject,
+      series,
+      frame: frame.name,
+      mode: 'display',
+      repeat: activeRepeat ?? undefined,
+    },
+    FILM_THUMBNAIL_MAX_SIZE,
+  );
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const loaded = loadedSrc === src;
+  const failed = !loaded && failedSrc === src;
 
   return (
     <button
@@ -80,28 +93,19 @@ function LazyThumb({
     >
       <span className="film-thumb">
         <img
-          src={buildThumbnailUrl(
-            {
-              subject,
-              series,
-              frame: frame.name,
-              mode: 'display',
-              repeat: activeRepeat ?? undefined,
-            },
-            FILM_THUMBNAIL_MAX_SIZE,
-          )}
+          src={src}
           alt=""
           loading={active ? 'eager' : 'lazy'}
           fetchPriority={active ? 'high' : 'auto'}
           decoding="async"
           draggable={false}
           className={loaded ? 'is-loaded' : ''}
-          onLoad={() => setLoaded(true)}
-          onError={() => setFailed(true)}
+          onLoad={() => setLoadedSrc(src)}
+          onError={() => setFailedSrc(src)}
         />
         {!loaded && !failed ? <span className="film-placeholder" aria-hidden="true" /> : null}
         {failed ? (
-          <span className="film-failed" aria-hidden="true">
+          <span className="film-failed" aria-hidden="true" title="缩略图不可用">
             <Icon name="alert" size={14} />
           </span>
         ) : null}
@@ -182,6 +186,47 @@ export function Filmstrip({
   const currentIndex = currentFrame
     ? frames.findIndex((frame) => frame.name === currentFrame)
     : -1;
+
+  const prefetchedRef = useRef<{ scope: string; keys: Set<string> }>({
+    scope: '',
+    keys: new Set(),
+  });
+
+  // Warm only the immediate neighbours of the current frame. Active thumbnails
+  // stay eager/high priority; this keeps rapid stepping responsive without
+  // pulling the whole strip.
+  useEffect(() => {
+    if (collapsed || !subject || !series) return;
+    const scope = `${subject}\u0000${series}\u0000${activeRepeat ?? ''}`;
+    if (prefetchedRef.current.scope !== scope) {
+      prefetchedRef.current = { scope, keys: new Set() };
+    }
+    if (currentIndex < 0) return;
+    const indices = computeFilmstripPrefetchIndices({
+      currentIndex,
+      frameCount: frames.length,
+      radius: 2,
+    });
+    for (const index of indices) {
+      const neighbor = frames[index];
+      if (!neighbor) continue;
+      if (prefetchedRef.current.keys.has(neighbor.name)) continue;
+      prefetchedRef.current.keys.add(neighbor.name);
+      if (typeof Image === 'undefined') continue;
+      const prefetch = new Image();
+      prefetch.decoding = 'async';
+      prefetch.src = buildThumbnailUrl(
+        {
+          subject,
+          series,
+          frame: neighbor.name,
+          mode: 'display',
+          repeat: activeRepeat ?? undefined,
+        },
+        FILM_THUMBNAIL_MAX_SIZE,
+      );
+    }
+  }, [collapsed, subject, series, activeRepeat, currentIndex, frames]);
 
   // Measure the scroll viewport. Fall back to window resize events when
   // ResizeObserver is unavailable (older browsers / jsdom).
@@ -293,8 +338,11 @@ export function Filmstrip({
           {series}
         </span>
         {currentBranches.length > 0 ? (
-          <span className="film-current-branch">
-            当前：{currentBranches.map((span) => span.label).join(' / ')}
+          <span
+            className="film-current-branch"
+            title={`当前分支：${currentBranches.map((span) => span.label).join(' / ')}`}
+          >
+            {currentBranches.map((span) => span.label).join(' / ')}
           </span>
         ) : null}
         {branchSpans.length > 0 ? (

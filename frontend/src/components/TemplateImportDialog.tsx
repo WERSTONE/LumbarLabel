@@ -177,7 +177,7 @@ export function TemplateImportDialog({
       ) : (
         <form className="dialog-form template-import-form" onSubmit={handleSubmit}>
           <p className="dialog-hint">
-            将来源对象的模板复制到当前对象 {subject}；不会修改来源对象，也不会覆盖当前帧已保存的测量标注。
+            复制来源模板到 {subject}；不修改来源对象或已保存的测量标注。
           </p>
           <div className="field">
             <label className="field-label" htmlFor="template-import-source">
@@ -203,7 +203,7 @@ export function TemplateImportDialog({
 
           {!source ? (
             <div className="dialog-empty template-import-empty">
-              请选择来源对象以查看可用模板。
+              选择来源对象查看模板。
             </div>
           ) : loading ? (
             <div className="dialog-loading" role="status">
@@ -228,7 +228,7 @@ export function TemplateImportDialog({
           ) : templatesState.status === 'ready' ? (
             <>
               <div className="field-label">
-                要导入的椎体（已选择 {selected.length}/{levels.length}）
+                选择椎体（{selected.length}/{levels.length}）
               </div>
               <div
                 className="import-vertebra-list"
@@ -272,7 +272,7 @@ export function TemplateImportDialog({
               </div>
               {selected.length === 0 ? (
                 <div className="dialog-hint import-selection-hint" role="status">
-                  请至少选择一个椎体后再导入。
+                  请至少选择一个椎体。
                 </div>
               ) : null}
             </>
@@ -288,9 +288,7 @@ export function TemplateImportDialog({
             />
             <span>
               <span className="import-overwrite-title">覆盖目标中同来源模板</span>
-              <span className="dialog-hint">
-                关闭时跳过目标已有的同来源模板；开启后以来源模板覆盖。
-              </span>
+              <span className="dialog-hint">关闭时跳过同名模板，开启后覆盖。</span>
             </span>
           </label>
 
@@ -315,7 +313,12 @@ export function TemplateImportDialog({
             <button type="button" className="btn" disabled={busy} onClick={onClose}>
               取消
             </button>
-            <button type="submit" className="btn btn-primary" disabled={submitDisabled}>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              aria-busy={busy}
+              disabled={submitDisabled}
+            >
               {busy ? <span className="spinner spinner-sm" /> : null}
               {busy ? '导入中…' : '导入模板'}
             </button>

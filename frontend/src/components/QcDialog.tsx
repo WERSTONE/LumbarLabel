@@ -267,7 +267,7 @@ export function QcDialog({
     : response?.ignored_count ?? 0;
   const truncated = Boolean(response?.truncated);
   const countText = loading
-    ? '正在扫描可疑帧…'
+    ? '扫描中…'
     : error
       ? '扫描失败'
       : `共 ${total} 条可疑记录${filtered.length !== issues.length ? ` · 当前筛选 ${filtered.length} 条` : ''}`;
@@ -383,59 +383,63 @@ export function QcDialog({
         className="qc-modal"
       >
         <div className="qc-toolbar">
-          {repeatActive ? (
-            <span className="chip chip-repeat">
-              盲标 {repeatActive} · 仅检查该副本标注
-            </span>
-          ) : null}
-          <span className="muted-inline">{countText}</span>
-          {ignoredCount > 0 ? (
-            <span className="chip chip-muted qc-ignored-count">
-              已忽略 {ignoredCount} 条
-            </span>
-          ) : null}
+          <div className="qc-toolbar-status">
+            {repeatActive ? (
+              <span className="chip chip-repeat">
+                盲标 {repeatActive} · 仅检查该副本标注
+              </span>
+            ) : null}
+            <span className="muted-inline qc-count">{countText}</span>
+            {ignoredCount > 0 ? (
+              <span className="chip chip-muted qc-ignored-count">
+                已忽略 {ignoredCount} 条
+              </span>
+            ) : null}
+          </div>
           <span className="modal-actions-spacer" />
-          <Dropdown
-            value={seriesFilter}
-            options={seriesOptions}
-            onChange={handleSeriesChange}
-            ariaLabel="按序列筛选可疑记录"
-            size="sm"
-            className="qc-filter"
-            disabled={seriesOptions.length <= 1}
-            dataAutofocus
-          />
-          <Dropdown
-            value={kindFilter}
-            options={kindOptions}
-            onChange={setKindFilter}
-            ariaLabel="按类型筛选可疑记录"
-            size="sm"
-            className="qc-filter"
-            disabled={loading || issues.length === 0}
-          />
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={loading}
-            onClick={() => void load()}
-          >
-            <Icon name="refresh" size={13} /> 重新扫描
-          </button>
-          <button
-            type="button"
-            className={`btn btn-sm ${settingsOpen ? 'is-active' : ''}`}
-            aria-expanded={settingsOpen}
-            aria-controls={settingsPanelId}
-            onClick={handleToggleSettings}
-          >
-            <Icon name="settings" size={13} /> 规则设置
-          </button>
-          {onOpenCurves ? (
-            <button type="button" className="btn btn-sm" onClick={onOpenCurves}>
-              <Icon name="chart" size={13} /> 角度曲线
+          <div className="qc-toolbar-controls">
+            <Dropdown
+              value={seriesFilter}
+              options={seriesOptions}
+              onChange={handleSeriesChange}
+              ariaLabel="按序列筛选可疑记录"
+              size="sm"
+              className="qc-filter"
+              disabled={seriesOptions.length <= 1}
+              dataAutofocus
+            />
+            <Dropdown
+              value={kindFilter}
+              options={kindOptions}
+              onChange={setKindFilter}
+              ariaLabel="按类型筛选可疑记录"
+              size="sm"
+              className="qc-filter"
+              disabled={loading || issues.length === 0}
+            />
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={loading}
+              onClick={() => void load()}
+            >
+              <Icon name="refresh" size={13} /> 重新扫描
             </button>
-          ) : null}
+            <button
+              type="button"
+              className={`btn btn-sm ${settingsOpen ? 'is-active' : ''}`}
+              aria-expanded={settingsOpen}
+              aria-controls={settingsPanelId}
+              onClick={handleToggleSettings}
+            >
+              <Icon name="settings" size={13} /> 规则设置
+            </button>
+            {onOpenCurves ? (
+              <button type="button" className="btn btn-sm" onClick={onOpenCurves}>
+                <Icon name="chart" size={13} /> 角度曲线
+              </button>
+            ) : null}
+          </div>
         </div>
 
         {ignoreError ? (
@@ -465,7 +469,7 @@ export function QcDialog({
             <div className="qc-settings-head">
               <div className="qc-settings-title">
                 <Icon name="settings" size={14} />
-                <span>质控规则设置</span>
+                <span>阈值与忽略</span>
               </div>
               <span className="qc-settings-ignored">
                 已忽略 {ignoredCount} 条
@@ -560,15 +564,6 @@ export function QcDialog({
                 <div className="qc-settings-actions">
                   <button
                     type="button"
-                    className="btn btn-sm btn-primary"
-                    disabled={savingSettings || clearingIgnored || settingsLoading}
-                    onClick={() => void handleSaveSettings()}
-                  >
-                    {savingSettings ? '正在保存…' : '保存规则'}
-                  </button>
-                  <span className="modal-actions-spacer" />
-                  <button
-                    type="button"
                     className="btn btn-sm btn-danger-ghost"
                     disabled={
                       ignoredList.length === 0 || clearingIgnored || savingSettings
@@ -576,6 +571,15 @@ export function QcDialog({
                     onClick={() => setConfirmClear(true)}
                   >
                     {clearingIgnored ? '正在清除…' : '清除全部忽略'}
+                  </button>
+                  <span className="modal-actions-spacer" />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    disabled={savingSettings || clearingIgnored || settingsLoading}
+                    onClick={() => void handleSaveSettings()}
+                  >
+                    {savingSettings ? '正在保存…' : '保存规则'}
                   </button>
                 </div>
               </>
@@ -586,8 +590,12 @@ export function QcDialog({
         ) : null}
 
         {truncated ? (
-          <div className="dialog-warning qc-truncated" role="status">
-            结果已截断：已载入 {issues.length} / 共 {total} 条；请按序列筛选缩小范围后重扫。
+          <div
+            className="dialog-warning qc-truncated"
+            role="status"
+            title="请按序列筛选缩小范围后重新扫描"
+          >
+            结果已截断：已载入 {issues.length} / 共 {total} 条，请按序列筛选后重扫。
           </div>
         ) : null}
         {error ? (
@@ -603,12 +611,12 @@ export function QcDialog({
             <span className="spinner spinner-sm" /> 正在扫描可疑帧…
           </div>
         ) : error ? null : issues.length === 0 ? (
-          <div className="dialog-empty">
+          <div className="dialog-empty qc-empty">
             <Icon name="qc" size={22} />
-            <span>未发现可疑帧。</span>
+            <span>未发现可疑帧</span>
           </div>
         ) : filtered.length === 0 ? (
-          <div className="dialog-empty">
+          <div className="dialog-empty qc-empty">
             <Icon name="qc" size={22} />
             <span>没有匹配的可疑记录</span>
           </div>
@@ -631,6 +639,8 @@ export function QcDialog({
                 {filtered.map((issue, index) => {
                   const key = issueKey(issue);
                   const rowIgnoring = ignoreBusyKey === key;
+                  const referenceText = formatQcReference(issue.reference);
+                  const messageText = formatQcMessage(issue);
                   return (
                     <tr
                       key={`${issue.series}-${issue.frame}-${issue.vertebra}-${issue.kind}-${index}`}
@@ -640,13 +650,31 @@ export function QcDialog({
                         onClose();
                       }}
                     >
-                      <td className="cell-muted">{issue.series}</td>
+                      <td className="cell-muted" title={issue.series}>
+                        {issue.series}
+                      </td>
                       <td className="cell-mono">{issue.frame}</td>
                       <td className="cell-strong">{issue.vertebra}</td>
-                      <td>{qcKindLabel(issue.kind)}</td>
-                      <td className="num-right">{formatQcValue(issue)}</td>
-                      <td className="cell-muted">{formatQcReference(issue.reference)}</td>
-                      <td className="cell-message">{formatQcMessage(issue)}</td>
+                      <td>
+                        <span className="qc-kind-badge">
+                          {qcKindLabel(issue.kind)}
+                        </span>
+                      </td>
+                      <td className="num-right cell-num">
+                        {formatQcValue(issue)}
+                      </td>
+                      <td
+                        className="cell-muted"
+                        title={referenceText === '—' ? undefined : referenceText}
+                      >
+                        {referenceText}
+                      </td>
+                      <td
+                        className="cell-message"
+                        title={messageText === '—' ? undefined : messageText}
+                      >
+                        {messageText}
+                      </td>
                       <td className="cell-action">
                         <div className="qc-row-actions">
                           <button
@@ -684,7 +712,7 @@ export function QcDialog({
       {confirmClear && settings ? (
         <ConfirmDialog
           title="清除全部忽略？"
-          message={`将清除 ${ignoredList.length} 条已忽略的质控记录；之后重新扫描时会再次提示这些疑点。`}
+          message={`将清除 ${ignoredList.length} 条已忽略记录；重新扫描时会再次提示这些疑点。`}
           confirmLabel="确认清除"
           danger
           onCancel={() => setConfirmClear(false)}

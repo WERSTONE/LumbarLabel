@@ -10,7 +10,7 @@
 .settings-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -18,20 +18,20 @@
 .settings-scroll {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-right: 2px;
+  padding-right: 3px;
 }
 
 .settings-footer {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding-top: 10px;
+  gap: 6px;
+  padding-top: 9px;
   border-top: 1px solid var(--border-soft);
 }
 
@@ -83,11 +83,12 @@
 .settings-section {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 8px;
   padding: 10px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.028);
   border: 1px solid var(--border-soft);
+  min-width: 0;
 }
 
 .settings-section-head {
@@ -100,6 +101,7 @@
 .settings-title {
   font-size: 12px;
   font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--text);
 }
 
@@ -214,7 +216,9 @@
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.22);
   color: var(--muted);
+  font-family: var(--font-mono);
   font-size: 11px;
+  line-height: 1.4;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -359,7 +363,7 @@
 
 /* Empty-page data root onboarding */
 .data-root-onboarding {
-  gap: 10px;
+  gap: 8px;
 }
 
 .data-root-section {
@@ -372,14 +376,15 @@
 
 .data-root-section-label {
   font-size: 11px;
-  font-weight: 500;
-  color: #929298;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
 }
 
 .data-root-empty-hint,
 .data-root-guide {
-  font-size: 11px;
-  line-height: 1.55;
+  font-size: 11.5px;
+  line-height: 1.5;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -399,7 +404,7 @@
   align-items: center;
   gap: 6px;
   width: 100%;
-  min-height: 26px;
+  min-height: 28px;
   padding: 4px 8px;
   border-radius: 7px;
   border: 1px solid var(--border-soft);
@@ -408,7 +413,9 @@
   font-size: 11px;
   text-align: left;
   cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  transition: background var(--motion-fast, 0.14s) ease,
+    border-color var(--motion-fast, 0.14s) ease,
+    color var(--motion-fast, 0.14s) ease;
 }
 
 .recent-root-btn:hover {
@@ -432,9 +439,9 @@
 .data-root-pending {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 9px 10px;
-  border-radius: 10px;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 9px;
   background: rgba(255, 255, 255, 0.035);
   border: 1px solid var(--border-soft);
   text-align: left;
@@ -498,7 +505,7 @@
 
 .data-root-pending-note {
   font-size: 11px;
-  line-height: 1.45;
+  line-height: 1.4;
   color: var(--faint);
 }
 

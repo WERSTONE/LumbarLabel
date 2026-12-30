@@ -81,3 +81,29 @@ export function computeFilmstripScrollTarget(params: {
   );
   return { shouldScroll: true, target };
 }
+
+export function computeFilmstripPrefetchIndices(params: {
+  currentIndex: number;
+  frameCount: number;
+  radius?: number;
+}): number[] {
+  const frameCount = Math.max(0, Math.floor(params.frameCount));
+  const current = Math.floor(params.currentIndex);
+  if (
+    frameCount === 0 ||
+    !Number.isFinite(current) ||
+    current < 0 ||
+    current >= frameCount
+  ) {
+    return [];
+  }
+  const radius = Math.max(0, Math.floor(params.radius ?? 2));
+  const indices: number[] = [];
+  for (let offset = 1; offset <= radius; offset += 1) {
+    const ahead = current + offset;
+    if (ahead < frameCount) indices.push(ahead);
+    const behind = current - offset;
+    if (behind >= 0) indices.push(behind);
+  }
+  return indices;
+}

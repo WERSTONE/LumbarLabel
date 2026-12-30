@@ -179,6 +179,11 @@ export function CommandPalette({
                       tabIndex={-1}
                       className={`command-option ${isActive ? 'is-active' : ''}`}
                       data-command-index={index}
+                      title={
+                        action.hint
+                          ? `${action.label} · ${action.hint}`
+                          : action.label
+                      }
                       onMouseEnter={() => setActiveIndex(index)}
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => executeAction(action)}
@@ -203,11 +208,15 @@ export function CommandPalette({
         </div>
 
         <div className="command-footer" aria-hidden="true">
-          <span>↑↓ 选择</span>
-          <span aria-hidden="true">·</span>
-          <span>Enter 执行</span>
-          <span aria-hidden="true">·</span>
-          <span>Esc 关闭</span>
+          <span className="command-footer-item">
+            <kbd>↑↓</kbd>选择
+          </span>
+          <span className="command-footer-item">
+            <kbd>Enter</kbd>执行
+          </span>
+          <span className="command-footer-item">
+            <kbd>Esc</kbd>关闭
+          </span>
         </div>
       </div>
     </Modal>

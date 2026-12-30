@@ -46,36 +46,43 @@ const FORMATS: Array<{
   format: ExportFormat;
   title: string;
   description: string;
+  detail: string;
   action: string;
 }> = [
   {
     format: 'csv',
     title: '测量表 (CSV)',
-    description: '导出全部序列/帧的测量指标、状态与质控字段（ZIP 包内含 CSV）。',
+    description: '测量指标、状态与质控字段（ZIP 内含 CSV）。',
+    detail: '导出全部序列/帧的测量指标、状态与质控字段（ZIP 包内含 CSV）。',
     action: '下载 CSV ZIP',
   },
   {
     format: 'labelme',
     title: 'LabelMe JSON',
-    description: '按帧导出多边形/轮廓标注，便于通用标注工具查看（ZIP 包）。',
+    description: '按帧导出多边形/轮廓标注（ZIP）。',
+    detail: '按帧导出多边形/轮廓标注，便于通用标注工具查看（ZIP 包）。',
     action: '下载 LabelMe ZIP',
   },
   {
     format: 'branches',
     title: '动作分支 (CSV)',
-    description: '导出动作分支、α 角度与归一化进度 u（ZIP 包内含 CSV）。',
+    description: '动作分支、α 角度与归一化进度 u（ZIP 内含 CSV）。',
+    detail: '导出动作分支、α 角度与归一化进度 u（ZIP 包内含 CSV）。',
     action: '下载分支 ZIP',
   },
   {
     format: 'all',
     title: '全部结果 (ZIP)',
-    description: '包含测量 CSV、LabelMe、动作分支与汇总报告（summary.json）。',
+    description: '测量 CSV、LabelMe、动作分支与 summary.json。',
+    detail: '包含测量 CSV、LabelMe、动作分支与汇总报告（summary.json）。',
     action: '下载全部 ZIP',
   },
   {
     format: 'qc_report',
     title: '质控报告 (HTML)',
     description:
+      '全对象质控汇总；不应用“仅导出已确认记录”过滤，不受导出范围影响。',
+    detail:
       '导出帧/记录统计、可疑帧 QC 列表与盲标重复性汇总（HTML，可打印；不应用“仅导出已确认记录”过滤）。质控报告始终覆盖整个对象，不受导出范围影响。',
     action: '下载质控报告',
   },
@@ -664,7 +671,10 @@ export function ExportDialog({
               </div>
             ) : null}
             <div className="export-preflight-grid">
-              <div className="export-preflight-cell">
+              <div
+                className="export-preflight-cell"
+                title="整帧确认指 6/6 椎体均已确认的帧；已确认记录按测量/缺失逐条统计。"
+              >
                 <span className="metric-label">帧</span>
                 <strong>{summary.frames.total}</strong>
                 <span className="export-preflight-sub">
@@ -694,23 +704,20 @@ export function ExportDialog({
                 </span>
               </div>
             </div>
-            <div className="export-preflight-note">
-              “整帧确认”指 6/6 椎体均为已确认记录的帧；“已确认记录”按测量/缺失逐条统计。
-            </div>
             {summary.drafts_total > 0 ? (
               <div className="dialog-warning export-warning">
                 <Icon name="alert" size={13} />
                 <span>
                   {confirmedOnly
-                    ? `已开启仅导出已确认记录：将排除 ${summary.drafts_total} 条草稿（含 AI ${summary.ai_drafts_total} 条）；摘要仍显示全部记录总数。`
-                    : `存在 ${summary.drafts_total} 条草稿（含 AI 草稿 ${summary.ai_drafts_total} 条），导出会保留草稿状态，不会自动确认。`}
+                    ? `仅导出已确认：排除 ${summary.drafts_total} 条草稿（AI ${summary.ai_drafts_total} 条）；摘要仍含全部记录。`
+                    : `${summary.drafts_total} 条草稿（AI ${summary.ai_drafts_total} 条）；导出保留草稿状态，不会自动确认。`}
                 </span>
               </div>
             ) : (
-              <div className="dialog-hint export-ok">已保存记录中没有草稿。</div>
+              <div className="dialog-hint export-ok">无草稿记录。</div>
             )}
             <div className="export-preflight-note">
-              仅统计并导出主标注，不含盲标副本与未保存的调整。
+              仅统计主标注；不含盲标副本与未保存调整。
             </div>
           </>
         ) : null}
@@ -733,7 +740,7 @@ export function ExportDialog({
       </div>
       {confirmedOnly ? (
         <div className="export-toggle-note">
-          “仅导出已确认记录”不作用于质控报告：质控报告始终基于全部记录（含草稿）生成，且始终覆盖整个对象，不受导出范围影响。
+          “仅导出已确认记录”不作用于质控报告；质控报告始终覆盖全对象全部记录（含草稿），不受导出范围影响。
         </div>
       ) : null}
 
@@ -772,7 +779,7 @@ export function ExportDialog({
             </span>
             <span className="export-option-text">
               <strong>{item.title}</strong>
-              <span>{item.description}</span>
+              <span title={item.detail}>{item.description}</span>
             </span>
             <span className="export-option-action">
               {busy === item.format ? '生成中…' : item.action}

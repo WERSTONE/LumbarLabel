@@ -2,6 +2,7 @@ import { act, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FrameInfo } from '../api/types';
 import { Filmstrip } from '../components/Filmstrip';
+import { computeFilmstripPrefetchIndices } from '../lib/filmstripVirtual';
 import { flush, render } from './test_utils';
 
 const STEP = 74;
@@ -105,6 +106,90 @@ describe('Filmstrip virtualization', () => {
     expect(
       document.querySelector('.film-cell-wrap[data-frame="f200.jpg"] .film-cell.is-active'),
     ).not.toBeNull();
+    unmount();
+  });
+
+  it('keeps the active thumbnail eager/high priority and prefetches only adjacent frames', async () => {
+    class FakeImage {
+      static sources: string[] = [];
+      decoding = '';
+      private source = '';
+
+      get src() {
+        return this.source;
+      }
+
+      set src(value: string) {
+        this.source = value;
+        FakeImage.sources.push(value);
+      }
+    }
+    vi.stubGlobal('Image', FakeImage);
+    const frames = makeFrames(20);
+    const { unmount } = render(
+      <Filmstrip
+        subject="0001"
+        series="high"
+        frames={frames}
+        currentFrame="f3.jpg"
+        context={null}
+        onSelectFrame={vi.fn()}
+      />,
+    );
+    await flush();
+    const active = document.querySelector<HTMLImageElement>(
+      '.film-cell-wrap[data-frame="f3.jpg"] img',
+    );
+    expect(active?.getAttribute('loading')).toBe('eager');
+    expect(active?.getAttribute('fetchpriority')).toBe('high');
+    expect(computeFilmstripPrefetchIndices({ currentIndex: 2, frameCount: 6, radius: 2 })).toEqual([
+      3, 1, 4, 0,
+    ]);
+    expect(FakeImage.sources).toHaveLength(4);
+    expect(FakeImage.sources.every((src) => !src.includes('frame=f3.jpg'))).toBe(true);
+    expect(FakeImage.sources.every((src) => src.includes('max_size=160'))).toBe(true);
+    unmount();
+  });
+
+  it('shows the skeleton placeholder until load and keeps the failure state', async () => {
+    class FakeImage {
+      decoding = '';
+      src = '';
+    }
+    vi.stubGlobal('Image', FakeImage);
+    const frames = makeFrames(2);
+    const { unmount } = render(
+      <Filmstrip
+        subject="0001"
+        series="high"
+        frames={frames}
+        currentFrame="f1.jpg"
+        context={null}
+        onSelectFrame={vi.fn()}
+      />,
+    );
+    await flush();
+    const first = document.querySelector<HTMLElement>(
+      '.film-cell-wrap[data-frame="f1.jpg"]',
+    );
+    const firstImg = first?.querySelector<HTMLImageElement>('img');
+    expect(first?.querySelector('.film-placeholder')).not.toBeNull();
+    expect(firstImg?.className).not.toContain('is-loaded');
+    act(() => {
+      firstImg?.dispatchEvent(new Event('load'));
+    });
+    expect(firstImg?.className).toContain('is-loaded');
+    expect(first?.querySelector('.film-placeholder')).toBeNull();
+
+    const second = document.querySelector<HTMLElement>(
+      '.film-cell-wrap[data-frame="f2.jpg"]',
+    );
+    const secondImg = second?.querySelector<HTMLImageElement>('img');
+    act(() => {
+      secondImg?.dispatchEvent(new Event('error'));
+    });
+    expect(second?.querySelector('.film-failed')).not.toBeNull();
+    expect(second?.querySelector('.film-placeholder')).toBeNull();
     unmount();
   });
 

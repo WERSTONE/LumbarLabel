@@ -35,59 +35,72 @@
 
 .canvas-badges {
   position: absolute;
-  top: 10px;
-  left: 10px;
+  top: 8px;
+  left: 8px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
+  gap: 5px;
   pointer-events: none;
-  max-width: calc(100% - 20px);
+  max-width: calc(100% - 16px);
 }
 
-.mode-badge {
-  padding: 5px 11px;
+.mode-badge,
+.canvas-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
   border-radius: 999px;
-  background: rgba(22, 22, 24, 0.86);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1px solid var(--border);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text);
+  background: rgba(16, 17, 20, 0.84);
+  backdrop-filter: saturate(140%) blur(14px);
+  -webkit-backdrop-filter: saturate(140%) blur(14px);
+  border: 1px solid var(--border-soft);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+  line-height: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
 }
 
-.mode-badge.is-place {
-  border-color: rgba(10, 132, 255, 0.55);
-  color: #cfe8ff;
-}
-
-.mode-badge.is-transform {
-  border-color: rgba(191, 90, 242, 0.5);
-  color: #e8d3ff;
+.mode-badge {
+  padding: 0 10px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.005em;
+  color: var(--text);
 }
 
 .canvas-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 9px;
-  border-radius: 999px;
-  background: rgba(22, 22, 24, 0.86);
-  border: 1px solid var(--border-soft);
-  font-size: 11px;
+  font-size: 10.5px;
+  font-weight: 500;
   color: var(--muted);
-  white-space: nowrap;
+}
+
+.canvas-badges .mode-badge.is-place {
+  border-color: rgba(10, 132, 255, 0.58);
+  background: rgba(12, 26, 40, 0.86);
+  color: #d4ebff;
+}
+
+.canvas-badges .mode-badge.is-transform {
+  border-color: rgba(191, 90, 242, 0.55);
+  background: rgba(27, 18, 36, 0.86);
+  color: #ecd8ff;
+}
+
+.canvas-badges .mode-badge.is-draft {
+  border-color: rgba(255, 55, 95, 0.55);
+  background: rgba(37, 17, 24, 0.86);
+  color: #ffd0da;
 }
 
 .canvas-pill.onion-pill {
   color: #e2b3ff;
-  border-color: rgba(191, 90, 242, 0.34);
-  background: rgba(27, 20, 33, 0.84);
+  border-color: rgba(191, 90, 242, 0.36);
+  background: rgba(27, 20, 33, 0.88);
 }
 
 .onion-swatch {
@@ -104,10 +117,36 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
-  background: rgba(11, 12, 13, 0.52);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
+  padding: 20px;
+  background: rgba(8, 9, 10, 0.56);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.canvas-empty .empty-card-compact {
+  padding: 20px 22px;
+  border-radius: 15px;
+}
+
+.canvas-empty .empty-icon {
+  width: 46px;
+  height: 46px;
+  margin-bottom: 10px;
+  border-radius: 13px;
+}
+
+.canvas-empty .empty-title {
+  margin-bottom: 5px;
+  font-size: 15px;
+}
+
+.canvas-empty .empty-message {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.canvas-empty .empty-actions {
+  margin-top: 14px;
 }
 
 /* Empty cards */
@@ -223,3 +262,10 @@ code.code-block {
   border-width: 1.5px;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .canvas-empty .spinner,
+  .canvas-pill .spinner {
+    animation: none;
+    opacity: 0.85;
+  }
+}

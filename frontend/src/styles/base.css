@@ -71,6 +71,7 @@ button {
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
+select:focus-visible,
 [tabindex]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
@@ -103,3 +104,27 @@ textarea:focus-visible,
   background-clip: content-box;
 }
 
+
+/* Shared design tokens (P3 visual system) */
+:root {
+  --control-h: 30px;
+  --control-h-sm: 26px;
+  --control-h-xs: 24px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 14px;
+  --motion-fast: 0.14s;
+  --motion-press: 0.1s;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+select:focus-visible,
+a:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

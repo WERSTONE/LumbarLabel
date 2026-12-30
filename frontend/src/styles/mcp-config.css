@@ -40,7 +40,7 @@
 .mcp-client-btn {
   flex: 1 1 auto;
   min-width: 92px;
-  height: 26px;
+  height: 28px;
   padding: 0 9px;
   border-radius: 7px;
   border: 1px solid transparent;
@@ -79,15 +79,15 @@
 .mcp-config-content {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
   min-width: 0;
 }
 
 .mcp-config-summary {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 9px 10px;
+  gap: 7px;
+  padding: 8px 10px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.028);
   border: 1px solid var(--border-soft);
@@ -143,6 +143,7 @@
   border: 1px solid var(--border-soft);
   color: var(--text);
   overflow-wrap: anywhere;
+  word-break: break-word;
   white-space: pre-wrap;
 }
 
@@ -159,6 +160,7 @@
   background: rgba(0, 0, 0, 0.22);
   color: var(--muted);
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .mcp-config-warnings {
@@ -210,8 +212,8 @@
 
 .mcp-config-json {
   margin: 0;
-  padding: 10px 11px;
-  max-height: 220px;
+  padding: 9px 10px;
+  max-height: min(210px, 34vh);
   overflow: auto;
   border-radius: 9px;
   background: rgba(0, 0, 0, 0.3);
@@ -257,20 +259,22 @@
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.22);
   color: var(--muted);
+  line-height: 1.45;
   overflow-wrap: anywhere;
+  word-break: break-all;
 }
 
 .mcp-config-security {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  padding: 7px 9px;
+  padding: 6px 9px;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.028);
   border: 1px solid var(--border-soft);
   color: var(--muted);
   font-size: 11px;
-  line-height: 1.5;
+  line-height: 1.45;
 }
 
 .mcp-config-security svg {

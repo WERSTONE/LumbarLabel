@@ -361,7 +361,7 @@ describe('ExportDialog QC report option', () => {
 });
 
 describe('Titlebar backup access', () => {
-  it('opens backup dialog and shows an alert badge only when issues exist', () => {
+  it('opens backup dialog from tools menu and shows an alert badge only when issues exist', () => {
     const onOpenBackup = vi.fn();
     const first = render(
       <Titlebar
@@ -370,21 +370,35 @@ describe('Titlebar backup access', () => {
         backupIssueCount={3}
       />,
     );
-    const button = document.querySelector<HTMLButtonElement>(
-      'button[aria-label="备份与恢复（3 条提示）"]',
+    const trigger = document.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="menu"]',
     );
-    expect(button).not.toBeNull();
-    expect(button?.querySelector('.titlebar-badge-alert')?.textContent).toBe('3');
-    expect(button?.getAttribute('title')).toContain('3 条标注文件提示');
-    click(button);
+    expect(trigger).not.toBeNull();
+    expect(trigger?.getAttribute('aria-label')).toContain('备份与恢复（3 条提示）');
+    expect(trigger?.querySelector('.titlebar-badge-alert')?.textContent).toBe('3');
+    click(trigger);
+    const item = document.querySelector<HTMLButtonElement>(
+      '[role="menuitem"][aria-label="备份与恢复（3 条提示）"]',
+    );
+    expect(item).not.toBeNull();
+    expect(item?.textContent).toContain('3 条提示');
+    expect(item?.getAttribute('title')).toContain('3 条标注文件提示');
+    click(item);
     expect(onOpenBackup).toHaveBeenCalled();
     first.unmount();
 
     const second = render(
       <Titlebar contextText="0001" onOpenBackup={onOpenBackup} backupIssueCount={0} />,
     );
-    expect(document.querySelector('button[aria-label="备份与恢复"]')).not.toBeNull();
+    const trigger2 = document.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="menu"]',
+    );
+    expect(trigger2).not.toBeNull();
     expect(document.querySelector('.titlebar-badge-alert')).toBeNull();
+    click(trigger2);
+    expect(
+      document.querySelector('[role="menuitem"][aria-label="备份与恢复"]'),
+    ).not.toBeNull();
     second.unmount();
   });
 });

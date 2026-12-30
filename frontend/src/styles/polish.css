@@ -121,7 +121,15 @@
   }
 
   .empty-card {
-    padding: 22px 22px;
+    padding: 20px 22px;
+  }
+
+  .empty-title {
+    font-size: 14px;
+  }
+
+  .empty-hint {
+    margin-top: 10px;
   }
 
   .dialog-form {
@@ -130,6 +138,20 @@
 
   .dialog-textarea {
     min-height: 48px;
+  }
+
+  .settings-scroll {
+    gap: 8px;
+  }
+
+  .settings-section {
+    gap: 7px;
+    padding: 8px 9px;
+  }
+
+  .export-scope,
+  .export-preflight {
+    margin-bottom: 7px;
   }
 }
 

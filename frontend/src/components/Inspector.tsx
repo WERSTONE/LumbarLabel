@@ -105,7 +105,7 @@ function TemplatePreview({ template, draft = false }: { template: TemplateVarian
   if (!template || template.contour.length < 3) {
     return (
       <div className="template-preview template-preview-empty">
-        <span>该椎体无模板</span>
+        <span>无模板</span>
       </div>
     );
   }
@@ -660,8 +660,11 @@ export function Inspector({
             ) : null}
           </div>
           {!readout ? (
-            <div className="dialog-hint readout-hint">
-              点击画布轮廓或下方表格行查看读数。
+            <div
+              className="readout-empty"
+              title="点击画布轮廓或下方表格行查看读数"
+            >
+              未选择标注
             </div>
           ) : null}
           {guidance && candidate ? (
@@ -729,7 +732,7 @@ export function Inspector({
               <tbody>
                 {recordedRows.length === 0 ? (
                   <tr className="empty-row">
-                    <td colSpan={5}>本帧尚无标注</td>
+                    <td colSpan={5}>暂无标注</td>
                   </tr>
                 ) : (
                   recordedRows.map((level) => {
@@ -917,8 +920,8 @@ export function Inspector({
               }
             >
               {frameStats.unrecorded.length === 0
-                ? '本帧 6/6 椎体已记录'
-                : `未记录：${frameStats.unrecorded.join('、')}`}
+                ? '已记录 6/6'
+                : `未记录 ${frameStats.unrecorded.join('、')}`}
               {context?.frame_status ? ` · ${FRAME_STATUS_LABELS[context.frame_status]}` : ''}
             </div>
             <div className="frame-quick-actions">

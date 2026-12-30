@@ -198,6 +198,83 @@ describe('AgentPanel partial/recent/preflight states', () => {
     unmount();
   });
 
+  it('renders compact config error/disabled empty states with retry and settings actions', () => {
+    const onRetryConfig = vi.fn();
+    const onOpenSettings = vi.fn();
+    const first = render(
+      <AgentPanel
+        {...panelProps({
+          job: null,
+          recentJobs: [],
+          config: null,
+          configError: '配置读取失败',
+          onRetryConfig,
+          onOpenSettings,
+        })}
+      />,
+    );
+    expect(document.querySelector('.agent-empty-text')?.textContent).toContain(
+      '无法读取 AI 助手配置',
+    );
+    expect(document.querySelector('.agent-empty-text')?.getAttribute('title')).toBe('配置读取失败');
+    expect(document.querySelector('.agent-empty-actions')).not.toBeNull();
+    click(findButton('重试'));
+    expect(onRetryConfig).toHaveBeenCalledTimes(1);
+    click(findButton('配置 AI 助手'));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    const disabled = render(
+      <AgentPanel
+        {...panelProps({
+          job: null,
+          recentJobs: [],
+          config: { ...config, enabled: false, configured: false },
+        })}
+      />,
+    );
+    expect(document.querySelector('.agent-empty-text')?.textContent).toContain('AI 助手未启用');
+    disabled.unmount();
+  });
+
+  it('shows log/result titles and state chips without dropping long text', () => {
+    const job = makeJob({
+      status: 'completed',
+      events: [
+        {
+          seq: 1,
+          kind: 'tool',
+          name: 'inspect_frame',
+          title: '检查当前帧的非常长的步骤标题用于截断',
+          detail: '很长的步骤详情用于截断显示并保留 title',
+          status: 'done',
+          time: 1,
+        },
+      ],
+      result: {
+        drafts: [{ vertebra: 'L3', frame: 'f1.jpg', series: 'high', angle_deg: 4.2, lam: 1.05 }],
+        missing: [{ vertebra: 'L4', frame: 'f1.jpg', reason: 'occluded' }],
+        warnings: ['达到步骤上限'],
+        message: '',
+        usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+        history_recorded: false,
+        history_label: null,
+      },
+    });
+    const { unmount } = render(<AgentPanel {...panelProps({ job, recentJobs: [] })} />);
+    const steps = document.querySelector('.agent-steps');
+    expect(steps).not.toBeNull();
+    const title = document.querySelector('.agent-step-title');
+    expect(title?.getAttribute('title')).toContain('检查当前帧的非常长的步骤标题');
+    const detail = document.querySelector('.agent-step-detail');
+    expect(detail?.getAttribute('title')).toContain('很长的步骤详情');
+    expect(document.querySelector('.agent-result-state.is-draft')?.textContent).toBe('AI 草稿');
+    expect(document.querySelector('.agent-result-state.is-missing')?.textContent).toBe('缺失');
+    expect(document.querySelector('.agent-warning')?.getAttribute('title')).toBe('达到步骤上限');
+    expect(document.querySelector('.agent-result-meta')?.textContent).toContain('+4.2°');
+    unmount();
+  });
+
   it('hides retry and review-queue actions while running and without callbacks', () => {
     const runningJob = makeJob({
       status: 'running',

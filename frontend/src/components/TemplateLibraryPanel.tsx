@@ -295,7 +295,7 @@ export function TemplateLibraryPanel({
   return (
     <div className="template-library-panel">
       <p className="dialog-hint">
-        共享模板库保存跨对象的模板组；导入不会修改来源对象，也不会覆盖当前帧已保存的测量标注。
+        跨对象保存模板组；导入不修改来源或已保存的测量标注。
       </p>
 
       <div className="template-library-save">
@@ -335,9 +335,7 @@ export function TemplateLibraryPanel({
               />
             </div>
             {currentLevels.length === 0 ? (
-              <div className="dialog-hint">
-                当前对象没有可保存的模板；请先为当前对象创建模板。
-              </div>
+              <div className="dialog-hint">当前对象没有可保存的模板。</div>
             ) : (
               <>
                 <div className="field-label">
@@ -389,9 +387,7 @@ export function TemplateLibraryPanel({
               />
               <span>
                 <span className="import-overwrite-title">覆盖同名模板组</span>
-                <span className="dialog-hint">
-                  关闭时同名模板组会保存失败；开启后覆盖库中同名模板组。
-                </span>
+                <span className="dialog-hint">关闭时同名保存失败，开启后覆盖。</span>
               </span>
             </label>
             {saveMessage ? (
@@ -410,6 +406,7 @@ export function TemplateLibraryPanel({
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
+                aria-busy={busyAction === 'save'}
                 disabled={saveDisabled}
                 onClick={() => void handleSave()}
               >
@@ -455,9 +452,7 @@ export function TemplateLibraryPanel({
         <div className="dialog-empty template-library-empty">
           <Icon name="template" size={22} />
           <span>模板库为空</span>
-          <span className="dialog-hint">
-            可展开上方“保存当前对象模板到库”，将当前对象模板保存为共享模板组。
-          </span>
+          <span className="dialog-hint">先保存当前对象模板到库。</span>
         </div>
       ) : (
         <>
@@ -531,7 +526,7 @@ export function TemplateLibraryPanel({
               className="template-library-import template-library-import-dock"
             >
               <div className="field-label">
-                从“{selectedEntry.name}”导入到 {subject}（已选择{' '}
+                从“{selectedEntry.name}”导入（已选{' '}
                 {selectedImportLevels.length}/{selectedEntryLevels.length}）
               </div>
               {selectedEntryLevels.length === 0 ? (
@@ -608,9 +603,7 @@ export function TemplateLibraryPanel({
                   <span className="import-overwrite-title">
                     覆盖目标中同来源模板
                   </span>
-                  <span className="dialog-hint">
-                    关闭时跳过目标已有的同来源模板；开启后以库模板覆盖。
-                  </span>
+                  <span className="dialog-hint">关闭时跳过同名模板，开启后覆盖。</span>
                 </span>
               </label>
               {importError ? (
@@ -630,6 +623,7 @@ export function TemplateLibraryPanel({
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
+                  aria-busy={busyAction === 'import'}
                   disabled={
                     busy ||
                     selectedEntryLevels.length === 0 ||
@@ -665,7 +659,7 @@ export function TemplateLibraryPanel({
       {deleteTarget ? (
         <ConfirmDialog
           title={`删除模板组“${deleteTarget.name}”？`}
-          message={`将从共享模板库删除模板组“${deleteTarget.name}”（来源对象 ${deleteTarget.source_subject}）；不会修改任何对象中已保存的模板或标注。`}
+          message={`从共享库删除“${deleteTarget.name}”（来源 ${deleteTarget.source_subject}）；不会修改任何对象中已保存的模板或标注。`}
           confirmLabel="删除"
           danger
           onCancel={() => setDeleteTarget(null)}

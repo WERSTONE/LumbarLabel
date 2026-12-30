@@ -16,29 +16,42 @@
   }
 
   .toolbar .btn:not(.btn-11) {
-    width: 30px;
+    width: 28px;
     padding: 0;
   }
 
-  .toolbar .btn:not(.btn-11) .btn-label {
+  .toolbar .btn .btn-label,
+  .toolbar .btn kbd {
     display: none;
   }
 
-  .toolbar .btn:not(.btn-11) kbd {
-    display: none;
+  /* Keep key annotation actions labelled even when secondary labels collapse. */
+  .toolbar .btn:not(.icon-btn):not(.btn-11),
+  .toolbar .toolbar-place-btn,
+  .toolbar .toolbar-fit-btn,
+  .toolbar .actions-group .btn:not(.icon-btn):not(.btn-11) {
+    width: auto;
+    padding: 0 9px;
+    gap: 5px;
+  }
+
+  .toolbar .btn:not(.icon-btn):not(.btn-11) .btn-label,
+  .toolbar .toolbar-place-btn .btn-label,
+  .toolbar .toolbar-fit-btn .btn-label,
+  .toolbar .actions-group .btn:not(.icon-btn):not(.btn-11) .btn-label {
+    display: inline;
   }
 
   .dropdown.toolbar-dropdown {
-    width: 118px;
+    width: 112px;
+  }
+
+  .dropdown.toolbar-dropdown.image-mode-dropdown {
+    width: 98px;
   }
 }
 
-@media (max-width: 1100px) {
-  :root {
-    --sidebar-w: 208px;
-    --inspector-w: 306px;
-  }
-
+@media (max-width: 1220px) {
   .toolbar {
     height: auto;
     min-height: var(--toolbar-h);
@@ -57,29 +70,15 @@
     margin-left: auto;
   }
 
-  .toolbar .actions-group .btn:not(.icon-btn):not(.btn-11) {
-    width: auto;
-    padding: 0 10px;
-  }
-
-  .toolbar .actions-group .btn .btn-label {
-    display: inline;
-  }
-
-  .toolbar .btn.toolbar-place-btn,
-  .toolbar .btn.toolbar-fit-btn {
-    width: auto;
-    padding: 0 9px;
-    gap: 5px;
-  }
-
-  .toolbar .btn.toolbar-place-btn .btn-label,
-  .toolbar .btn.toolbar-fit-btn .btn-label {
-    display: inline;
-  }
-
   .tool-divider {
     margin: 0 1px;
+  }
+}
+
+@media (max-width: 1100px) {
+  :root {
+    --sidebar-w: 208px;
+    --inspector-w: 306px;
   }
 
   .search-field {
@@ -97,7 +96,29 @@
 
 @media (max-height: 760px) {
   .inspector-scroll {
-    padding-bottom: 24px;
+    padding-bottom: 12px;
+  }
+}
+
+@media (max-height: 700px) {
+  .inspector-scroll {
+    gap: 4px;
+    padding-top: 5px;
+    padding-bottom: 10px;
+  }
+
+  .card {
+    padding: 6px 9px 7px;
+    gap: 3px;
+  }
+
+  .template-preview-empty {
+    height: 54px;
+  }
+
+  .inspector-actions {
+    padding: 5px 8px 6px;
+    gap: 4px;
   }
 }
 
@@ -124,8 +145,7 @@
   }
 
   .sidebar-section {
-    padding-top: 8px;
-    padding-bottom: 8px;
+    padding-top: 7px;
+    padding-bottom: 7px;
   }
 }
-

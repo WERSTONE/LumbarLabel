@@ -5,7 +5,7 @@
   height: var(--toolbar-h);
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   padding: 0 8px;
   background: rgba(27, 27, 30, 0.86);
   backdrop-filter: saturate(180%) blur(24px);
@@ -23,7 +23,7 @@
 .tool-group {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   flex: none;
 }
 
@@ -34,25 +34,25 @@
 
 .tool-divider {
   width: 1px;
-  height: 20px;
-  background: rgba(255, 255, 255, 0.09);
+  height: 18px;
+  background: rgba(255, 255, 255, 0.1);
   flex: none;
-  margin: 0 2px;
+  margin: 0 3px;
 }
 
 .vertebra-group {
-  gap: 2px;
-  padding: 2px;
-  border-radius: 9px;
+  gap: 1px;
+  padding: 1px;
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .seg-btn {
   position: relative;
-  height: 26px;
-  min-width: 36px;
-  padding: 0 7px;
+  height: 24px;
+  min-width: 34px;
+  padding: 0 6px;
   letter-spacing: 0.01em;
   border-radius: 6px;
   border: 1px solid transparent;
@@ -266,6 +266,52 @@
   margin-left: 2px;
 }
 
+/* Toolbar-specific control scale */
+.toolbar .btn {
+  height: 28px;
+}
+
+.toolbar .btn.icon-btn {
+  width: 28px;
+  padding: 0;
+}
+
+.toolbar .btn.btn-11 {
+  height: 28px;
+  padding: 0 8px;
+}
+
+.toolbar .btn.toolbar-place-btn {
+  padding: 0 9px;
+  gap: 5px;
+}
+
+.toolbar .btn.toolbar-place-btn:not(:disabled) {
+  border-color: rgba(10, 132, 255, 0.3);
+  background: rgba(10, 132, 255, 0.09);
+  color: #e2f1ff;
+}
+
+.toolbar .btn.toolbar-place-btn:not(:disabled):hover {
+  border-color: rgba(10, 132, 255, 0.48);
+  background: rgba(10, 132, 255, 0.17);
+}
+
+.toolbar .tool-mode-chip {
+  height: 28px;
+}
+
+.toolbar .actions-group {
+  gap: 4px;
+}
+
+.toolbar .btn:focus-visible,
+.toolbar .seg-btn:focus-visible,
+.toolbar .dropdown-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
 .zoom-group {
   gap: 2px;
 }
@@ -287,9 +333,41 @@
 }
 
 .dropdown.toolbar-dropdown .dropdown-trigger {
-  height: 30px;
+  height: 28px;
   border-radius: var(--radius-control);
   padding: 0 6px 0 8px;
   font-size: 11.5px;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .seg-btn,
+  .btn,
+  .toolbar .dropdown-trigger {
+    transition: none;
+  }
+
+  .btn:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .toolbar {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--panel-solid);
+  }
+}
+
+@media (prefers-contrast: more) {
+  .btn,
+  .seg-btn,
+  .dropdown.toolbar-dropdown .dropdown-trigger {
+    border-color: rgba(255, 255, 255, 0.32);
+  }
+
+  .seg-btn.is-active,
+  .btn.is-active {
+    border-color: #fff;
+  }
+}

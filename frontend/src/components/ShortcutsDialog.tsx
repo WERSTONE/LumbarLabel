@@ -6,12 +6,12 @@ function shortcutGroups(mod: string): Array<{ title: string; items: Array<[strin
   {
     title: '导航与视图',
     items: [
-      ['← / →', '上一帧 / 下一帧（空闲时）'],
+      ['← / →', '上一帧 / 下一帧（空闲）'],
       ['1 – 6', '选择 L1–L5 / S1'],
       ['H', '显示 / 隐藏已有标注'],
       ['I', '反色显示'],
       ['G', '十字参考线'],
-      ['O', '上一帧轮廓（叠加显示）'],
+      ['O', '上一帧轮廓叠加'],
       [`${mod} + F`, '聚焦帧搜索'],
       [`${mod} + K`, '打开命令面板'],
       [`${mod} + 0`, '适合窗口'],
@@ -68,7 +68,7 @@ function shortcutGroups(mod: string): Array<{ title: string; items: Array<[strin
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   const GROUPS = shortcutGroups(modifierLabel());
   return (
-    <Modal title="快捷键" onClose={onClose} width={460} className="shortcuts-modal">
+    <Modal title="快捷键" onClose={onClose} width={520} className="shortcuts-modal">
       <div className="shortcuts-body">
         {GROUPS.map((group) => (
           <section key={group.title} className="shortcut-group">

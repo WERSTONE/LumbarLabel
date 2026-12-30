@@ -52,7 +52,7 @@ export function DataRootOnboarding({
       title="未找到标注对象"
       message={
         pendingRoot?.status === 'ready'
-          ? '扫描到可用数据目录，确认后才会切换。'
+          ? '确认后才会切换数据目录。'
           : '数据目录中没有找到包含图像的采集对象。'
       }
       hint={
@@ -133,7 +133,7 @@ export function DataRootOnboarding({
                     </div>
                   ) : null}
                   <div className="data-root-pending-note">
-                    “使用此数据目录”确认后才会切换，并自动记住该目录。
+                    确认后才会切换，并自动记住此目录。
                   </div>
                 </>
               ) : null}
@@ -141,8 +141,8 @@ export function DataRootOnboarding({
           ) : (
             <div className="data-root-guide">
               {currentEmpty
-                ? '或选择其他已有数据目录。目录选择会自动记住，下次启动继续使用。'
-                : `${scanObjectHint(dataRoot)} 或选择已有数据目录；目录选择会自动记住，下次启动继续使用。`}
+                ? '或选择其他已有数据目录；目录选择会自动记住，下次启动沿用。'
+                : `${scanObjectHint(dataRoot)} 或选择已有数据目录；目录选择会自动记住。`}
             </div>
           )}
         </div>

@@ -68,7 +68,7 @@ export function BatchPreviewPanel({
       ) : null}
       {preview.count_actual < preview.count_requested ? (
         <div className="batch-preview-note">
-          已到序列末尾：请求 {preview.count_requested} 帧，实际可处理 {preview.count_actual} 帧。
+          已到序列末尾：请求 {preview.count_requested} 帧，实际 {preview.count_actual} 帧。
         </div>
       ) : null}
       {preview.total_planned === 0 && overwrittenTotal === 0 ? (

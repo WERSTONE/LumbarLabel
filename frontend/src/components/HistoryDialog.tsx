@@ -127,9 +127,7 @@ export function HistoryDialog({ subject, onClose, onJumped }: HistoryDialogProps
             {log ? historySummaryText(log) : '正在读取操作历史…'}
           </div>
           {log ? (
-            <div className="history-summary-hint">
-              可跳转到任意历史步骤；跳转后当前帧会重新载入。
-            </div>
+            <div className="history-summary-hint">跳转后重新载入当前帧</div>
           ) : null}
         </div>
         {log && canResetHistory(position) ? (
@@ -216,7 +214,9 @@ export function HistoryDialog({ subject, onClose, onJumped }: HistoryDialogProps
                   {entry.index + 1}
                 </span>
                 <div className="history-entry-main">
-                  <div className="history-entry-label">{entry.label || '未命名操作'}</div>
+                  <div className="history-entry-label" title={entry.label || undefined}>
+                    {entry.label || '未命名操作'}
+                  </div>
                   {historyEntryContext(entry) ? (
                     <div className="history-entry-context">
                       {historyEntryContext(entry)}
@@ -234,16 +234,19 @@ export function HistoryDialog({ subject, onClose, onJumped }: HistoryDialogProps
                 </div>
                 <button
                   type="button"
-                  className="btn btn-xs history-restore-btn"
+                  className={`btn btn-xs history-restore-btn ${
+                    undone ? 'is-restorable' : ''
+                  }`}
                   disabled={busy !== null || loading || current}
                   aria-label={
                     current
                       ? `当前位置：${entry.label}`
                       : `恢复到此状态：${entry.label}`
                   }
+                  title={current ? '当前位置' : '恢复到此状态'}
                   onClick={() => requestJump(target)}
                 >
-                  {busy === target ? '正在恢复…' : '恢复到此状态'}
+                  {busy === target ? '恢复中…' : current ? '已在此步' : '恢复'}
                 </button>
               </li>
             );

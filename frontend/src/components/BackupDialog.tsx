@@ -135,6 +135,7 @@ export function BackupDialog({
         title={`备份与恢复 · ${subject}`}
         onClose={onClose}
         width={520}
+        className="backup-modal"
         closeDisabled={busy}
       >
         {loading && !status ? (
@@ -143,7 +144,7 @@ export function BackupDialog({
           </div>
         ) : loadError && !status ? (
           <div className="dialog-error backup-load-error" role="alert">
-            <span>读取备份状态失败：{loadError}</span>
+            <span>读取失败：{loadError}</span>
             <button type="button" className="btn btn-xs" onClick={() => void loadStatus()}>
               <Icon name="refresh" size={12} /> 重试
             </button>
@@ -178,7 +179,7 @@ export function BackupDialog({
                     <span>发现 {issueCount} 条提示</span>
                   </div>
                   {(health?.issues?.length ?? 0) > 0 ? (
-                    <ul className="backup-issue-list">
+                    <ul className="backup-issue-list" aria-label="健康提示">
                       {health!.issues.map((issue, index) => (
                         <li key={`${issue.kind}-${issue.path}-${index}`} className="backup-issue">
                           <div className="backup-issue-head">
@@ -198,11 +199,11 @@ export function BackupDialog({
                   ) : null}
                   {health?.truncated ? (
                     <div className="backup-issue-more">
-                      提示较多，当前仅列出前 {health.issues?.length ?? 0} 条。
+                      仅显示前 {health.issues?.length ?? 0} 条
                     </div>
                   ) : null}
                   <div className="backup-note">
-                    扫描为只读操作，不会自动改名或删除文件；损坏/隔离文件可考虑从下方备份恢复。
+                    扫描为只读操作，不会自动改名或删除文件；可从下方备份恢复。
                   </div>
                 </div>
               )}
@@ -255,7 +256,7 @@ export function BackupDialog({
                 </ul>
               )}
               <div className="backup-note">
-                备份写入对象 .anno/backups，不修改原始影像。恢复前系统会先自动备份当前状态，可用撤销恢复。
+                写入 .anno/backups，不改动原始影像；恢复前自动备份当前状态，可用撤销恢复。
               </div>
             </section>
           </div>
@@ -276,11 +277,12 @@ export function BackupDialog({
             if (!restoring) setRestoreTarget(null);
           }}
           width={390}
+          className="backup-restore-modal"
           role="alertdialog"
           closeDisabled={restoring}
         >
-          <div className="dialog-message">
-            {`将用备份 ${restoreTarget.name} 替换当前对象标注（templates/series/frames/repeats），会覆盖包括已确认记录在内的当前标注；系统会先自动备份当前状态，可用撤销恢复。确定恢复？`}
+          <div className="dialog-message backup-restore-message">
+            {`将用备份 ${restoreTarget.name} 替换当前对象标注（templates/series/frames/repeats），会覆盖包括已确认记录在内的当前标注；恢复前会自动备份，可用撤销恢复。`}
           </div>
           <div className="modal-actions">
             <span className="modal-actions-spacer" />

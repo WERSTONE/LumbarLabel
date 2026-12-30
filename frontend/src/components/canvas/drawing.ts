@@ -30,6 +30,14 @@ const C_ORANGE = '#ff9f0a';
 const C_ROTATE = '#ff375f';
 const C_SCALE = '#bf5af2';
 
+const STROKE_CASING = 'rgba(4, 6, 8, 0.55)';
+const STROKE_NORMAL = 1.75;
+const STROKE_ACTIVE = 2.5;
+const ENDPLATE_WIDTH = 3.6;
+const HANDLE_RADIUS = 8;
+const LABEL_BG = 'rgba(8, 10, 14, 0.88)';
+const LABEL_BG_EMPHASIS = 'rgba(6, 8, 12, 0.94)';
+
 function withAlpha(hex: string, alpha: number): string {
   const clean = hex.replace('#', '');
   if (clean.length !== 6) return hex;
@@ -69,22 +77,23 @@ function drawChip(
   color: string,
   fontSize: number,
   chip = true,
+  emphasis = false,
 ): void {
   ctx.save();
   ctx.font = `600 ${fontSize}px ${FONT_STACK}`;
   ctx.textBaseline = 'middle';
-  const padX = 5;
-  const height = fontSize + 8;
+  const padX = chip ? 5 : 4;
+  const height = fontSize + (chip ? 8 : 7);
   const width = ctx.measureText(text).width + padX * 2;
   if (chip) {
     roundRectPath(ctx, x, yTop, width, height, 4);
-    ctx.fillStyle = 'rgba(7, 11, 16, 0.82)';
+    ctx.fillStyle = emphasis ? LABEL_BG_EMPHASIS : LABEL_BG;
     ctx.fill();
-    ctx.strokeStyle = withAlpha(color, 0.42);
+    ctx.strokeStyle = withAlpha(color, emphasis ? 0.72 : 0.46);
     ctx.lineWidth = 1;
     ctx.stroke();
   } else {
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
     ctx.fillText(text, x + padX + 1, yTop + height / 2 + 1.5);
   }
   ctx.fillStyle = color;
@@ -99,19 +108,30 @@ function drawDotCross(
   color: string,
   radius = 6.5,
 ): void {
+  const trace = () => {
+    ctx.beginPath();
+    ctx.moveTo(x - radius, y);
+    ctx.lineTo(x + radius, y);
+    ctx.moveTo(x, y - radius);
+    ctx.lineTo(x, y + radius);
+  };
   ctx.save();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1.8;
   ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(x - radius, y);
-  ctx.lineTo(x + radius, y);
-  ctx.moveTo(x, y - radius);
-  ctx.lineTo(x, y + radius);
+  trace();
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+  ctx.lineWidth = 4.2;
   ctx.stroke();
-  ctx.fillStyle = color;
+  trace();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.9;
+  ctx.stroke();
   ctx.beginPath();
-  ctx.arc(x, y, 1.7, 0, Math.PI * 2);
+  ctx.arc(x, y, 2.6, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x, y, 1.8, 0, Math.PI * 2);
+  ctx.fillStyle = color;
   ctx.fill();
   ctx.restore();
 }
@@ -135,20 +155,37 @@ function drawArrow(
   const baseY = tipY - uy * head;
   const sideX = -uy * head * 0.45;
   const sideY = ux * head * 0.45;
+  const traceShaft = () => {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(baseX, baseY);
+  };
+  const traceHead = () => {
+    ctx.beginPath();
+    ctx.moveTo(tipX, tipY);
+    ctx.lineTo(baseX + sideX, baseY + sideY);
+    ctx.lineTo(baseX - sideX, baseY - sideY);
+    ctx.closePath();
+  };
   ctx.save();
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = 2.2;
   ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(cx, cy);
-  ctx.lineTo(baseX, baseY);
+  ctx.lineJoin = 'round';
+  traceShaft();
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+  ctx.lineWidth = 4.4;
   ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(tipX, tipY);
-  ctx.lineTo(baseX + sideX, baseY + sideY);
-  ctx.lineTo(baseX - sideX, baseY - sideY);
-  ctx.closePath();
+  traceHead();
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+  ctx.stroke();
+  ctx.fill();
+  traceShaft();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+  traceHead();
+  ctx.fillStyle = color;
   ctx.fill();
   ctx.restore();
 }
@@ -183,8 +220,6 @@ export function drawOnionMeasurement(
   ctx.save();
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  ctx.strokeStyle = 'rgba(191, 90, 242, 0.58)';
-  ctx.lineWidth = 1.35;
   ctx.setLineDash([5, 4]);
   ctx.beginPath();
   points.forEach(([x, y], index) => {
@@ -192,13 +227,22 @@ export function drawOnionMeasurement(
     else ctx.lineTo(x, y);
   });
   ctx.closePath();
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.34)';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(191, 90, 242, 0.64)';
+  ctx.lineWidth = 1.4;
   ctx.stroke();
   const cx = measurement.centroid[0] * view.scale + view.tx;
   const cy = measurement.centroid[1] * view.scale + view.ty;
   ctx.setLineDash([]);
-  ctx.fillStyle = 'rgba(191, 90, 242, 0.55)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 2.7, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+  ctx.fill();
   ctx.beginPath();
   ctx.arc(cx, cy, 1.8, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(191, 90, 242, 0.62)';
   ctx.fill();
   ctx.restore();
 }
@@ -211,6 +255,7 @@ export function drawMeasurement(
   view: Viewport,
   labelMode: LabelMode,
   project: (x: number, y: number) => [number, number],
+  hovered = false,
 ): void {
   if (measurement.contour.length < 2) return;
   const isDraft = measurement.review_state === 'draft';
@@ -230,14 +275,26 @@ export function drawMeasurement(
   });
   ctx.closePath();
   if (selected) {
-    ctx.fillStyle = withAlpha(C_SELECTED, 0.07);
+    ctx.fillStyle = withAlpha(C_SELECTED, 0.08);
     ctx.fill();
+  } else if (hovered) {
+    ctx.fillStyle = withAlpha(statusColor, 0.05);
+    ctx.fill();
+  }
+  if (selected) {
     ctx.strokeStyle = withAlpha(C_ACCENT, 0.42);
     ctx.lineWidth = 7;
     ctx.stroke();
+  } else if (hovered) {
+    ctx.strokeStyle = withAlpha(statusColor, 0.26);
+    ctx.lineWidth = 6;
+    ctx.stroke();
   }
+  ctx.strokeStyle = STROKE_CASING;
+  ctx.lineWidth = selected ? 4.4 : hovered ? 3.9 : 3.3;
+  ctx.stroke();
   ctx.strokeStyle = color;
-  ctx.lineWidth = selected ? 2.4 : 1.7;
+  ctx.lineWidth = selected ? STROKE_ACTIVE : hovered ? 2.05 : STROKE_NORMAL;
   ctx.stroke();
   ctx.restore();
 
@@ -275,7 +332,7 @@ export function drawMeasurement(
   }
   const fontSize = full ? 12 : 11;
   const pos = labelPosition(ctx, measurement.contour, view, fontSize);
-  drawChip(ctx, pos.x, pos.yTop, label, color, fontSize);
+  drawChip(ctx, pos.x, pos.yTop, label, color, fontSize, true, selected);
 }
 
 export function drawCandidate(
@@ -290,6 +347,7 @@ export function drawCandidate(
   const cx = geom.centroid[0] * view.scale + view.tx;
   const cy = geom.centroid[1] * view.scale + view.ty;
   const color = C_ACCENT;
+  const transformStage = candidate.stage === 'transform';
 
   ctx.save();
   ctx.lineJoin = 'round';
@@ -300,13 +358,19 @@ export function drawCandidate(
     else ctx.lineTo(x, y);
   });
   ctx.closePath();
-  if (candidate.stage === 'transform') {
-    ctx.fillStyle = withAlpha(C_ACCENT, 0.09);
+  if (transformStage) {
+    ctx.fillStyle = withAlpha(C_ACCENT, 0.1);
     ctx.fill();
+    ctx.strokeStyle = withAlpha(C_ACCENT, 0.26);
+    ctx.lineWidth = 7;
+    ctx.stroke();
   }
-  ctx.strokeStyle = color;
-  ctx.lineWidth = candidate.stage === 'transform' ? 2.2 : 2;
   if (candidate.stage === 'place') ctx.setLineDash([7, 5]);
+  ctx.strokeStyle = STROKE_CASING;
+  ctx.lineWidth = transformStage ? 4.2 : 3.7;
+  ctx.stroke();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = transformStage ? STROKE_ACTIVE : 2.05;
   ctx.stroke();
   ctx.restore();
 
@@ -321,18 +385,25 @@ export function drawCandidate(
       if (index === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     });
+    ctx.strokeStyle = STROKE_CASING;
+    ctx.lineWidth = ENDPLATE_WIDTH + 2.4;
+    ctx.stroke();
     ctx.strokeStyle = C_ORANGE;
-    ctx.lineWidth = 4;
+    ctx.lineWidth = ENDPLATE_WIDTH;
     ctx.stroke();
     for (const endpoint of geom.endplate_endpoints ?? []) {
       const [px, py] = project(endpoint[0], endpoint[1]);
       ctx.beginPath();
-      ctx.arc(px, py, 4, 0, Math.PI * 2);
+      ctx.arc(px, py, 4.4, 0, Math.PI * 2);
       ctx.fillStyle = C_ORANGE;
       ctx.fill();
-      ctx.strokeStyle = '#0b0c0d';
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = 'rgba(4, 6, 8, 0.82)';
+      ctx.lineWidth = 1.6;
       ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(px, py, 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.fill();
     }
     ctx.restore();
   }
@@ -342,38 +413,54 @@ export function drawCandidate(
   const length = Math.max(0.5 * Math.sqrt(Math.max(geom.area_px2, 0)) * view.scale, 16);
   drawArrow(ctx, cx, cy, geom.directed_angle_deg, length, color);
 
-  if (candidate.stage === 'transform') {
+  if (transformStage) {
     const handles = handlePositions(geom.contour, geom.centroid, candidate.transform.phi_deg);
     const rotate = project(handles.rotate[0], handles.rotate[1]);
     const scale = project(handles.scale[0], handles.scale[1]);
     ctx.save();
-    ctx.strokeStyle = withAlpha(C_ACCENT, 0.65);
-    ctx.lineWidth = 1.2;
+    ctx.lineCap = 'round';
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.lineTo(rotate[0], rotate[1]);
     ctx.moveTo(cx, cy);
     ctx.lineTo(scale[0], scale[1]);
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.strokeStyle = withAlpha(C_ACCENT, 0.55);
+    ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.setLineDash([]);
-    // Rotate handle (circle).
+
+    // Rotate handle (circle with dark border + center mark).
     ctx.beginPath();
-    ctx.arc(rotate[0], rotate[1], 7.5, 0, Math.PI * 2);
+    ctx.arc(rotate[0], rotate[1], HANDLE_RADIUS, 0, Math.PI * 2);
     ctx.fillStyle = C_ROTATE;
     ctx.fill();
-    ctx.strokeStyle = '#0b0c0d';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(4, 6, 8, 0.82)';
+    ctx.lineWidth = 2;
     ctx.stroke();
-    // Scale handle (square).
+    ctx.beginPath();
+    ctx.arc(rotate[0], rotate[1], 2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.fill();
+
+    // Scale handle (rounded square with dark border + center mark).
+    roundRectPath(ctx, scale[0] - 7.5, scale[1] - 7.5, 15, 15, 3.5);
     ctx.fillStyle = C_SCALE;
-    ctx.fillRect(scale[0] - 7, scale[1] - 7, 14, 14);
-    ctx.strokeStyle = '#0b0c0d';
-    ctx.strokeRect(scale[0] - 7, scale[1] - 7, 14, 14);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(4, 6, 8, 0.82)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(scale[0], scale[1], 2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.fill();
     ctx.restore();
 
-    drawChip(ctx, rotate[0] + 11, rotate[1] - 20, '旋转 R', C_ROTATE, 11, false);
-    drawChip(ctx, scale[0] + 12, scale[1] - 7, '缩放 S', C_SCALE, 11, false);
+    drawChip(ctx, rotate[0] + 12, rotate[1] - 22, '旋转 R', C_ROTATE, 10.5);
+    drawChip(ctx, scale[0] + 12, scale[1] - 9, '缩放 S', C_SCALE, 10.5);
   }
 
   const label = `${candidate.vertebra}  ×${candidate.transform.lam.toFixed(3)}  ${fmtSigned(
@@ -381,7 +468,7 @@ export function drawCandidate(
     1,
   )}°`;
   const pos = labelPosition(ctx, geom.contour, view, 12);
-  drawChip(ctx, pos.x, pos.yTop, label, color, 12);
+  drawChip(ctx, pos.x, pos.yTop, label, color, 12, true, true);
 }
 
 export function drawTemplateDraft(
@@ -427,8 +514,11 @@ export function drawTemplateDraft(
     ctx.closePath();
     ctx.fillStyle = withAlpha(color, 0.07);
     ctx.fill();
+    ctx.strokeStyle = STROKE_CASING;
+    ctx.lineWidth = 4;
+    ctx.stroke();
     ctx.strokeStyle = color;
-    ctx.lineWidth = 2.1;
+    ctx.lineWidth = STROKE_ACTIVE;
     ctx.stroke();
   } else {
     ctx.beginPath();
@@ -436,8 +526,11 @@ export function drawTemplateDraft(
       if (index === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     });
+    ctx.strokeStyle = STROKE_CASING;
+    ctx.lineWidth = 3.6;
+    ctx.stroke();
     ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.05;
     ctx.stroke();
   }
   ctx.restore();
@@ -446,17 +539,27 @@ export function drawTemplateDraft(
   if (!draft.closed && cursorScreen && points.length > 0) {
     const last = points[points.length - 1];
     ctx.save();
-    ctx.strokeStyle = withAlpha(color, 0.8);
-    ctx.lineWidth = 1.4;
     ctx.setLineDash([5, 4]);
     ctx.beginPath();
     ctx.moveTo(last[0], last[1]);
     ctx.lineTo(cursorScreen.x, cursorScreen.y);
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(last[0], last[1]);
+    ctx.lineTo(cursorScreen.x, cursorScreen.y);
+    ctx.strokeStyle = withAlpha(color, 0.85);
+    ctx.lineWidth = 1.4;
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.beginPath();
-    ctx.arc(cursorScreen.x, cursorScreen.y, 3.6, 0, Math.PI * 2);
-    ctx.fillStyle = withAlpha(color, 0.9);
+    ctx.arc(cursorScreen.x, cursorScreen.y, 3.8, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cursorScreen.x, cursorScreen.y, 3.1, 0, Math.PI * 2);
+    ctx.fillStyle = withAlpha(color, 0.95);
     ctx.fill();
     ctx.restore();
   }
@@ -474,13 +577,18 @@ export function drawTemplateDraft(
         ? '#ffffff'
         : color;
     ctx.fill();
-    ctx.strokeStyle = '#0b0c0d';
-    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = 'rgba(4, 6, 8, 0.9)';
+    ctx.lineWidth = 1.6;
     ctx.stroke();
     if (hoverIndex === index && !endpoint) {
       ctx.beginPath();
       ctx.arc(sx, sy, radius + 4, 0, Math.PI * 2);
-      ctx.strokeStyle = withAlpha(orange, 0.9);
+      ctx.strokeStyle = 'rgba(4, 6, 8, 0.5)';
+      ctx.lineWidth = 3.4;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(sx, sy, radius + 4, 0, Math.PI * 2);
+      ctx.strokeStyle = withAlpha(orange, 0.95);
       ctx.lineWidth = 1.8;
       ctx.stroke();
     }
@@ -490,6 +598,11 @@ export function drawTemplateDraft(
   if (nearFirst) {
     const [fx, fy] = points[0];
     ctx.save();
+    ctx.beginPath();
+    ctx.arc(fx, fy, 10, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(4, 6, 8, 0.45)';
+    ctx.lineWidth = 3.6;
+    ctx.stroke();
     ctx.beginPath();
     ctx.arc(fx, fy, 10, 0, Math.PI * 2);
     ctx.strokeStyle = orange;
@@ -509,10 +622,13 @@ export function drawTemplateDraft(
         if (index === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       });
-      ctx.strokeStyle = orange;
-      ctx.lineWidth = 4;
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
+      ctx.strokeStyle = STROKE_CASING;
+      ctx.lineWidth = ENDPLATE_WIDTH + 2.4;
+      ctx.stroke();
+      ctx.strokeStyle = orange;
+      ctx.lineWidth = ENDPLATE_WIDTH;
       ctx.stroke();
       ctx.restore();
     }
@@ -530,12 +646,18 @@ export function drawTemplateDraft(
       geo.arc.center[1] + uy * half,
     );
     ctx.save();
-    ctx.strokeStyle = withAlpha(orange, 0.72);
-    ctx.lineWidth = 1.3;
     ctx.setLineDash([6, 5]);
     ctx.beginPath();
     ctx.moveTo(a[0], a[1]);
     ctx.lineTo(b[0], b[1]);
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.32)';
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(a[0], a[1]);
+    ctx.lineTo(b[0], b[1]);
+    ctx.strokeStyle = withAlpha(orange, 0.78);
+    ctx.lineWidth = 1.3;
     ctx.stroke();
     ctx.restore();
   }

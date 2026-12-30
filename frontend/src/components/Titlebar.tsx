@@ -2,6 +2,7 @@ import type { MouseEvent } from 'react';
 import type { FrameStatus } from '../api/types';
 import { isTauriRuntime, modifierLabel } from '../env';
 import { FRAME_STATUS_COLORS, FRAME_STATUS_LABELS } from '../state';
+import { ActionMenu, type ActionMenuItem } from './ActionMenu';
 import { Icon } from './Icons';
 
 interface TitlebarProps {
@@ -96,6 +97,75 @@ export function Titlebar({
     if (!tauri) return;
     trafficAction('maximize');
   };
+
+  const tools: ActionMenuItem[] = [];
+  if (onOpenQc) {
+    tools.push({
+      id: 'qc',
+      label: '可疑帧检查',
+      icon: 'qc',
+      onSelect: onOpenQc,
+    });
+  }
+  if (onOpenCurves) {
+    tools.push({
+      id: 'curves',
+      label: '角度曲线',
+      icon: 'chart',
+      onSelect: onOpenCurves,
+    });
+  }
+  if (onOpenHistory) {
+    tools.push({
+      id: 'history',
+      label: '操作历史',
+      icon: 'history',
+      onSelect: onOpenHistory,
+    });
+  }
+  if (onOpenBackup) {
+    const hasIssues = backupIssueCount > 0;
+    tools.push({
+      id: 'backup',
+      label: '备份与恢复',
+      icon: 'archive',
+      meta: hasIssues
+        ? `${backupIssueCount > 99 ? '99+' : backupIssueCount} 条提示`
+        : undefined,
+      metaTone: hasIssues ? 'alert' : 'default',
+      ariaLabel: hasIssues
+        ? `备份与恢复（${backupIssueCount} 条提示）`
+        : '备份与恢复',
+      title: hasIssues
+        ? `备份与恢复：发现 ${backupIssueCount} 条标注文件提示`
+        : '备份与恢复（备份 / 恢复标注）',
+      onSelect: onOpenBackup,
+    });
+  }
+  if (onOpenSettings) {
+    tools.push({
+      id: 'settings',
+      label: '设置',
+      icon: 'settings',
+      shortcut: `${mod}+,`,
+      separatorBefore: tools.length > 0,
+      onSelect: onOpenSettings,
+    });
+  }
+  if (onOpenShortcuts) {
+    tools.push({
+      id: 'shortcuts',
+      label: '快捷键帮助',
+      icon: 'help',
+      shortcut: 'F1',
+      onSelect: onOpenShortcuts,
+    });
+  }
+
+  const backupAlert = Boolean(onOpenBackup) && backupIssueCount > 0;
+  const toolsAriaLabel = backupAlert
+    ? `工具：备份与恢复（${backupIssueCount} 条提示）`
+    : '工具';
 
   return (
     <header
@@ -194,23 +264,6 @@ export function Titlebar({
             <span>{repeatActive ? `盲标 ${repeatActive}` : '盲标'}</span>
           </button>
         ) : null}
-        {onOpenExport ? (
-          <button
-            type="button"
-            className="icon-btn titlebar-help"
-            data-no-drag
-            disabled={exportDisabled}
-            aria-label={exportDisabled ? exportDisabledReason ?? '导出不可用' : '导出结果'}
-            title={
-              exportDisabled
-                ? exportDisabledReason ?? '盲标模式下不可导出主标注，请先退出盲标'
-                : '导出结果（CSV / LabelMe / 分支 / 全部）'
-            }
-            onClick={onOpenExport}
-          >
-            <Icon name="download" size={15} />
-          </button>
-        ) : null}
         {onOpenReviewQueue ? (
           <button
             type="button"
@@ -236,90 +289,41 @@ export function Titlebar({
             ) : null}
           </button>
         ) : null}
-        {onOpenQc ? (
+        {onOpenExport ? (
           <button
             type="button"
             className="icon-btn titlebar-help"
             data-no-drag
-            aria-label="可疑帧检查"
-            title="可疑帧检查"
-            onClick={onOpenQc}
-          >
-            <Icon name="qc" size={15} />
-          </button>
-        ) : null}
-        {onOpenCurves ? (
-          <button
-            type="button"
-            className="icon-btn titlebar-help"
-            data-no-drag
-            aria-label="角度曲线仪表盘"
-            title="角度曲线仪表盘"
-            onClick={onOpenCurves}
-          >
-            <Icon name="chart" size={15} />
-          </button>
-        ) : null}
-        {onOpenHistory ? (
-          <button
-            type="button"
-            className="icon-btn titlebar-help"
-            data-no-drag
-            aria-label="操作历史"
-            title="操作历史"
-            onClick={onOpenHistory}
-          >
-            <Icon name="history" size={15} />
-          </button>
-        ) : null}
-        {onOpenBackup ? (
-          <button
-            type="button"
-            className="icon-btn titlebar-help titlebar-backup-btn"
-            data-no-drag
-            aria-label={
-              backupIssueCount > 0
-                ? `备份与恢复（${backupIssueCount} 条提示）`
-                : '备份与恢复'
-            }
+            disabled={exportDisabled}
+            aria-label="导出结果"
             title={
-              backupIssueCount > 0
-                ? `备份与恢复：发现 ${backupIssueCount} 条标注文件提示`
-                : '备份与恢复（备份 / 恢复标注）'
+              exportDisabled
+                ? exportDisabledReason ?? '盲标模式下不可导出主标注，请先退出盲标'
+                : '导出结果（CSV / LabelMe / 分支 / 全部）'
             }
-            onClick={onOpenBackup}
+            onClick={onOpenExport}
           >
-            <Icon name="archive" size={15} />
-            {backupIssueCount > 0 ? (
-              <span className="titlebar-badge titlebar-badge-alert" aria-hidden="true">
-                {backupIssueCount > 99 ? '99+' : backupIssueCount}
-              </span>
-            ) : null}
+            <Icon name="download" size={15} />
           </button>
         ) : null}
-        {onOpenSettings ? (
-          <button
-            type="button"
-            className="icon-btn titlebar-help"
-            data-no-drag
-            aria-label="设置"
-            title="设置"
-            onClick={onOpenSettings}
-          >
-            <Icon name="settings" size={15} />
-          </button>
-        ) : null}
-        {onOpenShortcuts ? (
-          <button
-            type="button"
-            className="icon-btn titlebar-help"
-            data-no-drag
-            aria-label="快捷键帮助"
-            title="快捷键（F1）"
-            onClick={onOpenShortcuts}
-          >
-            <Icon name="help" size={15} />
-          </button>
+        {tools.length > 0 ? (
+          <ActionMenu
+            ariaLabel={toolsAriaLabel}
+            label="工具"
+            icon="more"
+            triggerClassName="titlebar-tools-btn"
+            title="工具"
+            items={tools}
+            align="end"
+            menuWidth={232}
+            badge={
+              backupAlert ? (
+                <span className="titlebar-badge titlebar-badge-alert" aria-hidden="true">
+                  {backupIssueCount > 99 ? '99+' : backupIssueCount}
+                </span>
+              ) : null
+            }
+          />
         ) : null}
         {status ? (
           <span className="titlebar-status" title="当前帧状态">

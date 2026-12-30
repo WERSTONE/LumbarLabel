@@ -195,7 +195,7 @@ function JobView({
         />
         <span className="agent-result-level">{draft.vertebra}</span>
         <span className="agent-result-meta">{meta}</span>
-        <span className="agent-result-state">AI 草稿</span>
+        <span className="agent-result-state is-draft">AI 草稿</span>
       </button>
     );
   };
@@ -223,7 +223,7 @@ function JobView({
         />
         <span className="agent-result-level">{record.vertebra}</span>
         <span className="agent-result-meta">{meta}</span>
-        <span className="agent-result-state">缺失</span>
+        <span className="agent-result-state is-missing">缺失</span>
       </button>
     );
   };
@@ -273,7 +273,7 @@ function JobView({
                   <Icon name="check" size={12} />
                 )}
               </span>
-              <span className="agent-step-title">
+              <span className="agent-step-title" title={event.title}>
                 {event.title}
                 {count > 1 ? <span className="agent-step-count-fold"> ×{count}</span> : null}
               </span>
@@ -372,7 +372,7 @@ function JobView({
       {terminal && warnings.length > 0 ? (
         <div className="agent-warnings">
           {warnings.map((warning, index) => (
-            <div key={index} className="agent-warning" role="status">
+            <div key={index} className="agent-warning" role="status" title={warning}>
               <Icon name="alert" size={12} />
               <span>{warning}</span>
             </div>
@@ -401,7 +401,7 @@ function JobView({
           {showReviewQueue ? (
             <button
               type="button"
-              className="btn btn-sm agent-review-btn"
+              className="btn btn-sm btn-accent-soft agent-review-btn"
               onClick={onOpenReviewQueue}
             >
               <Icon name="inbox" size={13} />
@@ -636,9 +636,13 @@ export function AgentPanel({
         <div className="agent-scroll">
           <div className="agent-empty">
             <div className="agent-empty-icon" aria-hidden="true">
-              <Icon name="sparkles" size={22} />
+              {configLoading ? <span className="spinner" /> : <Icon name="sparkles" size={22} />}
             </div>
-            <div className="agent-empty-text">
+            <div
+              className="agent-empty-text"
+              role="status"
+              title={configError ?? undefined}
+            >
               {configLoading
                 ? '正在载入配置…'
                 : configError
@@ -647,18 +651,20 @@ export function AgentPanel({
                     ? 'AI 助手未启用'
                     : '请配置模型服务'}
             </div>
-            {configError ? (
-              <button type="button" className="btn btn-sm" onClick={onRetryConfig}>
-                <Icon name="refresh" size={13} />
-                重试
-              </button>
-            ) : null}
-            {!configLoading ? (
-              <button type="button" className="btn btn-primary" onClick={onOpenSettings}>
-                <Icon name="settings" size={14} />
-                配置 AI 助手
-              </button>
-            ) : null}
+            {configLoading ? null : (
+              <div className="agent-empty-actions">
+                {configError ? (
+                  <button type="button" className="btn btn-sm" onClick={onRetryConfig}>
+                    <Icon name="refresh" size={13} />
+                    重试
+                  </button>
+                ) : null}
+                <button type="button" className="btn btn-primary btn-sm" onClick={onOpenSettings}>
+                  <Icon name="settings" size={14} />
+                  配置 AI 助手
+                </button>
+              </div>
+            )}
           </div>
           {showActive ? (
             <div className="agent-controls">
@@ -818,19 +824,22 @@ export function AgentPanel({
             </div>
           </>
         ) : repeat ? (
-          <div className="agent-track-targets agent-repeat-note">
-            盲标模式下仅作用于当前副本，批量跟踪不可用。
+          <div
+            className="agent-track-targets agent-repeat-note"
+            title="盲标模式下仅作用于当前副本，批量跟踪不可用"
+          >
+            <span className="agent-track-text">盲标副本：仅当前副本，不可批量跟踪</span>
           </div>
         ) : null}
 
         {error ? (
-          <div className="dialog-error agent-error" role="alert">
+          <div className="dialog-error agent-error" role="alert" title={error}>
             {error}
           </div>
         ) : null}
 
         {pollError ? (
-          <div className="dialog-error agent-error agent-poll-error" role="alert">
+          <div className="dialog-error agent-error agent-poll-error" role="alert" title={pollError}>
             <span>{pollError}</span>
             <button type="button" className="btn btn-xs" onClick={onRetryPoll}>
               重试刷新

@@ -790,7 +790,7 @@ describe('QcDialog settings and ignore controls', () => {
 });
 
 describe('Titlebar analytics/history entries', () => {
-  it('renders optional history and curves buttons only when handlers are provided', () => {
+  it('renders optional history and curves items in the tools menu only when handlers are provided', () => {
     const onOpenCurves = vi.fn();
     const onOpenHistory = vi.fn();
     const { unmount } = render(
@@ -800,17 +800,23 @@ describe('Titlebar analytics/history entries', () => {
         onOpenHistory={onOpenHistory}
       />,
     );
-    const curvesButton = document.querySelector<HTMLButtonElement>(
-      'button[aria-label="角度曲线仪表盘"]',
+    const trigger = document.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="menu"]',
     );
-    const historyButton = document.querySelector<HTMLButtonElement>(
-      'button[aria-label="操作历史"]',
-    );
-    expect(curvesButton).not.toBeNull();
-    expect(historyButton).not.toBeNull();
-    click(curvesButton);
-    click(historyButton);
+    expect(trigger).not.toBeNull();
+    click(trigger);
+    const findItem = (label: string) =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+        (item) => item.textContent?.includes(label),
+      ) ?? null;
+    const curvesItem = findItem('角度曲线');
+    const historyItem = findItem('操作历史');
+    expect(curvesItem).not.toBeNull();
+    expect(historyItem).not.toBeNull();
+    click(curvesItem);
     expect(onOpenCurves).toHaveBeenCalledTimes(1);
+    click(trigger);
+    click(findItem('操作历史'));
     expect(onOpenHistory).toHaveBeenCalledTimes(1);
     unmount();
 
@@ -819,6 +825,7 @@ describe('Titlebar analytics/history entries', () => {
       document.querySelector('button[aria-label="角度曲线仪表盘"]'),
     ).toBeNull();
     expect(document.querySelector('button[aria-label="操作历史"]')).toBeNull();
+    expect(document.querySelector('button[aria-haspopup="menu"]')).toBeNull();
     plain.unmount();
   });
 });

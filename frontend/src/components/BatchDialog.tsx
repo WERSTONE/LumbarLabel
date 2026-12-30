@@ -128,12 +128,11 @@ export function BatchDialog({
         {repeatId ? (
           <div className="dialog-scope-banner">
             <Icon name="layers" size={14} />
-            <span>盲标副本 {repeatId} · 仅在该副本内批量生成草稿，不影响主标注</span>
+            <span>盲标副本 {repeatId} · 仅在副本内生成草稿，不影响主标注</span>
           </div>
         ) : null}
         <p className="dialog-hint">
-          从当前帧的下一帧开始生成草稿，已有记录或缺失的帧会跳过；遇到已确认锚点会线性插值。
-          “全部已有模板”会一次生成所有已配置椎体，并可一次撤销。
+          从下一帧起生成草稿；跳过已有记录或缺失帧，已确认锚点间线性插值；可一次撤销。
         </p>
         <div className="field">
           <label className="field-label" htmlFor="batch-scope">
@@ -211,7 +210,12 @@ export function BatchDialog({
           <button type="button" className="btn" disabled={submitting} onClick={onClose}>
             取消
           </button>
-          <button type="submit" className="btn btn-primary" disabled={submitDisabled}>
+          <button
+            type="submit"
+            className="btn btn-primary"
+            aria-busy={submitting}
+            disabled={submitDisabled}
+          >
             {submitting ? '生成中…' : '生成草稿'}
           </button>
         </div>

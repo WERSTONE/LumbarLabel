@@ -139,6 +139,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   const hoverCanvasRef = useRef(false);
   const spaceDownRef = useRef(false);
   const cursorRef = useRef<{ x: number; y: number } | null>(null);
+  const hoverRef = useRef<Vertebra | null>(null);
   const crosshairRef = useRef(crosshair);
   crosshairRef.current = crosshair;
   const rafRef = useRef<number | null>(null);
@@ -182,6 +183,15 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       drawRef.current();
     });
   }, []);
+
+  const setHovered = useCallback(
+    (next: Vertebra | null) => {
+      if (hoverRef.current === next) return;
+      hoverRef.current = next;
+      scheduleDraw();
+    },
+    [scheduleDraw],
+  );
 
   const fitViewport = useCallback((imgW: number, imgH: number): boolean => {
     const element = wrapperRef.current;
@@ -552,6 +562,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
           currentView,
           labelMode,
           project,
+          vertebra === hoverRef.current && vertebra !== selected,
         );
       }
     }
@@ -581,6 +592,10 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     imageInfo,
     scheduleDraw,
   ]);
+
+  useEffect(() => {
+    setHovered(null);
+  }, [overlay, candidate, templateDraft, subject, series, frame, setHovered]);
 
   useEffect(() => {
     return () => {
@@ -803,6 +818,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
 
     const drag = dragRef.current;
     if (drag) {
+      setHovered(null);
       if (drag.kind === 'pan') {
         setView((current) => ({
           scale: current.scale,
@@ -845,26 +861,38 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     }
 
     if (templateDraftRef.current) {
+      setHovered(null);
       scheduleDraw();
       return;
     }
 
     const cand = candidateRef.current;
-    if (cand && cand.stage === 'place') {
-      const ctxData = activeContextRef.current;
-      const info = imageInfoRef.current;
-      const width = info?.width ?? ctxData?.image_size?.[0] ?? 0;
-      const height = info?.height ?? ctxData?.image_size?.[1] ?? 0;
-      if (width > 0 && height > 0) {
-        const cx = clamp(p.ix, 0, width);
-        const cy = clamp(p.iy, 0, height);
-        if (
-          Math.abs(cx - cand.transform.cx) > 0.01 ||
-          Math.abs(cy - cand.transform.cy) > 0.01
-        ) {
-          onCandidateTransform({ ...cand.transform, cx, cy });
+    if (cand) {
+      setHovered(null);
+      if (cand.stage === 'place') {
+        const ctxData = activeContextRef.current;
+        const info = imageInfoRef.current;
+        const width = info?.width ?? ctxData?.image_size?.[0] ?? 0;
+        const height = info?.height ?? ctxData?.image_size?.[1] ?? 0;
+        if (width > 0 && height > 0) {
+          const cx = clamp(p.ix, 0, width);
+          const cy = clamp(p.iy, 0, height);
+          if (
+            Math.abs(cx - cand.transform.cx) > 0.01 ||
+            Math.abs(cy - cand.transform.cy) > 0.01
+          ) {
+            onCandidateTransform({ ...cand.transform, cx, cy });
+          }
         }
       }
+      return;
+    }
+
+    if (overlay) {
+      const hit = hitMeasurement(p.ix, p.iy);
+      setHovered(hit);
+    } else {
+      setHovered(null);
     }
   };
 
@@ -921,19 +949,40 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       return templateDraft.stage === 'contour' ? 'crosshair' : 'default';
     }
     if (candidate) return candidate.stage === 'place' ? 'crosshair' : 'move';
+    if (crosshair) return 'crosshair';
     return 'default';
-  }, [dragKind, spaceDown, candidate, templateDraft]);
+  }, [dragKind, spaceDown, candidate, templateDraft, crosshair]);
 
   const modeBadge = templateDraft
     ? templateDraft.stage === 'contour'
-      ? `新建 ${templateDraft.vertebra} 模板 · 点击添加顶点 · 点击起点/双击/回车闭合 · Esc 取消`
+      ? {
+          tone: 'is-draft',
+          label: `新建 ${templateDraft.vertebra} 模板 · 点击加点`,
+          detail: '点击添加顶点 · 点击起点/双击/回车闭合 · Esc 取消',
+        }
       : templateDraft.stage === 'endplate'
-        ? `调整 ${templateDraft.vertebra} 轮廓 · 拖动顶点 · Alt+点击增删 · 点击上终板两端点 · Tab 弧段`
-        : `上终板已选 · Tab/X 切换弧段 · F 翻转方向 · 回车保存 · Esc 返回调整`
+        ? {
+            tone: 'is-draft',
+            label: `调整 ${templateDraft.vertebra} 轮廓 · 选上终板`,
+            detail: '拖动顶点 · Alt+点击增删 · 点击上终板两端点 · Tab 弧段',
+          }
+        : {
+            tone: 'is-draft',
+            label: `${templateDraft.vertebra} 上终板 · 回车保存`,
+            detail: 'Tab/X 切换弧段 · F 翻转方向 · 回车保存 · Esc 返回调整',
+          }
     : candidate
       ? candidate.stage === 'place'
-        ? `放置 ${candidate.vertebra} · 单击定位中心 · Esc 取消`
-        : `调整 ${candidate.vertebra} · 拖动平移 · R 旋转 · S 缩放 · 回车保存为已确认 · Esc 取消`
+        ? {
+            tone: 'is-place',
+            label: `放置 ${candidate.vertebra} · 单击定位中心`,
+            detail: '单击定位中心 · Esc 取消',
+          }
+        : {
+            tone: 'is-transform',
+            label: `调整 ${candidate.vertebra} · R 旋转 · S 缩放`,
+            detail: '拖动平移 · R 旋转 · S 缩放 · 回车保存为已确认 · Esc 取消',
+          }
       : null;
 
   return (
@@ -943,6 +992,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
         className="canvas"
         style={{ cursor: cursorStyle }}
         aria-label="影像与标注画布"
+        aria-busy={imageLoading || contextLoading ? true : undefined}
         tabIndex={0}
         onPointerEnter={() => {
           hoverCanvasRef.current = true;
@@ -950,6 +1000,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
         onPointerLeave={() => {
           hoverCanvasRef.current = false;
           cursorRef.current = null;
+          setHovered(null);
           if (crosshairRef.current || templateDraftRef.current) scheduleDraw();
         }}
         onPointerDown={handlePointerDown}
@@ -969,11 +1020,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       <div className="canvas-badges">
         {modeBadge ? (
           <div
-            className={`mode-badge ${
-              templateDraft ? 'is-draft' : candidate?.stage === 'place' ? 'is-place' : 'is-transform'
-            }`}
+            className={`mode-badge ${modeBadge.tone}`}
+            title={modeBadge.detail}
+            aria-label={`${modeBadge.label}：${modeBadge.detail}`}
           >
-            {modeBadge}
+            {modeBadge.label}
           </div>
         ) : null}
         {onionSkin ? (

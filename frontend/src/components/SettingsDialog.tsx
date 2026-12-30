@@ -275,9 +275,9 @@ export function SettingsDialog({
       ? '保存后清除已保存的 Key'
       : fileKey
         ? baseChanged
-          ? '服务地址已变更，请重新输入 Key（留空将清除旧 Key）'
-          : '已保存，留空保持不变'
-        : '可选（本地服务可留空）';
+          ? '地址已变更，请重新输入 Key（留空清除旧 Key）'
+          : '已保存，留空不变'
+        : '可选（本地可留空）';
 
   const changeBaseUrl = (nextBase: string) => {
     const previous = normalizeBase(baseUrl);
@@ -289,7 +289,7 @@ export function SettingsDialog({
       setConfirmClearKey(false);
       if (config && next !== normalizeBase(config.base_url)) {
         setKeyNotice(
-          'Base URL 已变更，请重新输入 API Key；旧 Key 不会发送到新服务地址，留空保存将清除已保存的 Key。',
+          'Base URL 已变更，请重新输入 Key；旧 Key 不会发送到新地址，留空保存将清除。',
         );
       } else {
         setKeyNotice(null);
@@ -458,7 +458,7 @@ export function SettingsDialog({
     setClearKey(true);
     setConfirmClearKey(false);
     setTestState(null);
-    setKeyNotice('保存后将清除已保存的 API Key。');
+    setKeyNotice('保存后将清除已保存的 Key。');
     focusClearButton();
   };
 
@@ -494,7 +494,7 @@ export function SettingsDialog({
         return;
       }
       setDataRootSuccess(
-        `已切换到新数据目录：${selected}。当前有未保存的 AI 设置，已保留在表单中。`,
+        `已切换到新数据目录：${selected}。未保存的 AI 设置已保留。`,
       );
     } catch (error) {
       setDataRootChangeError(errorMessage(error));
@@ -506,13 +506,13 @@ export function SettingsDialog({
   const canSave = initialized && !saving && !changingRoot && !testBusy && !validationError;
   let saveDisabledReason: string | null = null;
   if (!initialized) {
-    saveDisabledReason = configLoading ? '正在载入配置…' : '配置尚未加载，暂时无法保存';
+    saveDisabledReason = configLoading ? '正在载入配置…' : '配置未加载，暂不可保存';
   } else if (saving) {
     saveDisabledReason = '正在保存…';
   } else if (changingRoot) {
-    saveDisabledReason = '正在切换数据目录…';
+    saveDisabledReason = '正在切换目录…';
   } else if (testBusy) {
-    saveDisabledReason = '连接测试进行中，请稍候…';
+    saveDisabledReason = '测试中，暂不可保存';
   } else if (validationError) {
     saveDisabledReason = validationError;
   }
@@ -704,6 +704,7 @@ export function SettingsDialog({
                 <button
                   type="button"
                   className="btn btn-sm"
+                  aria-busy={testing}
                   disabled={testBusy || saving || baseUrl.trim() === ''}
                   onClick={() => void handleTest()}
                 >
@@ -713,6 +714,7 @@ export function SettingsDialog({
                 <button
                   type="button"
                   className="btn btn-sm"
+                  aria-busy={testingCapabilities}
                   disabled={testBusy || saving || baseUrl.trim() === ''}
                   onClick={() => void handleTestCapabilities()}
                 >
@@ -732,14 +734,16 @@ export function SettingsDialog({
                     {testState.text}
                   </span>
                 ) : null}
-                {testBusy ? <span className="muted-inline">测试中…可关闭窗口后重试</span> : null}
+                {testBusy ? <span className="muted-inline">测试中…</span> : null}
               </div>
             </>
           )}
         </section>
 
         <section className="settings-section" aria-label="数据设置">
-          <span className="settings-title">数据</span>
+          <div className="settings-section-head">
+            <span className="settings-title">数据</span>
+          </div>
           <div className="settings-data-row">
             <span className="field-label">数据目录</span>
             <code
@@ -797,7 +801,7 @@ export function SettingsDialog({
             </div>
           ) : null}
           <div className="dialog-hint">
-            更改数据目录立即生效并自动记住；当前未保存的 AI 设置不会丢失。
+            更改立即生效并自动记住；未保存的 AI 设置会保留。
           </div>
           {version ? (
             <div className="settings-data-row">
@@ -840,7 +844,7 @@ export function SettingsDialog({
             </span>
           ) : null}
           <div className="dialog-hint">
-            MCP 面向外部客户端（Claude Desktop / Cursor / VS Code 等），共 21 个工具；可复制配置片段使用，完整配置与客户端示例请使用配置向导。
+            Claude Desktop / Cursor / VS Code 等客户端共 21 个工具；完整配置与客户端示例请使用配置向导。
           </div>
         </section>
           </div>
@@ -861,7 +865,12 @@ export function SettingsDialog({
               <button type="button" className="btn" disabled={saving} onClick={onClose}>
                 取消
               </button>
-              <button type="submit" className="btn btn-primary" disabled={!canSave}>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                aria-busy={saving}
+                disabled={!canSave}
+              >
                 {saving ? '保存中…' : '保存'}
               </button>
             </div>
@@ -871,7 +880,7 @@ export function SettingsDialog({
       {confirmClearKey ? (
         <ConfirmDialog
           title="清除 API Key"
-          message="清除已保存的 API Key？保存后将清除已保存的 Key；取消不会影响当前未保存的其他设置。"
+          message="清除已保存的 API Key？保存后生效，取消不影响其他未保存设置。"
           confirmLabel="确认清除"
           cancelLabel="取消"
           danger

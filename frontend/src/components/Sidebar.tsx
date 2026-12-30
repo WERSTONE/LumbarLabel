@@ -165,28 +165,49 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
 
   const confirmedCount = frames.filter((frame) => frame.status === 'confirmed').length;
 
+  const subjectsLoading = loadingSubjects && subjects.length === 0;
+  const seriesLoading = loadingSubjects && seriesList.length === 0;
+  const framesLoading = loadingFrames && frames.length === 0;
+
   return (
-    <aside className="sidebar" aria-label="对象与帧导航">
+    <aside
+      className="sidebar"
+      aria-label="对象与帧导航"
+      aria-busy={subjectsLoading || seriesLoading || framesLoading || undefined}
+    >
       <div className="sidebar-section">
         <div className="section-head">
           <span className="section-label">对象</span>
           <span className="section-meta">
-            {loadingSubjects ? '载入中…' : `${subjects.length} 个对象`}
+            {loadingSubjects ? '…' : `${subjects.length} 个对象`}
           </span>
         </div>
-        <Dropdown
-          value={subject ?? ''}
-          options={subjects.map((item) => ({
-            value: item.name,
-            label: `${item.name} · ${item.total_images} 帧`,
-          }))}
-          onChange={onSelectSubject}
-          ariaLabel="选择对象"
-          placeholder="未选择对象"
-          title={subjectInfo?.path}
-          className="subject-select"
-          disabled={subjects.length === 0}
-        />
+        {subjectsLoading ? (
+          <div
+            className="skeleton-list skeleton-subject"
+            role="status"
+            aria-label="正在载入对象"
+            aria-busy="true"
+          >
+            <span className="skeleton-row skeleton-row-field" aria-hidden="true" />
+          </div>
+        ) : subjects.length === 0 ? (
+          <div className="list-empty list-empty-compact">暂无对象</div>
+        ) : (
+          <Dropdown
+            value={subject ?? ''}
+            options={subjects.map((item) => ({
+              value: item.name,
+              label: `${item.name} · ${item.total_images} 帧`,
+            }))}
+            onChange={onSelectSubject}
+            ariaLabel="选择对象"
+            placeholder="未选择对象"
+            title={subjectInfo?.path}
+            className="subject-select"
+            disabled={subjects.length === 0}
+          />
+        )}
       </div>
 
       <div className="sidebar-section series-section">
@@ -195,8 +216,23 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
           <span className="section-meta">{seriesList.length}</span>
         </div>
         <div className="series-list" role="group" aria-label="序列列表">
-          {seriesList.length === 0 ? (
-            <div className="list-empty">暂无序列</div>
+          {seriesLoading ? (
+            <div
+              className="skeleton-list skeleton-series"
+              role="status"
+              aria-label="正在载入序列"
+              aria-busy="true"
+            >
+              {Array.from({ length: 3 }, (_, index) => (
+                <span
+                  key={index}
+                  className="skeleton-row skeleton-row-series"
+                  aria-hidden="true"
+                />
+              ))}
+            </div>
+          ) : seriesList.length === 0 ? (
+            <div className="list-empty list-empty-compact">暂无序列</div>
           ) : (
             seriesList.map((item) => {
               const active = item.name === series;
@@ -226,9 +262,11 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
         <div className="section-head">
           <span className="section-label">帧</span>
           <span className="section-meta" title={`已确认 ${confirmedCount} / ${frames.length}`}>
-            {filtered.length === frames.length
-              ? `已确认 ${confirmedCount}/${frames.length}`
-              : `${filtered.length}/${frames.length} 帧`}
+            {framesLoading
+              ? '…'
+              : filtered.length === frames.length
+                ? `已确认 ${confirmedCount}/${frames.length}`
+                : `${filtered.length}/${frames.length} 帧`}
           </span>
         </div>
         <div className="search-row">
@@ -284,6 +322,7 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
           className="frame-list"
           role="region"
           aria-label="帧列表"
+          aria-busy={framesLoading || undefined}
           onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
         >
           {framesError ? (
@@ -293,21 +332,33 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar(
                 重试
               </button>
             </div>
-          ) : loadingFrames && frames.length === 0 ? (
-            <div className="skeleton-list" aria-label="正在载入帧">
+          ) : framesLoading ? (
+            <div
+              className="skeleton-list frame-skeleton"
+              role="status"
+              aria-label="正在载入帧"
+              aria-busy="true"
+            >
               {Array.from({ length: 8 }, (_, index) => (
-                <div key={index} className="skeleton-row" />
+                <div key={index} className="skeleton-frame-row" aria-hidden="true">
+                  <span className="skeleton-block skeleton-index" />
+                  <span className="skeleton-block skeleton-dot" />
+                  <span
+                    className="skeleton-block skeleton-name"
+                    style={{ width: `${58 + ((index * 13) % 28)}%` }}
+                  />
+                </div>
               ))}
             </div>
           ) : filtered.length === 0 ? (
-            <div className="list-empty">
+            <div className="list-empty list-empty-compact">
               {frames.length === 0
-                ? '该序列没有图像帧'
+                ? '暂无帧'
                 : onlyAiDrafts
-                  ? '没有含未确认 AI 草稿的帧'
+                  ? '无 AI 草稿帧'
                   : onlyIncomplete
-                    ? '没有未完成帧'
-                    : '没有匹配的帧'}
+                    ? '无未完成帧'
+                    : '无匹配帧'}
             </div>
           ) : (
             <div

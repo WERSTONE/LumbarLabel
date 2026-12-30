@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   fetchReviewQueue,
   getApiBase,
@@ -12,7 +12,6 @@ import {
   type ReviewQueueItem,
   type Vertebra,
 } from './api/types';
-import { AgentPanel } from './components/AgentPanel';
 import { AppDialogs } from './components/AppDialogs';
 import { Canvas, type CanvasHandle } from './components/Canvas';
 import { DataRootOnboarding } from './components/DataRootOnboarding';
@@ -26,12 +25,36 @@ import { Toast } from './components/Toast';
 import { Toolbar } from './components/Toolbar';
 import { frameDraftEntries, type DialogState } from './dialogs';
 import { dedupeAgentWarnings, effectiveAgentStatus } from './lib/agentRun';
+import { preloadAgentPanel, scheduleIdlePreload } from './lib/dialogPreload';
 import { buildCommandActions } from './lib/commandActions';
 import { useAgent } from './hooks/useAgent';
 import { useAppShortcuts } from './hooks/useAppShortcuts';
 import { useAppState } from './hooks/useAppState';
 import { useBackupStatus } from './hooks/useBackupStatus';
 import { useRecentDataRoots } from './hooks/useRecentDataRoots';
+
+const AgentPanel = lazy(() =>
+  import('./components/AgentPanel').then((module) => ({
+    default: module.AgentPanel,
+  })),
+);
+
+function AgentPanelFallback() {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(true), 120);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <div className="agent-panel" aria-busy="true">
+      {visible ? (
+        <div className="dialog-loading" role="status" aria-label="正在载入 AI 助手">
+          <span className="spinner spinner-sm" aria-hidden="true" />
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 export default function App() {
   const state = useAppState();
@@ -61,6 +84,11 @@ export default function App() {
       // Storage can be unavailable in restricted webviews; collapse still works.
     }
   }, [filmstripCollapsed]);
+
+  useEffect(() => {
+    if (state.phase !== 'ready') return;
+    return scheduleIdlePreload();
+  }, [state.phase]);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -802,7 +830,10 @@ export default function App() {
               role="tab"
               aria-selected={inspectorTab === 'agent'}
               className={`inspector-tab ${inspectorTab === 'agent' ? 'is-active' : ''}`}
-              onClick={() => setInspectorTab('agent')}
+              onClick={() => {
+                setInspectorTab('agent');
+                void preloadAgentPanel();
+              }}
             >
               AI 助手
               {agentRunning ? (
@@ -866,37 +897,39 @@ export default function App() {
             repeatId={state.activeRepeat}
           />
           ) : (
-            <AgentPanel
-              subject={state.subject}
-              series={state.series}
-              frame={state.frame}
-              frames={state.frames}
-              repeat={state.activeRepeat}
-              vertebra={state.vertebra}
-              config={agent.config}
-              configLoading={agent.configLoading}
-              configError={agent.configError}
-              job={agent.job}
-              activeJob={agent.activeJob}
-              starting={agent.starting}
-              error={agent.startError}
-              pollError={agent.pollError}
-              onRetryPoll={agent.retryPoll}
-              onRetryConfig={() => void agent.loadConfig()}
-              onOpenSettings={() => setDialog({ type: 'settings' })}
-              onStart={agent.startJob}
-              onCancel={() => void agent.cancelJob()}
-              onJump={handleAgentJump}
-              onUndoJob={handleAgentUndo}
-              canUndoJob={canUndoAgent}
-              recentJobs={agent.recentJobs}
-              onSelectJob={agent.selectJob}
-              onClearJob={agent.clearJob}
-              onRetryJob={(job) => void agent.retryJob(job.id)}
-              onOpenReviewQueue={() => {
-                if (stateRef.current.subject) setDialog({ type: 'reviewQueue' });
-              }}
-            />
+            <Suspense fallback={<AgentPanelFallback />}>
+              <AgentPanel
+                subject={state.subject}
+                series={state.series}
+                frame={state.frame}
+                frames={state.frames}
+                repeat={state.activeRepeat}
+                vertebra={state.vertebra}
+                config={agent.config}
+                configLoading={agent.configLoading}
+                configError={agent.configError}
+                job={agent.job}
+                activeJob={agent.activeJob}
+                starting={agent.starting}
+                error={agent.startError}
+                pollError={agent.pollError}
+                onRetryPoll={agent.retryPoll}
+                onRetryConfig={() => void agent.loadConfig()}
+                onOpenSettings={() => setDialog({ type: 'settings' })}
+                onStart={agent.startJob}
+                onCancel={() => void agent.cancelJob()}
+                onJump={handleAgentJump}
+                onUndoJob={handleAgentUndo}
+                canUndoJob={canUndoAgent}
+                recentJobs={agent.recentJobs}
+                onSelectJob={agent.selectJob}
+                onClearJob={agent.clearJob}
+                onRetryJob={(job) => void agent.retryJob(job.id)}
+                onOpenReviewQueue={() => {
+                  if (stateRef.current.subject) setDialog({ type: 'reviewQueue' });
+                }}
+              />
+            </Suspense>
           )}
         </div>
       </div>

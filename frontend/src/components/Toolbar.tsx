@@ -323,6 +323,7 @@ export function Toolbar({
           type="button"
           className="btn toolbar-fit-btn"
           disabled={!hasFrame}
+          aria-label="适合窗口"
           title={`适合窗口（${mod}+0）`}
           onClick={onFit}
         >

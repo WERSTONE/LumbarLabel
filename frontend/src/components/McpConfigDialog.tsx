@@ -69,7 +69,7 @@ export function McpConfigDialog({ onClose }: McpConfigDialogProps) {
     const ok = await copyTextToClipboard(jsonText);
     if (!ok) {
       setCopied(false);
-      setCopyError('复制失败，请手动选择配置 JSON 复制。');
+      setCopyError('复制失败，请手动选择 JSON 复制。');
       return;
     }
     setCopyError(null);
@@ -162,7 +162,7 @@ export function McpConfigDialog({ onClose }: McpConfigDialogProps) {
                 </div>
               </div>
             ) : (
-              <div className="dialog-hint">无需额外环境变量。</div>
+              <div className="dialog-hint">无额外环境变量。</div>
             )}
             {response.warnings && response.warnings.length > 0 ? (
               <div
@@ -185,7 +185,7 @@ export function McpConfigDialog({ onClose }: McpConfigDialogProps) {
               <div className="mcp-config-actions">
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="btn btn-sm btn-primary"
                   onClick={() => void handleCopy()}
                 >
                   {copied ? (
@@ -225,27 +225,22 @@ export function McpConfigDialog({ onClose }: McpConfigDialogProps) {
               <ul className="mcp-config-path-list">
                 {response.config_paths.map((path) => (
                   <li key={path}>
-                    <code>{path}</code>
+                    <code title={path}>{path}</code>
                   </li>
                 ))}
               </ul>
             ) : (
-              <div className="dialog-hint">
-                请在客户端的 MCP 配置中添加以上配置项。
-              </div>
+              <div className="dialog-hint">将配置添加到客户端。</div>
             )}
             <p className="dialog-hint">
-              将配置片段合并到对应客户端配置中，重启客户端或重新加载 MCP
-              服务并确认已启用；本向导只展示路径，不会自动修改用户目录中的配置文件。
+              合并到客户端配置后重启或重新加载 MCP；本向导只展示路径，不会修改配置文件。
             </p>
           </section>
 
           <div className="mcp-config-security">
             <Icon name="lock" size={13} />
             <span>
-              仅本机 stdio 通信，不开放端口；MCP
-              写入仅生成草稿，不会自动确认或覆盖已确认记录。不显示或包含任何 API
-              Key。
+              仅本机 stdio 通信，不开放端口；写入仅生成草稿，不会自动确认或覆盖已确认记录；不显示或包含任何 API Key。
             </span>
           </div>
         </div>

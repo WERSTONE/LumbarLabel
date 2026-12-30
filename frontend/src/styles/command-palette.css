@@ -61,10 +61,27 @@
   max-height: min(380px, 52vh);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 2px;
+  padding: 3px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+.command-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.command-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.command-list::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  background-clip: content-box;
 }
 
 .command-group {
@@ -74,22 +91,28 @@
   min-width: 0;
 }
 
+.command-group + .command-group {
+  margin-top: 3px;
+}
+
 .command-group-label {
-  padding: 4px 8px 2px;
-  font-size: 10.5px;
+  padding: 5px 9px 2px;
+  font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  line-height: 1.3;
+  letter-spacing: 0.06em;
   color: var(--faint);
+  font-variant-numeric: tabular-nums;
 }
 
 .command-option {
   width: 100%;
-  min-height: 34px;
+  height: 42px;
+  padding: 4px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 5px 9px;
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
@@ -99,7 +122,7 @@
   transition: background 0.1s ease, border-color 0.1s ease;
 }
 
-.command-option:hover {
+.command-option:hover:not(.is-active) {
   background: rgba(255, 255, 255, 0.055);
 }
 
@@ -108,22 +131,34 @@
   border-color: rgba(10, 132, 255, 0.38);
 }
 
+.command-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .command-option-main {
+  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 1px;
+  overflow: hidden;
 }
 
 .command-option-label {
+  display: block;
   font-size: 12.5px;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .command-option-hint {
-  font-size: 11px;
-  line-height: 1.35;
+  display: block;
+  font-size: 10.5px;
+  line-height: 1.3;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -140,8 +175,12 @@
   color: var(--faint);
 }
 
+.command-option.is-active .command-option-key {
+  color: #cfe8ff;
+}
+
 .command-empty {
-  padding: 28px 12px;
+  padding: 26px 12px;
   text-align: center;
   font-size: 12px;
   color: var(--muted);
@@ -151,12 +190,44 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 12px;
   margin-top: 8px;
   padding: 8px 4px 0;
   border-top: 1px solid var(--border-soft);
   font-size: 10.5px;
   color: var(--faint);
+}
+
+.command-footer-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.command-footer kbd {
+  font-family: var(--font-sans);
+  font-size: 10px;
+  line-height: 1.5;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--muted);
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .command-search,
+  .command-option {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .command-search {
+    background: #141416;
+  }
 }
 
 @media (prefers-contrast: more) {
@@ -167,5 +238,9 @@
   .command-option.is-active {
     border-color: #ffffff;
     background: rgba(10, 132, 255, 0.34);
+  }
+
+  .command-option:hover:not(.is-active) {
+    background: rgba(255, 255, 255, 0.1);
   }
 }

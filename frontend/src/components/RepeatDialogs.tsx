@@ -103,18 +103,27 @@ export function RepeatsDialog({
   };
 
   return (
-    <Modal title="盲标与重复性" onClose={onClose} width={430} closeDisabled={busy || deleting}>
+    <Modal
+      title="盲标与重复性"
+      onClose={onClose}
+      width={430}
+      className="repeat-modal"
+      closeDisabled={busy || deleting}
+    >
       <div className="repeat-dialog">
         <div className="repeat-scope-banner">
           <Icon name="layers" size={14} />
           <span>
             {activeRepeat
-              ? `当前编辑盲标副本 ${activeRepeat}（与主标注隔离）`
+              ? `盲标副本 ${activeRepeat} · 与主标注隔离`
               : '当前编辑主标注'}
           </span>
         </div>
         <div className="dialog-hint repeat-frame">{frameLabel}</div>
-        <div className="field">
+        <div
+          className="field"
+          title="切换后写入仅作用于当前副本，不会改动主标注"
+        >
           <label className="field-label" htmlFor="repeat-selector">
             盲标副本
           </label>
@@ -128,13 +137,11 @@ export function RepeatsDialog({
               onClose();
             }}
             ariaLabel="切换盲标副本"
+            title="切换后写入仅作用于当前副本，不会改动主标注"
             disabled={busy || deleting}
             dataAutofocus
           />
         </div>
-        <p className="dialog-hint">
-          切换后所有写入只作用于当前副本，不会改动主标注。
-        </p>
 
         <div className="repeat-start-row">
           <div className="field repeat-start-field">
@@ -178,7 +185,12 @@ export function RepeatsDialog({
           <div className="repeat-delete-zone">
             <div className="repeat-delete-head">
               <span className="field-label">删除盲标副本</span>
-              <span className="muted-inline">删除该副本在对象内所有帧的记录；删除后可撤销恢复</span>
+              <span
+                className="muted-inline repeat-delete-hint"
+                title="删除该副本在对象内所有帧的记录，删除后可撤销恢复"
+              >
+                删除该副本全部帧；删除后可撤销恢复
+              </span>
             </div>
             <div className="repeat-delete-row">
               <Dropdown
@@ -249,7 +261,7 @@ export function RepeatsDialog({
             disabled={busy || deleting}
             onClick={onOpenAggregate}
           >
-            <Icon name="qc" size={14} />
+            <Icon name="chart" size={14} />
             汇总全部盲标
           </button>
         </div>
@@ -342,7 +354,7 @@ export function RepeatCompareDialog({
       ) : null}
       {loading ? (
         <div className="dialog-loading">
-          <span className="spinner spinner-sm" /> 正在计算对比…
+          <span className="spinner spinner-sm" /> 正在计算…
         </div>
       ) : error ? null : !data ? (
         <div className="dialog-empty">
@@ -351,25 +363,29 @@ export function RepeatCompareDialog({
         </div>
       ) : (
         <>
-          <div className="summary-grid">
+          <div
+            className="summary-grid"
+            role="group"
+            aria-label="统计仅含双方均测的配对椎体；缺失与方向不一致单列计数"
+          >
             <div className="summary-cell">
-              <span className="metric-label">配对椎体（不含缺失）</span>
+              <span className="metric-label">配对椎体</span>
               <span className="summary-value">{summary?.n ?? 0}</span>
             </div>
             <div className="summary-cell">
-              <span className="metric-label">质心距离 均值 / 最大</span>
+              <span className="metric-label">质心距离（均值 / 最大）</span>
               <span className="summary-value">
                 {formatNum(summary?.mean_distance_px, 1)} / {formatNum(summary?.max_distance_px, 1)} px
               </span>
             </div>
             <div className="summary-cell">
-              <span className="metric-label">角度差 均值 / 最大</span>
+              <span className="metric-label">角度差（均值 / 最大）</span>
               <span className="summary-value">
                 {formatNum(summary?.mean_angle_diff_deg, 1)}° / {formatNum(summary?.max_angle_diff_deg, 1)}°
               </span>
             </div>
             <div className="summary-cell">
-              <span className="metric-label">面积比 均值</span>
+              <span className="metric-label">面积比（均值）</span>
               <span className="summary-value">{formatNum(summary?.mean_area_ratio, 3)}</span>
             </div>
             <div className="summary-cell">
@@ -380,16 +396,13 @@ export function RepeatCompareDialog({
               </span>
             </div>
           </div>
-          <div className="compare-note">
-            距离、角度与面积统计仅纳入双方均已测量的配对椎体；缺失与方向不一致单列计数。
-          </div>
           {rows.length === 0 ? (
             <div className="dialog-empty">
-              <span>双方都还没有可对比的测量</span>
+              <span>双方均无测量</span>
             </div>
           ) : (
-            <div className="data-table-wrap">
-              <table className="data-table">
+            <div className="data-table-wrap compare-table-wrap">
+              <table className="data-table repeat-compare-table">
                 <thead>
                   <tr>
                     <th scope="col">椎体</th>
@@ -514,7 +527,7 @@ export function RepeatAggregateDialog({
       ) : null}
       {loading ? (
         <div className="dialog-loading">
-          <span className="spinner spinner-sm" /> 正在汇总全部盲标…
+          <span className="spinner spinner-sm" /> 正在汇总…
         </div>
       ) : error ? null : !data ? (
         <div className="dialog-empty">
@@ -523,21 +536,25 @@ export function RepeatAggregateDialog({
         </div>
       ) : (
         <>
-          <div className="summary-grid">
+          <div
+            className="summary-grid"
+            role="group"
+            aria-label="统计仅含双方均测的配对椎体；副本缺失、主标注缺失与方向不一致单列计数"
+          >
             <div className="summary-cell">
-              <span className="metric-label">配对数量（不含缺失）</span>
+              <span className="metric-label">配对数量</span>
               <span className="summary-value">{summary?.pairs ?? 0}</span>
             </div>
             <div className="summary-cell">
-              <span className="metric-label">质心距离均值 ± SD（最大）</span>
+              <span className="metric-label">质心距离（均值 ± SD）</span>
               <span className="summary-value">{statsText(summary?.distance, 2, ' px')}</span>
             </div>
             <div className="summary-cell">
-              <span className="metric-label">角度差均值 ± SD（最大）</span>
+              <span className="metric-label">角度差（均值 ± SD）</span>
               <span className="summary-value">{statsText(summary?.angle, 2, '°')}</span>
             </div>
             <div className="summary-cell">
-              <span className="metric-label">面积比均值 ± SD（最大）</span>
+              <span className="metric-label">面积比（均值 ± SD）</span>
               <span className="summary-value">
                 {summary?.area_ratio?.n
                   ? `${formatNum(summary.area_ratio.mean, 3)} ± ${formatNum(summary.area_ratio.std, 3)}（max ${formatNum(summary.area_ratio.max, 3)}）`
@@ -552,35 +569,38 @@ export function RepeatAggregateDialog({
               </span>
             </div>
           </div>
-          <div className="compare-note">
-            统计仅纳入双方均已测量的配对椎体；副本独有缺失、主标注独有缺失与方向不一致按计数单列。
-          </div>
-          <div className="data-table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">椎体</th>
-                  <th scope="col">配对数</th>
-                  <th scope="col">质心距离 (px)</th>
-                  <th scope="col">角度差 (°)</th>
-                  <th scope="col">面积比</th>
-                  <th scope="col">方向不一致</th>
-                </tr>
-              </thead>
-              <tbody>
-                {Object.entries(byVertebra).map(([vertebra, stats]) => (
-                  <tr key={vertebra}>
-                    <td className="cell-strong">{vertebra}</td>
-                    <td className="num-right">{stats.pairs ?? 0}</td>
-                    <td className="num-right">{statsText(stats.distance, 2)}</td>
-                    <td className="num-right">{statsText(stats.angle, 2)}</td>
-                    <td className="num-right">{statsText(stats.area_ratio, 3)}</td>
-                    <td className="num-right">{stats.sign_mismatch ?? 0}</td>
+          {Object.keys(byVertebra).length === 0 ? (
+            <div className="dialog-empty">
+              <span>暂无椎体统计</span>
+            </div>
+          ) : (
+            <div className="data-table-wrap compare-table-wrap">
+              <table className="data-table repeat-aggregate-table">
+                <thead>
+                  <tr>
+                    <th scope="col">椎体</th>
+                    <th scope="col">配对数</th>
+                    <th scope="col">质心距离 (px)</th>
+                    <th scope="col">角度差 (°)</th>
+                    <th scope="col">面积比</th>
+                    <th scope="col">方向不一致</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {Object.entries(byVertebra).map(([vertebra, stats]) => (
+                    <tr key={vertebra}>
+                      <td className="cell-strong">{vertebra}</td>
+                      <td className="num-right">{stats.pairs ?? 0}</td>
+                      <td className="num-right">{statsText(stats.distance, 2)}</td>
+                      <td className="num-right">{statsText(stats.angle, 2)}</td>
+                      <td className="num-right">{statsText(stats.area_ratio, 3)}</td>
+                      <td className="num-right">{stats.sign_mismatch ?? 0}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </>
       )}
     </Modal>

@@ -1,4 +1,12 @@
-import type { Dispatch, SetStateAction } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from 'react';
 import {
   VERTEBRAE,
   type BackupStatusResponse,
@@ -9,26 +17,79 @@ import { confirmFrameMessage, frameDraftEntries, type DialogState } from '../dia
 import type { AgentState } from '../hooks/useAgent';
 import type { AppState, ToastTone } from '../hooks/useAppState';
 import { summarizeTemplateImportResult } from '../lib/templateImport';
-import { BackupDialog } from './BackupDialog';
 import { BatchDialog } from './BatchDialog';
-import { BranchesDialog } from './BranchesDialog';
 import { CommandPalette, type CommandAction } from './CommandPalette';
 import { ConfirmDialog } from './ConfirmDialog';
-import { CurveDashboardDialog } from './CurveDashboardDialog';
-import { ExportDialog } from './ExportDialog';
-import { HistoryDialog } from './HistoryDialog';
-import { McpConfigDialog } from './McpConfigDialog';
 import { MissingDialog } from './MissingDialog';
-import { QcDialog } from './QcDialog';
-import {
-  RepeatAggregateDialog,
-  RepeatCompareDialog,
-  RepeatsDialog,
-} from './RepeatDialogs';
-import { ReviewQueueDialog } from './ReviewQueueDialog';
-import { SettingsDialog } from './SettingsDialog';
 import { ShortcutsDialog } from './ShortcutsDialog';
-import { TemplateImportDialog } from './TemplateImportDialog';
+
+// Heavy dialogs are loaded on demand so the initial workspace stays small.
+// Each keeps its own Suspense boundary: nested dialogs (Settings → MCP) must
+// stay mounted while the top layer resolves.
+const BackupDialog = lazy(() =>
+  import('./BackupDialog').then((module) => ({ default: module.BackupDialog })),
+);
+const BranchesDialog = lazy(() =>
+  import('./BranchesDialog').then((module) => ({ default: module.BranchesDialog })),
+);
+const CurveDashboardDialog = lazy(() =>
+  import('./CurveDashboardDialog').then((module) => ({
+    default: module.CurveDashboardDialog,
+  })),
+);
+const ExportDialog = lazy(() =>
+  import('./ExportDialog').then((module) => ({ default: module.ExportDialog })),
+);
+const HistoryDialog = lazy(() =>
+  import('./HistoryDialog').then((module) => ({ default: module.HistoryDialog })),
+);
+const McpConfigDialog = lazy(() =>
+  import('./McpConfigDialog').then((module) => ({ default: module.McpConfigDialog })),
+);
+const QcDialog = lazy(() =>
+  import('./QcDialog').then((module) => ({ default: module.QcDialog })),
+);
+const ReviewQueueDialog = lazy(() =>
+  import('./ReviewQueueDialog').then((module) => ({
+    default: module.ReviewQueueDialog,
+  })),
+);
+const SettingsDialog = lazy(() =>
+  import('./SettingsDialog').then((module) => ({ default: module.SettingsDialog })),
+);
+const TemplateImportDialog = lazy(() =>
+  import('./TemplateImportDialog').then((module) => ({
+    default: module.TemplateImportDialog,
+  })),
+);
+const loadRepeatDialogs = () => import('./RepeatDialogs');
+const RepeatsDialog = lazy(() =>
+  loadRepeatDialogs().then((module) => ({ default: module.RepeatsDialog })),
+);
+const RepeatCompareDialog = lazy(() =>
+  loadRepeatDialogs().then((module) => ({ default: module.RepeatCompareDialog })),
+);
+const RepeatAggregateDialog = lazy(() =>
+  loadRepeatDialogs().then((module) => ({ default: module.RepeatAggregateDialog })),
+);
+
+function DialogLoadingFallback() {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(true), 120);
+    return () => window.clearTimeout(timer);
+  }, []);
+  if (!visible) return null;
+  return (
+    <div className="modal-backdrop" role="status" aria-label="正在载入">
+      <span className="spinner" aria-hidden="true" />
+    </div>
+  );
+}
+
+function lazyDialog(children: ReactNode) {
+  return <Suspense fallback={<DialogLoadingFallback />}>{children}</Suspense>;
+}
 
 interface AppDialogsProps {
   dialog: DialogState;
@@ -215,103 +276,117 @@ export function AppDialogs({
     ) : null}
 
     {dialog?.type === 'branches' && state.subject && state.series ? (
-      <BranchesDialog
-        subject={state.subject}
-        series={state.series}
-        branches={state.branches}
-        frames={state.frames}
-        currentFrame={state.frame}
-        onClose={() => setDialog(null)}
-        onRefresh={state.refreshBranches}
-        onSave={state.saveBranch}
-        onDelete={state.deleteBranch}
-        onJump={(frameName) => state.selectFrame(frameName)}
-      />
+      lazyDialog(
+        <BranchesDialog
+          subject={state.subject}
+          series={state.series}
+          branches={state.branches}
+          frames={state.frames}
+          currentFrame={state.frame}
+          onClose={() => setDialog(null)}
+          onRefresh={state.refreshBranches}
+          onSave={state.saveBranch}
+          onDelete={state.deleteBranch}
+          onJump={(frameName) => state.selectFrame(frameName)}
+        />,
+      )
     ) : null}
 
     {dialog?.type === 'qc' && state.subject ? (
-      <QcDialog
-        subject={state.subject}
-        series={state.series}
-        seriesList={state.seriesList}
-        repeatActive={state.activeRepeat}
-        onClose={() => setDialog(null)}
-        loadIssues={state.runQc}
-        onJump={(issue) => void state.jumpToQcIssue(issue)}
-        onOpenCurves={
-          state.series ? () => setDialog({ type: 'curves' }) : undefined
-        }
-      />
+      lazyDialog(
+        <QcDialog
+          subject={state.subject}
+          series={state.series}
+          seriesList={state.seriesList}
+          repeatActive={state.activeRepeat}
+          onClose={() => setDialog(null)}
+          loadIssues={state.runQc}
+          onJump={(issue) => void state.jumpToQcIssue(issue)}
+          onOpenCurves={
+            state.series ? () => setDialog({ type: 'curves' }) : undefined
+          }
+        />,
+      )
     ) : null}
 
     {dialog?.type === 'curves' && state.subject && state.series ? (
-      <CurveDashboardDialog
-        subject={state.subject}
-        series={state.series}
-        seriesList={state.seriesList}
-        repeat={state.activeRepeat}
-        onClose={() => setDialog(null)}
-        onJump={(series, frame, vertebra) => {
-          setDialog(null);
-          const level = vertebra && VERTEBRAE.includes(vertebra as Vertebra)
-            ? (vertebra as Vertebra)
-            : undefined;
-          void stateRef.current.jumpToAgentResult({
-            series,
-            frame,
-            vertebra: level,
-            repeat: stateRef.current.activeRepeat ?? null,
-          });
-        }}
-      />
+      lazyDialog(
+        <CurveDashboardDialog
+          subject={state.subject}
+          series={state.series}
+          seriesList={state.seriesList}
+          repeat={state.activeRepeat}
+          onClose={() => setDialog(null)}
+          onJump={(series, frame, vertebra) => {
+            setDialog(null);
+            const level = vertebra && VERTEBRAE.includes(vertebra as Vertebra)
+              ? (vertebra as Vertebra)
+              : undefined;
+            void stateRef.current.jumpToAgentResult({
+              series,
+              frame,
+              vertebra: level,
+              repeat: stateRef.current.activeRepeat ?? null,
+            });
+          }}
+        />,
+      )
     ) : null}
 
     {dialog?.type === 'history' && state.subject ? (
-      <HistoryDialog
-        subject={state.subject}
-        onClose={() => setDialog(null)}
-        onJumped={() => void stateRef.current.reloadFrame(true)}
-      />
+      lazyDialog(
+        <HistoryDialog
+          subject={state.subject}
+          onClose={() => setDialog(null)}
+          onJumped={() => void stateRef.current.reloadFrame(true)}
+        />,
+      )
     ) : null}
 
     {showSettings ? (
-      <SettingsDialog
-        dataRoot={state.dataRoot ?? undefined}
-        onChangeDataRoot={async (path) => {
-          await stateRef.current.changeDataRoot(path);
-          stateRef.current.showToast('已切换数据目录', 'success');
-        }}
-        config={agent.config}
-        configLoading={agent.configLoading}
-        configError={agent.configError}
-        onClose={() => setDialog(null)}
-        onRetryConfig={() => void agent.loadConfig()}
-        onSave={agent.saveConfig}
-        onTest={agent.testConnection}
-        onTestCapabilities={agent.testCapabilities}
-        onOpenMcpConfig={() => setDialog({ type: 'mcpConfig', returnTo: 'settings' })}
-      />
+      lazyDialog(
+        <SettingsDialog
+          dataRoot={state.dataRoot ?? undefined}
+          onChangeDataRoot={async (path) => {
+            await stateRef.current.changeDataRoot(path);
+            stateRef.current.showToast('已切换数据目录', 'success');
+          }}
+          config={agent.config}
+          configLoading={agent.configLoading}
+          configError={agent.configError}
+          onClose={() => setDialog(null)}
+          onRetryConfig={() => void agent.loadConfig()}
+          onSave={agent.saveConfig}
+          onTest={agent.testConnection}
+          onTestCapabilities={agent.testCapabilities}
+          onOpenMcpConfig={() => setDialog({ type: 'mcpConfig', returnTo: 'settings' })}
+        />,
+      )
     ) : null}
 
     {dialog?.type === 'mcpConfig' ? (
-      <McpConfigDialog
-        onClose={() =>
-          setDialog(mcpReturnTo === 'settings' ? { type: 'settings' } : null)
-        }
-      />
+      lazyDialog(
+        <McpConfigDialog
+          onClose={() =>
+            setDialog(mcpReturnTo === 'settings' ? { type: 'settings' } : null)
+          }
+        />,
+      )
     ) : null}
 
     {dialog?.type === 'reviewQueue' && state.subject ? (
-      <ReviewQueueDialog
-        subject={state.subject}
-        subjects={state.subjects.map((item) => item.name)}
-        seriesList={state.seriesList}
-        repeatActive={state.activeRepeat}
-        onClose={() => setDialog(null)}
-        onJump={onReviewJump}
-        onChanged={onReviewChanged}
-        onNotify={onReviewNotify}
-      />
+      lazyDialog(
+        <ReviewQueueDialog
+          subject={state.subject}
+          subjects={state.subjects.map((item) => item.name)}
+          seriesList={state.seriesList}
+          repeatActive={state.activeRepeat}
+          onClose={() => setDialog(null)}
+          onJump={onReviewJump}
+          onChanged={onReviewChanged}
+          onNotify={onReviewNotify}
+        />,
+      )
     ) : null}
 
     {dialog?.type === 'leaveRepeat' ? (
@@ -343,74 +418,86 @@ export function AppDialogs({
     ) : null}
 
     {dialog?.type === 'export' && state.subject ? (
-      <ExportDialog
-        subject={state.subject}
-        repeatActive={state.activeRepeat}
-        onClose={() => setDialog(null)}
-        onExport={state.exportData}
-        onLoadSummary={state.runExportSummary}
-      />
+      lazyDialog(
+        <ExportDialog
+          subject={state.subject}
+          repeatActive={state.activeRepeat}
+          onClose={() => setDialog(null)}
+          onExport={state.exportData}
+          onLoadSummary={state.runExportSummary}
+        />,
+      )
     ) : null}
 
     {dialog?.type === 'repeats' && state.subject ? (
-      <RepeatsDialog
-        frameLabel={`${state.subject} · ${state.series ?? ''} · ${state.frame ?? ''}`}
-        activeRepeat={state.activeRepeat}
-        repeatIds={state.repeatIds}
-        onClose={() => setDialog(null)}
-        onSwitch={state.selectRepeat}
-        onStart={state.startRepeat}
-        onRefresh={state.refreshRepeatIds}
-        onDelete={state.deleteRepeat}
-        onOpenCompare={(repeat) => setDialog({ type: 'repeatCompare', repeat })}
-        onOpenAggregate={() => setDialog({ type: 'repeatAggregate' })}
-      />
+      lazyDialog(
+        <RepeatsDialog
+          frameLabel={`${state.subject} · ${state.series ?? ''} · ${state.frame ?? ''}`}
+          activeRepeat={state.activeRepeat}
+          repeatIds={state.repeatIds}
+          onClose={() => setDialog(null)}
+          onSwitch={state.selectRepeat}
+          onStart={state.startRepeat}
+          onRefresh={state.refreshRepeatIds}
+          onDelete={state.deleteRepeat}
+          onOpenCompare={(repeat) => setDialog({ type: 'repeatCompare', repeat })}
+          onOpenAggregate={() => setDialog({ type: 'repeatAggregate' })}
+        />,
+      )
     ) : null}
 
     {dialog?.type === 'repeatCompare' ? (
-      <RepeatCompareDialog
-        frameLabel={`${state.subject ?? ''} · ${state.series ?? ''} · ${state.frame ?? ''}`}
-        repeatIds={state.repeatIds}
-        initialRepeat={dialog.repeat}
-        onClose={() => setDialog(null)}
-        onLoad={state.getRepeatCompare}
-      />
+      lazyDialog(
+        <RepeatCompareDialog
+          frameLabel={`${state.subject ?? ''} · ${state.series ?? ''} · ${state.frame ?? ''}`}
+          repeatIds={state.repeatIds}
+          initialRepeat={dialog.repeat}
+          onClose={() => setDialog(null)}
+          onLoad={state.getRepeatCompare}
+        />,
+      )
     ) : null}
 
     {dialog?.type === 'repeatAggregate' && state.subject ? (
-      <RepeatAggregateDialog
-        subject={state.subject}
-        onClose={() => setDialog(null)}
-        onLoad={state.getRepeatAggregate}
-      />
+      lazyDialog(
+        <RepeatAggregateDialog
+          subject={state.subject}
+          onClose={() => setDialog(null)}
+          onLoad={state.getRepeatAggregate}
+        />,
+      )
     ) : null}
 
     {dialog?.type === 'templateImport' && state.subject ? (
-      <TemplateImportDialog
-        subject={state.subject}
-        subjects={state.subjects.map((item) => item.name)}
-        existingTemplates={state.context?.templates}
-        initialMode={dialog.initialMode}
-        onClose={() => setDialog(null)}
-        onImported={(result) => {
-          const summary = summarizeTemplateImportResult(result);
-          stateRef.current.showToast(summary.message, summary.tone);
-          void stateRef.current.reloadFrame(true);
-        }}
-      />
+      lazyDialog(
+        <TemplateImportDialog
+          subject={state.subject}
+          subjects={state.subjects.map((item) => item.name)}
+          existingTemplates={state.context?.templates}
+          initialMode={dialog.initialMode}
+          onClose={() => setDialog(null)}
+          onImported={(result) => {
+            const summary = summarizeTemplateImportResult(result);
+            stateRef.current.showToast(summary.message, summary.tone);
+            void stateRef.current.reloadFrame(true);
+          }}
+        />,
+      )
     ) : null}
 
     {dialog?.type === 'backup' && state.subject ? (
-      <BackupDialog
-        subject={state.subject}
-        onClose={() => setDialog(null)}
-        onNotify={(message, tone) => stateRef.current.showToast(message, tone)}
-        onStatusChange={onBackupStatus}
-        onRestored={() => {
-          void stateRef.current.reloadFrame(true);
-          onBackupChanged?.();
-        }}
-      />
+      lazyDialog(
+        <BackupDialog
+          subject={state.subject}
+          onClose={() => setDialog(null)}
+          onNotify={(message, tone) => stateRef.current.showToast(message, tone)}
+          onStatusChange={onBackupStatus}
+          onRestored={() => {
+            void stateRef.current.reloadFrame(true);
+            onBackupChanged?.();
+          }}
+        />,
+      )
     ) : null}
 
     {dialog?.type === 'command' ? (
