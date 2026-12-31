@@ -38,7 +38,7 @@ AI 助手是可选的、任务型、**只生成草稿**的视觉标注助手。�
 | 变量 | 作用 |
 | --- | --- |
 | `LUMBARLABEL_AGENT_ENABLED` | 覆盖启用状态（`1/0`） |
-| `LUMBARLABEL_AGENT_BASE_URL` | OpenAI 兼容 Base URL（如 `https://api.openai.com/v1` 或本地 `http://127.0.0.1:11434/v1`） |
+| `LUMBARLABEL_AGENT_BASE_URL` | OpenAI 兼容 Base URL（如 `https://api.openai.com/v1`、`https://opencode.ai/inference/go/openai/v1` 或本地 `http://127.0.0.1:11434/v1`） |
 | `LUMBARLABEL_AGENT_MODEL` | 支持图像输入的模型名 |
 | `LUMBARLABEL_AGENT_API_KEY` | API Key；设置后界面显示由环境变量提供，日志/接口不回显 |
 | `LUMBARLABEL_AGENT_MAX_STEPS` | 最大模型轮次（2–40，默认 24） |
@@ -47,7 +47,7 @@ AI 助手是可选的、任务型、**只生成草稿**的视觉标注助手。�
 
 界面保存的配置写入 `<配置目录>/agent.json`（尽量 `0600`）；API Key 不通过任何接口返回，只显示 `has_api_key` / `key_source`。生产环境更建议用环境变量提供 Key；后续可接入系统凭据存储。
 
-当前只实现 OpenAI 兼容 Chat Completions（tool calling + `image_url` data URL），支持 OpenAI 兼容网关、Ollama/vLLM/LM Studio 等本地服务；Anthropic 等协议暂未适配。
+当前只实现 OpenAI 兼容 Chat Completions（tool calling + `image_url` data URL），支持 OpenAI 兼容网关、Ollama/vLLM/LM Studio 等本地服务；Anthropic/Responses API 等协议暂未适配。设置中的“OpenCode Go”预设使用 `https://opencode.ai/inference/go/openai/v1`，后端会在请求中自动附带 `x-opencode-session` 路由头；请选择 OpenCode Go 中标记为 OpenAI Completions 且支持图片输入的模型（如 `deepseek-v4.1-flash`、`glm-5.4`、`kimi-k3`），不要选 Anthropic/Responses 类模型。内置“测试图像与工具”可验证视觉与工具调用能力。
 
 ## HTTP API（loopback + 现有 token 鉴权）
 

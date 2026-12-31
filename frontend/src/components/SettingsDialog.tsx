@@ -63,6 +63,11 @@ const PROVIDER_PRESETS = {
     baseUrl: 'http://127.0.0.1:11434/v1',
     model: 'qwen2.5vl',
   },
+  opencodeGo: {
+    label: 'OpenCode Go',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    model: 'deepseek-v4.1-flash',
+  },
 } as const;
 
 type ProviderPreset = 'custom' | keyof typeof PROVIDER_PRESETS;

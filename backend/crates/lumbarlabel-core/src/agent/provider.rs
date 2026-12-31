@@ -68,6 +68,16 @@ pub fn models_url(base_url: &str) -> String {
     format!("{base}/models")
 }
 
+/// OpenCode Go serves an OpenAI-compatible endpoint but requires the
+/// per-conversation `x-opencode-session` routing header on API calls.
+pub fn is_opencode_base(base_url: &str) -> bool {
+    Url::parse(base_url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+        .map(|host| host == "opencode.ai" || host.ends_with(".opencode.ai"))
+        .unwrap_or(false)
+}
+
 /// Safe address representation for connection errors: host:port only, never
 /// URL userinfo, path or query.
 fn display_address(url: &str) -> String {
@@ -299,6 +309,7 @@ async fn http_json(
     timeout: f64,
     method: Option<&str>,
     cancel: Option<&CancellationToken>,
+    session_id: Option<&str>,
 ) -> Result<Value, ProviderError> {
     if cancelled_any(cancel, None) {
         return Err(ProviderError::new("已取消"));
@@ -310,13 +321,22 @@ async fn http_json(
         .timeout(Duration::from_secs_f64(timeout_f))
         .build()
         .map_err(|_| ProviderError::new("无法初始化模型服务连接"))?;
+    let mut headers = auth_headers(api_key);
+    if let Some(session_id) = session_id.filter(|value| !value.is_empty()) {
+        if let Ok(value) = reqwest::header::HeaderValue::from_str(session_id) {
+            headers.insert(
+                reqwest::header::HeaderName::from_static("x-opencode-session"),
+                value,
+            );
+        }
+    }
     let mut request = client
         .request(
             reqwest::Method::from_bytes(method_name.as_bytes())
                 .map_err(|_| ProviderError::new("模型服务请求方法无效"))?,
             url,
         )
-        .headers(auth_headers(api_key));
+        .headers(headers);
     if let Some(payload) = payload {
         let body = serde_json::to_vec(payload)
             .map_err(|_| ProviderError::new("无法序列化模型请求"))?;
@@ -521,6 +541,7 @@ pub struct OpenAICompatibleProvider {
     pub config: AgentConfig,
     cancel: Option<CancellationToken>,
     retry_delay_scale: f64,
+    opencode_session_id: Option<String>,
 }
 
 impl fmt::Debug for OpenAICompatibleProvider {
@@ -535,19 +556,31 @@ impl fmt::Debug for OpenAICompatibleProvider {
 }
 
 impl OpenAICompatibleProvider {
+    fn session_id_for(base_url: &str) -> Option<String> {
+        if is_opencode_base(base_url) {
+            Some(uuid::Uuid::new_v4().to_string())
+        } else {
+            None
+        }
+    }
+
     pub fn new(config: AgentConfig) -> Self {
+        let opencode_session_id = Self::session_id_for(&config.base_url);
         Self {
             config,
             cancel: None,
             retry_delay_scale: 1.0,
+            opencode_session_id,
         }
     }
 
     pub fn with_cancel(config: AgentConfig, cancel: CancellationToken) -> Self {
+        let opencode_session_id = Self::session_id_for(&config.base_url);
         Self {
             config,
             cancel: Some(cancel),
             retry_delay_scale: 1.0,
+            opencode_session_id,
         }
     }
 
@@ -629,6 +662,7 @@ impl OpenAICompatibleProvider {
                 timeout,
                 None,
                 effective_cancel,
+                self.opencode_session_id.as_deref(),
             )
             .await;
             match result {
@@ -913,7 +947,22 @@ pub async fn test_provider_connection(
         .and_then(|value| trim_nonempty_str(Some(value)))
         .unwrap_or_else(|| config.model.clone());
     let url = models_url(&base_url);
-    let data = match http_json(&url, None, &api_key, 15.0, Some("GET"), None).await {
+    let session_id = if is_opencode_base(&base_url) {
+        Some(uuid::Uuid::new_v4().to_string())
+    } else {
+        None
+    };
+    let data = match http_json(
+        &url,
+        None,
+        &api_key,
+        15.0,
+        Some("GET"),
+        None,
+        session_id.as_deref(),
+    )
+    .await
+    {
         Ok(value) => value,
         Err(exc) => {
             let raw_key_str = raw_key.as_deref().unwrap_or("");
@@ -1602,4 +1651,64 @@ mod tests {
         server.await.unwrap();
         assert_eq!(message["content"], "done");
     }
+    #[test]
+    fn opencode_base_detection_requires_opencode_host() {
+        assert!(is_opencode_base("https://opencode.ai/inference/go/openai/v1"));
+        assert!(is_opencode_base("https://opencode.ai/inference/go/openai/v1/chat/completions"));
+        assert!(!is_opencode_base("https://api.openai.com/v1"));
+        assert!(!is_opencode_base("https://example.com/opencode.ai/v1"));
+        assert!(!is_opencode_base("not-a-url"));
+    }
+
+    #[tokio::test]
+    async fn opencode_session_header_is_sent_when_configured() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured_clone = captured.clone();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let request = read_request(&mut stream).await.unwrap();
+                captured_clone.lock().unwrap().push(request);
+                respond(&mut stream, 200, "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}").await;
+            }
+        });
+        let base = format!("http://{addr}/v1");
+        let payload = json!({"model": "mock-model", "messages": []});
+        // Without an OpenCode session the helper sends no routing header.
+        let first = http_json(
+            &format!("{base}/chat/completions"),
+            Some(&payload),
+            "sk-test-secret",
+            5.0,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(first.get("choices").is_some());
+        // With one it is attached, and the same value can be reused by the
+        // provider for consecutive turns of a conversation.
+        let second = http_json(
+            &format!("{base}/chat/completions"),
+            Some(&payload),
+            "sk-test-secret",
+            5.0,
+            None,
+            None,
+            Some("session-abc"),
+        )
+        .await
+        .unwrap();
+        assert!(second.get("choices").is_some());
+        server.await.unwrap();
+        let requests = captured.lock().unwrap();
+        assert!(!requests[0].headers.contains("x-opencode-session"));
+        assert!(requests[1]
+            .headers
+            .contains("x-opencode-session: session-abc"));
+    }
+
 }
