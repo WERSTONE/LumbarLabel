@@ -1600,3 +1600,286 @@
   line-height: 13px;
   letter-spacing: 0.02em;
 }
+
+/* ------------------------------------------------------------------ */
+/* Metrics row, readable timeline titles, thumbnails and loading states */
+/* ------------------------------------------------------------------ */
+.agent-metrics {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--faint);
+  font-size: 10px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  flex-wrap: wrap;
+}
+
+.agent-metrics svg {
+  flex: none;
+}
+
+.agent-metrics-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Main step title gets priority; tool name moves to the compact meta row. */
+.agent-process .agent-step-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.agent-process-title-row {
+  gap: 4px;
+}
+
+.agent-process .agent-step-meta-row {
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.agent-process .agent-step-detail {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.agent-step-meta-row .agent-process-tool {
+  flex: 0 1 auto;
+  max-width: 72px;
+}
+
+.agent-step-timing {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+  font-size: 9.5px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Errors keep full two-line wrapping; plain tool/guardrail failures stay red. */
+.agent-process .agent-process-step.is-error .agent-step-meta-row {
+  align-items: flex-start;
+}
+
+.agent-process .agent-process-step.is-error .agent-step-detail {
+  display: -webkit-box;
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+/* Timeline thumbnail: skeleton/placeholder until the image loads. */
+.agent-process-thumb-slot {
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 5px;
+  border: 1px solid var(--border-soft);
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.agent-process-thumb-slot > .agent-process-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: #0b0c0d;
+  object-fit: contain;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.agent-process-thumb-slot.is-loaded > .agent-process-thumb,
+.agent-process-thumb.is-loaded {
+  opacity: 1;
+}
+
+.agent-process-thumb-skeleton {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  color: var(--faint);
+  background: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0.035) 20%,
+    rgba(255, 255, 255, 0.085) 45%,
+    rgba(255, 255, 255, 0.035) 70%
+  );
+  background-size: 200% 100%;
+  animation: agent-thumb-shimmer 1.25s ease-in-out infinite;
+}
+
+.agent-process-thumb.is-fallback {
+  width: 46px;
+  height: 32px;
+  flex: none;
+}
+
+@keyframes agent-thumb-shimmer {
+  0% {
+    background-position: 160% 0;
+  }
+  100% {
+    background-position: -60% 0;
+  }
+}
+
+/* Main agent preview gets a lightweight skeleton instead of a black flash. */
+.agent-preview {
+  position: relative;
+  min-height: 0;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.agent-preview.is-loading {
+  min-height: clamp(96px, 20vh, 160px);
+}
+
+.agent-preview-skeleton {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 11px;
+  background: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0.025) 20%,
+    rgba(255, 255, 255, 0.07) 45%,
+    rgba(255, 255, 255, 0.025) 70%
+  );
+  background-size: 200% 100%;
+  animation: agent-thumb-shimmer 1.35s ease-in-out infinite;
+}
+
+.agent-preview img {
+  position: relative;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.agent-preview.is-loaded img {
+  opacity: 1;
+}
+
+@media (max-width: 1100px) {
+  .agent-step-meta-row .agent-process-tool {
+    display: none;
+  }
+}
+
+@media (max-height: 700px) {
+  .agent-panel .agent-process-list {
+    max-height: clamp(168px, 34vh, 224px);
+    padding: 3px 4px 4px;
+    gap: 1px;
+  }
+
+  .agent-process-step-btn {
+    gap: 5px;
+    padding: 3px 5px 3px 3px;
+  }
+
+  .agent-process-step .agent-step-icon {
+    width: 18px;
+    height: 18px;
+  }
+
+  .agent-process-thumb-slot,
+  .agent-process-thumb.is-fallback {
+    width: 40px;
+    height: 28px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-process-thumb-skeleton,
+  .agent-preview-skeleton {
+    animation: none;
+  }
+
+  .agent-process-thumb-slot > .agent-process-thumb,
+  .agent-preview img {
+    transition: none;
+  }
+}
+
+/* Agent message lightweight markdown rendering */
+.agent-message .agent-md,
+.agent-model-note .agent-md {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.agent-md-line {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-md-bullet {
+  flex: none;
+  min-width: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-md-text {
+  min-width: 0;
+}
+
+.agent-md-spacer {
+  height: 5px;
+}
+
+.agent-md-code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #d4ebff;
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.agent-model-note {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.agent-model-note-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+}

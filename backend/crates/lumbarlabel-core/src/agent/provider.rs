@@ -23,6 +23,12 @@ use super::tools::tool;
 use crate::json_util::{py_int, py_str, py_truthy};
 
 const RETRY_STATUSES: [u16; 5] = [429, 500, 502, 503, 504];
+/// Independent TCP/TLS connect timeout so a stalled connection attempt cannot
+/// block for the full request timeout.
+const CONNECT_TIMEOUT_SECONDS: f64 = 10.0;
+/// Short backoff before retrying a connect/request timeout (scaled by
+/// `retry_delay_scale` in tests).
+const TIMEOUT_RETRY_DELAY_SECONDS: f64 = 0.5;
 
 /// Boxed future returned by the object-safe provider trait.
 pub type ChatFuture<'a> = Pin<
@@ -158,6 +164,17 @@ fn find_io_error<'a>(
     None
 }
 
+fn is_timeout_error(error: &reqwest::Error) -> bool {
+    let lower = error.to_string().to_ascii_lowercase();
+    let io = find_io_error(error);
+    let raw_code = io.and_then(|err| err.raw_os_error());
+    let kind = io.map(|err| err.kind());
+    error.is_timeout()
+        || matches!(kind, Some(std::io::ErrorKind::TimedOut))
+        || matches!(raw_code, Some(10060) | Some(110))
+        || lower.contains("timed out")
+}
+
 fn connection_error_message(url: &str, error: &reqwest::Error, api_key: &str) -> String {
     let address = display_address(url);
     let lower = error.to_string().to_ascii_lowercase();
@@ -166,10 +183,7 @@ fn connection_error_message(url: &str, error: &reqwest::Error, api_key: &str) ->
     let kind = io.map(|err| err.kind());
     let is_refused = matches!(kind, Some(std::io::ErrorKind::ConnectionRefused))
         || matches!(raw_code, Some(10061) | Some(111));
-    let is_timeout = error.is_timeout()
-        || matches!(kind, Some(std::io::ErrorKind::TimedOut))
-        || matches!(raw_code, Some(10060) | Some(110))
-        || lower.contains("timed out");
+    let is_timeout = is_timeout_error(error);
     let looks_dns = lower.contains("dns error")
         || lower.contains("failed to lookup")
         || lower.contains("name or service not known")
@@ -185,6 +199,19 @@ fn connection_error_message(url: &str, error: &reqwest::Error, api_key: &str) ->
         generic_connect_message(&address)
     };
     redact_secrets(&message, &[api_key])
+}
+
+fn connection_provider_error(
+    url: &str,
+    error: &reqwest::Error,
+    api_key: &str,
+) -> ProviderError {
+    let message = connection_error_message(url, error, api_key);
+    if is_timeout_error(error) {
+        ProviderError::timeout(message)
+    } else {
+        ProviderError::new(message)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -216,13 +243,20 @@ async fn wait_cancelled_any(
     }
 }
 
-async fn sleep_or_cancel(seconds: f64, cancel: Option<&CancellationToken>) -> bool {
+async fn wait_retry_delay(
+    seconds: f64,
+    first: Option<&CancellationToken>,
+    second: Option<&CancellationToken>,
+) -> bool {
+    if cancelled_any(first, second) {
+        return true;
+    }
     if seconds <= 0.0 {
-        return cancelled_any(cancel, None);
+        return false;
     }
     tokio::select! {
         _ = tokio::time::sleep(Duration::from_secs_f64(seconds)) => false,
-        _ = wait_cancelled_any(cancel, None) => true,
+        _ = wait_cancelled_any(first, second) => true,
     }
 }
 
@@ -318,6 +352,7 @@ async fn http_json(
     let method_name = method.unwrap_or(if payload.is_some() { "POST" } else { "GET" });
     let client = reqwest::Client::builder()
         .redirect(Policy::limited(5))
+        .connect_timeout(Duration::from_secs_f64(CONNECT_TIMEOUT_SECONDS))
         .timeout(Duration::from_secs_f64(timeout_f))
         .build()
         .map_err(|_| ProviderError::new("无法初始化模型服务连接"))?;
@@ -354,9 +389,7 @@ async fn http_json(
                     if cancelled_any(cancel, None) {
                         return Err(ProviderError::new("已取消"));
                     }
-                    return Err(ProviderError::new(connection_error_message(
-                        url, &error, api_key,
-                    )));
+                    return Err(connection_provider_error(url, &error, api_key));
                 }
             }
         }
@@ -379,9 +412,7 @@ async fn http_json(
                         if cancelled_any(cancel, None) {
                             return Err(ProviderError::new("已取消"));
                         }
-                        return Err(ProviderError::new(connection_error_message(
-                            url, &error, api_key,
-                        )));
+                        return Err(connection_provider_error(url, &error, api_key));
                     }
                 }
             };
@@ -414,9 +445,7 @@ async fn http_json(
                     if cancelled_any(cancel, None) {
                         return Err(ProviderError::new("已取消"));
                     }
-                    return Err(ProviderError::new(connection_error_message(
-                        url, &error, api_key,
-                    )));
+                    return Err(connection_provider_error(url, &error, api_key));
                 }
             }
         }
@@ -533,6 +562,29 @@ fn usage_int(usage: &Map<String, Value>, key: &str) -> i64 {
     }
 }
 
+fn value_char_count(value: &Value) -> usize {
+    match value {
+        Value::Null => 0,
+        Value::String(text) => text.chars().count(),
+        Value::Array(items) => items.iter().map(value_char_count).sum(),
+        other if py_truthy(other) => py_str(other).chars().count(),
+        _ => 0,
+    }
+}
+
+/// Character count of provider reasoning fields, without retaining the text.
+fn reasoning_chars_from_message(message: &Map<String, Value>) -> usize {
+    for key in ["reasoning_content", "reasoning"] {
+        if let Some(value) = message.get(key) {
+            let count = value_char_count(value);
+            if count > 0 {
+                return count;
+            }
+        }
+    }
+    0
+}
+
 // ---------------------------------------------------------------------------
 // Provider implementation
 // ---------------------------------------------------------------------------
@@ -619,9 +671,9 @@ impl OpenAICompatibleProvider {
             "tool_choice": "auto",
         });
         let url = chat_url(&self.config.base_url);
-        let mut response: Option<Value> = None;
-        let mut last_error: Option<ProviderError> = None;
-        for attempt in 0..3 {
+        let mut status_retries = 0u32;
+        let mut timeout_retries = 0u32;
+        let response = loop {
             if cancelled_any(cancel_first, cancel_second) {
                 return Err(ProviderError::new("已取消"));
             }
@@ -666,54 +718,38 @@ impl OpenAICompatibleProvider {
             )
             .await;
             match result {
-                Ok(value) => {
-                    response = Some(value);
-                    break;
-                }
+                Ok(value) => break value,
                 Err(exc) => {
                     if cancelled_any(cancel_first, cancel_second) {
                         return Err(ProviderError::new("已取消"));
                     }
-                    last_error = Some(exc.clone());
-                    let retryable = attempt < 2
-                        && exc
-                            .status
-                            .map(|status| RETRY_STATUSES.contains(&status))
-                            .unwrap_or(false);
-                    if retryable {
-                        let delay = 2.0 * ((attempt + 1) as f64) * self.retry_delay_scale;
-                        if self.retry_delay_scale > 0.0 {
-                            // Wait cancellably on either token.
-                            let wait_seconds = delay.max(0.0);
-                            let cancelled = match (cancel_first, cancel_second) {
-                                (Some(a), Some(b)) => {
-                                    tokio::select! {
-                                        _ = tokio::time::sleep(Duration::from_secs_f64(wait_seconds)) => false,
-                                        _ = wait_cancelled_any(Some(a), Some(b)) => true,
-                                    }
-                                }
-                                (Some(a), None) => {
-                                    tokio::select! {
-                                        _ = tokio::time::sleep(Duration::from_secs_f64(wait_seconds)) => false,
-                                        _ = a.cancelled() => true,
-                                    }
-                                }
-                                (None, Some(b)) => {
-                                    tokio::select! {
-                                        _ = tokio::time::sleep(Duration::from_secs_f64(wait_seconds)) => false,
-                                        _ = b.cancelled() => true,
-                                    }
-                                }
-                                (None, None) => {
-                                    tokio::time::sleep(Duration::from_secs_f64(wait_seconds)).await;
-                                    false
-                                }
-                            };
-                            if cancelled {
-                                return Err(ProviderError::new("已取消"));
-                            }
-                        } else if cancelled_any(cancel_first, cancel_second)
-                            || sleep_or_cancel(0.0, request_cancel).await
+                    // Keep the existing 429/5xx retry policy (up to two
+                    // retries), and add at most one short retry for
+                    // connect/request timeouts. Deterministic failures
+                    // (401/403/404/400, refused connection, DNS, invalid
+                    // payloads) are never retried.
+                    let retryable_status = exc
+                        .status
+                        .map(|status| RETRY_STATUSES.contains(&status))
+                        .unwrap_or(false);
+                    let do_status_retry = retryable_status && status_retries < 2;
+                    let do_timeout_retry = exc.timed_out && timeout_retries < 1;
+                    if do_status_retry || do_timeout_retry {
+                        let delay = if do_status_retry {
+                            status_retries += 1;
+                            2.0
+                                * (status_retries as f64)
+                                * self.retry_delay_scale
+                        } else {
+                            timeout_retries += 1;
+                            TIMEOUT_RETRY_DELAY_SECONDS * self.retry_delay_scale
+                        };
+                        if wait_retry_delay(
+                            delay.max(0.0),
+                            cancel_first,
+                            cancel_second,
+                        )
+                        .await
                         {
                             return Err(ProviderError::new("已取消"));
                         }
@@ -722,9 +758,6 @@ impl OpenAICompatibleProvider {
                     return Err(exc);
                 }
             }
-        }
-        let Some(response) = response else {
-            return Err(last_error.unwrap_or_else(|| ProviderError::new("模型服务未返回响应")));
         };
         let choices = response
             .get("choices")
@@ -736,6 +769,11 @@ impl OpenAICompatibleProvider {
             .and_then(|inner| inner.get("message"))
             .and_then(Value::as_object)
             .ok_or_else(|| ProviderError::new("模型服务返回了无效消息"))?;
+        let finish_reason = choice
+            .and_then(|inner| inner.get("finish_reason"))
+            .filter(|value| py_truthy(value))
+            .cloned();
+        let reasoning_chars = reasoning_chars_from_message(message);
         let empty_usage = Map::new();
         let raw_usage = response
             .get("usage")
@@ -746,7 +784,19 @@ impl OpenAICompatibleProvider {
             "completion_tokens": usage_int(raw_usage, "completion_tokens"),
             "total_tokens": usage_int(raw_usage, "total_tokens"),
         });
-        Ok((normalize_message(&Value::Object(message.clone())), usage))
+        let mut normalized = normalize_message(&Value::Object(message.clone()));
+        if finish_reason.is_some() || reasoning_chars > 0 {
+            if let Some(map) = normalized.as_object_mut() {
+                map.insert(
+                    "_meta".to_string(),
+                    json!({
+                        "finish_reason": finish_reason.unwrap_or(Value::Null),
+                        "reasoning_chars": reasoning_chars,
+                    }),
+                );
+            }
+        }
+        Ok((normalized, usage))
     }
 }
 
@@ -1447,6 +1497,161 @@ mod tests {
         server.abort();
         assert_eq!(error.message, "已取消");
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn request_timeout_retries_once_then_succeeds() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let attempts_clone = attempts.clone();
+        let server = tokio::spawn(async move {
+            let (mut first, _) = listener.accept().await.unwrap();
+            let _ = read_request(&mut first).await;
+            let hold = tokio::spawn(async move {
+                let _stream = first;
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            });
+            attempts_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let (mut second, _) = listener.accept().await.unwrap();
+            let _ = read_request(&mut second).await.unwrap();
+            attempts_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            respond(
+                &mut second,
+                200,
+                "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"total_tokens\":3}}",
+            )
+            .await;
+            hold.abort();
+        });
+        let provider = OpenAICompatibleProvider::new(test_config(&format!(
+            "http://{addr}/v1"
+        )))
+        .with_retry_delay_scale(0.001);
+        let (message, usage) = provider.chat(&[], &[], 0.2).await.unwrap();
+        server.await.unwrap();
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(message["content"], "ok");
+        assert_eq!(usage["total_tokens"], 3);
+    }
+
+    #[tokio::test]
+    async fn request_timeout_fails_after_single_retry() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let attempts_clone = attempts.clone();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let _ = read_request(&mut stream).await;
+                attempts_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let _stream = stream;
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                });
+            }
+        });
+        let config = AgentConfig {
+            api_key: "sk-timeout-secret".to_string(),
+            ..test_config(&format!("http://{addr}/v1?token=sk-timeout-secret"))
+        };
+        let provider = OpenAICompatibleProvider::new(config).with_retry_delay_scale(0.001);
+        let error = provider.chat(&[], &[], 0.15).await.unwrap_err();
+        server.await.unwrap();
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert!(error.timed_out, "{}", error.message);
+        assert!(error.message.starts_with("无法连接模型服务"), "{}", error.message);
+        assert!(error.message.contains("超时"), "{}", error.message);
+        assert!(!error.message.contains("sk-timeout-secret"));
+        assert!(!error.message.contains("Bearer sk"));
+        assert!(!error.message.contains("token="));
+    }
+
+    #[tokio::test]
+    async fn auth_error_is_not_retried() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let attempts_clone = attempts.clone();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = read_request(&mut stream).await.unwrap();
+            attempts_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            respond(&mut stream, 401, "{\"error\":{\"message\":\"bad key\"}}").await;
+            drop(listener);
+        });
+        let provider = OpenAICompatibleProvider::new(test_config(&format!(
+            "http://{addr}/v1"
+        )))
+        .with_retry_delay_scale(0.001);
+        let error = provider.chat(&[], &[], 2.0).await.unwrap_err();
+        server.await.unwrap();
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(error.status, Some(401));
+        assert!(error.message.contains("模型服务认证失败"));
+        assert!(!error.timed_out);
+    }
+
+    #[tokio::test]
+    async fn cancellation_interrupts_timeout_retry_backoff_immediately() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let attempts_clone = attempts.clone();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = read_request(&mut stream).await;
+            attempts_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            tokio::spawn(async move {
+                let _stream = stream;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            });
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let cancel = CancellationToken::new();
+        let provider = OpenAICompatibleProvider::with_cancel(
+            test_config(&format!("http://{addr}/v1")),
+            cancel.clone(),
+        )
+        .with_retry_delay_scale(20.0);
+        let waiter = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            waiter.cancel();
+        });
+        let started = std::time::Instant::now();
+        let error = provider.chat(&[], &[], 0.15).await.unwrap_err();
+        server.abort();
+        assert_eq!(error.message, "已取消");
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn chat_attaches_internal_meta_without_reasoning_text() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = read_request(&mut stream).await.unwrap();
+            respond(
+                &mut stream,
+                200,
+                "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"hello\",\"reasoning_content\":\"reasoning text\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1,\"total_tokens\":3}}",
+            )
+            .await;
+        });
+        let provider = OpenAICompatibleProvider::new(test_config(&format!(
+            "http://{addr}/v1"
+        )));
+        let (message, _usage) = provider.chat(&[], &[], 5.0).await.unwrap();
+        server.await.unwrap();
+        assert_eq!(message["content"], "hello");
+        assert!(message.get("reasoning_content").is_none());
+        assert_eq!(message["_meta"]["finish_reason"], "stop");
+        assert_eq!(message["_meta"]["reasoning_chars"], 14);
+        assert!(!message.to_string().contains("reasoning text"));
     }
 
     #[tokio::test]

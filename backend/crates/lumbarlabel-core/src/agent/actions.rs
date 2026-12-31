@@ -149,6 +149,24 @@ fn action_name(tool: &str) -> &'static str {
     }
 }
 
+/// Attach optional runtime timing fields to an action payload while keeping
+/// all existing `round` / preview / tool fields untouched.
+pub fn attach_action_timing(
+    mut data: Value,
+    model_ms: Option<u64>,
+    tool_ms: Option<u64>,
+) -> Value {
+    if let Some(map) = data.as_object_mut() {
+        if let Some(model_ms) = model_ms {
+            map.insert("model_ms".to_string(), json!(model_ms));
+        }
+        if let Some(tool_ms) = tool_ms {
+            map.insert("tool_ms".to_string(), json!(tool_ms));
+        }
+    }
+    data
+}
+
 /// Build the structured `data` payload for an agent tool event.
 pub fn build_action_data(
     tool: &str,

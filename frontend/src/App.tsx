@@ -21,6 +21,7 @@ import {
   type ReviewQueueItem,
   type Vertebra,
 } from './api/types';
+import { AgentLiveBar } from './components/AgentLiveBar';
 import { AppDialogs } from './components/AppDialogs';
 import { Canvas, type CanvasHandle } from './components/Canvas';
 import { DataRootOnboarding } from './components/DataRootOnboarding';
@@ -1181,86 +1182,37 @@ export default function App() {
             onDraftPickArcVertex={state.pickDraftArcVertex}
           />
           {liveAgentJob ? (
-            <div
-              className="agent-live-bar"
-              role="status"
-              aria-live="polite"
-              aria-label={`AI 状态：${liveAgentStatusLabel}`}
-            >
-              <span
-                className={`agent-live-status${
-                  liveAgentPausedConfirmed ? ' is-paused' : ''
-                }${liveAgentPausePending ? ' is-pausing' : ''}`}
-              >
-                <span className="agent-live-dot" aria-hidden="true" />
-                <span className="agent-live-label">
-                  {liveAgentStatusLabel}
-                </span>
-              </span>
-              {liveAgentFrame ? (
-                <span className="agent-live-frame" title={liveAgentFrame}>
-                  {liveAgentFrame}
-                </span>
-              ) : null}
-              <span className="agent-live-summary" title={liveAgentSummary}>
-                {liveAgentSummary}
-              </span>
-              <span className="agent-live-actions">
-                {liveAgentFrame &&
-                (liveAgentFrame !== state.frame ||
-                  (liveAgentSeries != null && liveAgentSeries !== state.series)) ? (
-                  <button
-                    type="button"
-                    className="btn btn-xs"
-                    onClick={() =>
-                      handleAgentViewFrame(
-                        liveAgentJob,
-                        liveAgentFrame,
-                        liveAgentSeries ?? liveAgentJob.series,
-                      )
-                    }
-                  >
-                    查看
-                  </button>
-                ) : null}
-                {liveAgentPausedConfirmed ? (
-                  <button
-                    type="button"
-                    className="btn btn-xs agent-live-pause-btn"
-                    onClick={handleLiveResume}
-                    disabled={agentResumeBusy}
-                    title="继续 AI 任务"
-                  >
-                    继续
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-xs agent-live-pause-btn"
-                    onClick={handleLivePause}
-                    disabled={
-                      liveAgentJob.cancel_requested ||
-                      liveAgentPausePending ||
-                      agentPauseBusy
-                    }
-                    title={
-                      liveAgentPausePending
-                        ? '正在等待当前步骤结束并暂停'
-                        : '暂停 AI 任务'
-                    }
-                  >
-                    {liveAgentPausePending ? '暂停中…' : '暂停'}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  onClick={() => void handleAgentTakeover()}
-                >
-                  接管
-                </button>
-              </span>
-            </div>
+            <AgentLiveBar
+              statusLabel={liveAgentStatusLabel}
+              paused={liveAgentPausedConfirmed}
+              pausing={liveAgentPausePending}
+              frame={liveAgentFrame}
+              summary={liveAgentSummary}
+              canViewFrame={Boolean(
+                liveAgentFrame &&
+                  (liveAgentFrame !== state.frame ||
+                    (liveAgentSeries != null && liveAgentSeries !== state.series)),
+              )}
+              onViewFrame={() => {
+                if (!liveAgentFrame) return;
+                handleAgentViewFrame(
+                  liveAgentJob,
+                  liveAgentFrame,
+                  liveAgentSeries ?? liveAgentJob.series,
+                );
+              }}
+              onPause={handleLivePause}
+              onResume={handleLiveResume}
+              pauseDisabled={
+                liveAgentPausedConfirmed
+                  ? agentResumeBusy
+                  : liveAgentJob.cancel_requested ||
+                    liveAgentPausePending ||
+                    agentPauseBusy
+              }
+              pausePending={liveAgentPausePending}
+              onTakeover={() => void handleAgentTakeover()}
+            />
           ) : null}
         </main>
 

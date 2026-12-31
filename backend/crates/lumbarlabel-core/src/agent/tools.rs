@@ -182,7 +182,7 @@ fn build_tool_defs() -> Vec<(&'static str, Value)> {
         "render_frame",
         tool(
             "render_frame",
-            "Render enhanced whole frame with optional grid and candidate overlays. Returns image + metadata.",
+            "Render enhanced whole frame with optional grid and candidate overlays. Whole-frame overview only: call once (prefer with grid/candidates); repeating the same or bare no-arg render yields no new information and is rejected by the runtime. After the overview use render_vertebra for local checks. Returns image + metadata.",
             Some(json!({
                 "candidates": {
                     "type": "array",
@@ -209,7 +209,7 @@ fn build_tool_defs() -> Vec<(&'static str, Value)> {
         "render_vertebra",
         tool(
             "render_vertebra",
-            "Render single-vertebra visual workbench (template + zoomed crop + candidate contour/grid). Returns image + metadata.",
+            "Render single-vertebra visual workbench (template + zoomed crop + candidate contour/grid); preferred tool for local inspection of a rough/fitted candidate. Do not use render_frame repeatedly instead. Returns image + metadata.",
             Some(json!({
                 "vertebra": vertebra_prop(),
                 "candidate": {"type": "object", "properties": candidate_props()},
@@ -276,7 +276,7 @@ fn build_tool_defs() -> Vec<(&'static str, Value)> {
         "adjust_candidate",
         tool(
             "adjust_candidate",
-            "Relatively adjust a standard candidate: cx+=dx, cy+=dy, lam*=scale_factor, phi_deg+=rotate_deg. No write.",
+            "Relatively adjust a standard candidate to simulate fine drag/scale/rotate: cx+=dx, cy+=dy, lam*=scale_factor, phi_deg+=rotate_deg. No write. For small manual corrections after fit_template; do not use it as a substitute for fit_template's large search corrections.",
             Some(json!({
                 "candidate": {"type": "object", "properties": candidate_props()},
                 "dx": {"type": "number"},
@@ -291,7 +291,7 @@ fn build_tool_defs() -> Vec<(&'static str, Value)> {
         "fit_template",
         tool(
             "fit_template",
-            "Refine a rough candidate by aligning the template contour/endplate to image edges (read-only). Provide vertebra plus candidate (cx/cy/lam/phi_deg or bbox/quad/endplate_points) or explicit cx/cy/lam/phi_deg. Returns best fitted candidate, score, improvement and top alternatives; inspect with render_vertebra before saving. Prefer this over guessing precise cx/cy/lam/phi_deg by eye.",
+            "Refine a rough candidate by aligning the template contour/endplate to image edges (read-only). Place a rough candidate first (track_from_previous/propose_chain or estimate), then fit; provide vertebra plus candidate (cx/cy/lam/phi_deg or bbox/quad/endplate_points) or explicit cx/cy/lam/phi_deg. Returns best fitted candidate, score, improvement and top alternatives; check score/alternatives and conflicts, inspect locally with render_vertebra before saving. Prefer this over guessing precise cx/cy/lam/phi_deg by eye.",
             Some(json!({
                 "vertebra": vertebra_prop(),
                 "candidate": {"type": "object", "properties": candidate_props()},
@@ -354,7 +354,7 @@ fn build_tool_defs() -> Vec<(&'static str, Value)> {
         "track_from_previous",
         tool(
             "track_from_previous",
-            "Propose initial candidates for this frame by local similarity tracking from the nearest annotated neighbor frames. Read-only, never writes; unavailable in blind/repeat scope. Check trusted/low_confidence/untracked and re-render before saving.",
+            "Propose initial candidates for this frame by local similarity tracking from the nearest annotated neighbor frames. Read-only, never writes; unavailable in blind/repeat scope. Results may include trusted/low_confidence/untracked/conflict/warnings; conflict=existing_measurement_overlap (with conflict_vertebra) warns that a candidate significantly overlaps an existing measurement such as a confirmed other vertebra — do NOT save such a candidate directly; verify locally and place independently + fit, or mark_missing with a reason. Re-render/verify before saving.",
             Some(json!({
                 "vertebrae": {
                     "type": "array",
@@ -750,6 +750,48 @@ mod tests {
                 "save_drafts missing {key}"
             );
         }
+    }
+
+    #[test]
+    fn tool_descriptions_guide_local_workflow_and_conflicts() {
+        let desc = |name: &str| -> String {
+            tool_def(name).unwrap()["function"]["description"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let render_frame = desc("render_frame");
+        assert!(render_frame.contains("call once"));
+        assert!(render_frame.contains("no new information"));
+        assert!(render_frame.contains("use render_vertebra"));
+
+        let render_vertebra = desc("render_vertebra");
+        assert!(render_vertebra.contains("preferred tool for local inspection"));
+        assert!(render_vertebra.contains("Do not use render_frame repeatedly"));
+
+        let fit_template = desc("fit_template");
+        assert!(fit_template.contains("rough candidate first"));
+        assert!(fit_template.contains("score"));
+        assert!(fit_template.contains("alternatives"));
+        assert!(fit_template.contains("conflicts"));
+
+        let track = desc("track_from_previous");
+        for needle in [
+            "trusted",
+            "low_confidence",
+            "conflict",
+            "warnings",
+            "existing_measurement_overlap",
+            "conflict_vertebra",
+            "do NOT save such a candidate directly",
+            "mark_missing",
+        ] {
+            assert!(track.contains(needle), "track_from_previous missing {needle:?}");
+        }
+
+        let adjust = desc("adjust_candidate");
+        assert!(adjust.contains("drag/scale/rotate"));
+        assert!(adjust.contains("not use it as a substitute for fit_template"));
     }
 
     #[test]

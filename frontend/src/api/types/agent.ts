@@ -58,6 +58,10 @@ export interface AgentActionData {
   vertebra?: string | null;
   /** 1-based model round that produced this event (optional, backend may omit). */
   round?: number | null;
+  /** Optional per-step model latency in milliseconds. */
+  model_ms?: number;
+  /** Optional per-step tool execution latency in milliseconds. */
+  tool_ms?: number;
   before?: Partial<AgentActionCandidate> | null;
   transform?: AgentActionCandidate | null;
   candidates?: AgentActionCandidate[];
@@ -135,6 +139,16 @@ export interface AgentUsage {
   total_tokens: number;
 }
 
+export interface AgentModelRound {
+  round?: number;
+  model_ms?: number;
+  tool_ms?: number;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  [key: string]: unknown;
+}
+
 export interface AgentJobResult {
   drafts: AgentDraft[];
   missing: AgentMissing[];
@@ -145,6 +159,8 @@ export interface AgentJobResult {
   history_label: string | null;
   frames?: AgentFrameSummary[];
   model_note?: string | null;
+  /** Optional per-round latency/usage breakdown added by newer backends. */
+  model_rounds?: AgentModelRound[];
 }
 
 export interface AgentJobSnapshot {

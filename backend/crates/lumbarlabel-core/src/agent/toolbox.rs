@@ -126,6 +126,119 @@ fn arg_opt_bool(args: &Value, key: &str) -> Option<bool> {
     get_arg(args, key).map(py_truthy)
 }
 
+/// Canonical serialization of tool arguments for duplicate-call detection:
+/// object keys are recursively sorted, arrays keep their order.
+fn canonical_json(value: &Value) -> String {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let parts: Vec<String> = keys
+                .into_iter()
+                .map(|key| {
+                    let key_text = serde_json::to_string(key).unwrap_or_default();
+                    format!("{key_text}:{}", canonical_json(&map[key]))
+                })
+                .collect();
+            format!("{{{}}}", parts.join(","))
+        }
+        Value::Array(items) => {
+            let parts: Vec<String> = items.iter().map(canonical_json).collect();
+            format!("[{}]", parts.join(","))
+        }
+        other => serde_json::to_string(other).unwrap_or_default(),
+    }
+}
+
+const REPEAT_CALL_ERROR: &str = "重复调用：与上一步相同的工具和参数已执行过，不会提供新信息。请改用下一步：fit_template / render_vertebra / adjust_candidate / save_draft / mark_missing。";
+
+fn observation_limit_error(limit_label: &str) -> String {
+    format!(
+        "已达到观察上限（{limit_label}）。请不要继续观察，直接用已有信息执行 fit_template / render_vertebra / adjust_candidate，或 save_draft / mark_missing。"
+    )
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ObservationBudget {
+    render_frame: usize,
+    render_template: usize,
+    render_vertebra: usize,
+    grid_landmarks: usize,
+    fit_template: usize,
+    fit_template_per_vertebra: Option<usize>,
+    adjust_candidate: Option<usize>,
+}
+
+fn observation_budget(task: &str) -> Option<ObservationBudget> {
+    match task {
+        "annotate_vertebra" => Some(ObservationBudget {
+            render_frame: 1,
+            render_template: 1,
+            render_vertebra: 3,
+            grid_landmarks: 1,
+            fit_template: 2,
+            fit_template_per_vertebra: None,
+            adjust_candidate: Some(2),
+        }),
+        "annotate_frame" => Some(ObservationBudget {
+            render_frame: 2,
+            render_template: 1,
+            render_vertebra: 4,
+            grid_landmarks: 1,
+            fit_template: 8,
+            fit_template_per_vertebra: Some(2),
+            adjust_candidate: Some(6),
+        }),
+        "review" => Some(ObservationBudget {
+            render_frame: 1,
+            render_template: 1,
+            render_vertebra: 2,
+            grid_landmarks: 1,
+            fit_template: 0,
+            fit_template_per_vertebra: None,
+            adjust_candidate: Some(0),
+        }),
+        // Each frame of a batch tracking job gets a fresh toolbox, so these
+        // limits are naturally per frame.
+        "track_frames" => Some(ObservationBudget {
+            render_frame: 1,
+            render_template: 1,
+            render_vertebra: 2,
+            grid_landmarks: 1,
+            fit_template: 4,
+            fit_template_per_vertebra: None,
+            adjust_candidate: None,
+        }),
+        _ => None,
+    }
+}
+
+fn tool_vertebra_arg(args: &Value) -> String {
+    if let Some(value) = args.get("vertebra").filter(|value| py_truthy(value)) {
+        return py_str(value);
+    }
+    if let Some(value) = args
+        .get("candidate")
+        .and_then(|candidate| candidate.get("vertebra"))
+        .filter(|value| py_truthy(value))
+    {
+        return py_str(value);
+    }
+    String::new()
+}
+
+#[derive(Debug, Default)]
+struct ToolCallGuard {
+    last_signature: Option<String>,
+    render_frame: usize,
+    render_template: usize,
+    render_vertebra: usize,
+    grid_landmarks: usize,
+    fit_template: usize,
+    adjust_candidate: usize,
+    fit_by_vertebra: HashMap<String, usize>,
+}
+
 /// Runtime state for one job (or one frame of a batch tracking job).
 pub struct AgentToolbox {
     pub job: Arc<AgentJob>,
@@ -155,6 +268,7 @@ pub struct AgentToolbox {
     written_vertebrae: HashSet<String>,
     candidate_cache: HashMap<String, Value>,
     target_levels: Vec<String>,
+    call_guard: ToolCallGuard,
 }
 
 impl AgentToolbox {
@@ -306,6 +420,7 @@ impl AgentToolbox {
             written_vertebrae: HashSet::new(),
             candidate_cache: HashMap::new(),
             target_levels,
+            call_guard: ToolCallGuard::default(),
         })
     }
 
@@ -1005,6 +1120,9 @@ impl AgentToolbox {
         args: &Value,
     ) -> Result<(Value, Vec<Vec<u8>>), String> {
         let vertebra = arg_truthy_str(args, "vertebra", "");
+        if vertebra.is_empty() {
+            return Err("缺少椎体参数：请提供 vertebra（L1..S1）".to_string());
+        }
         if !VERTEBRAE.contains(&vertebra.as_str()) {
             return Err(format!("unknown vertebra: {vertebra}"));
         }
@@ -1422,6 +1540,116 @@ impl AgentToolbox {
         Ok((result, Vec::new()))
     }
 
+    /// Reject adjacent identical calls and enforce per-task observation
+    /// budgets. Only calls that pass the guard are dispatched and counted;
+    /// rejected calls neither execute side effects nor consume budget.
+    fn guard_tool_call(&mut self, name: &str, args: &Value) -> Result<(), String> {
+        let signature = format!("{name}:{}", canonical_json(args));
+        if self.call_guard.last_signature.as_deref() == Some(signature.as_str()) {
+            return Err(REPEAT_CALL_ERROR.to_string());
+        }
+        if let Some(budget) = observation_budget(&self.job.task) {
+            let fit_vertebra = if name == "fit_template" {
+                tool_vertebra_arg(args)
+            } else {
+                String::new()
+            };
+            match name {
+                "render_frame" => {
+                    if self.call_guard.render_frame >= budget.render_frame {
+                        return Err(observation_limit_error(&format!(
+                            "render_frame 最多 {} 次",
+                            budget.render_frame
+                        )));
+                    }
+                }
+                "render_template" => {
+                    if self.call_guard.render_template >= budget.render_template {
+                        return Err(observation_limit_error(&format!(
+                            "render_template 最多 {} 次",
+                            budget.render_template
+                        )));
+                    }
+                }
+                "render_vertebra" => {
+                    if self.call_guard.render_vertebra >= budget.render_vertebra {
+                        return Err(observation_limit_error(&format!(
+                            "render_vertebra 最多 {} 次",
+                            budget.render_vertebra
+                        )));
+                    }
+                }
+                "render_grid" | "render_landmarks" => {
+                    if self.call_guard.grid_landmarks >= budget.grid_landmarks {
+                        return Err(observation_limit_error(&format!(
+                            "render_grid 与 render_landmarks 合计最多 {} 次",
+                            budget.grid_landmarks
+                        )));
+                    }
+                }
+                "fit_template" => {
+                    if self.call_guard.fit_template >= budget.fit_template {
+                        return Err(observation_limit_error(&format!(
+                            "fit_template 最多 {} 次",
+                            budget.fit_template
+                        )));
+                    }
+                    if let Some(per) = budget.fit_template_per_vertebra {
+                        if !fit_vertebra.is_empty() {
+                            let used = *self
+                                .call_guard
+                                .fit_by_vertebra
+                                .get(&fit_vertebra)
+                                .unwrap_or(&0);
+                            if used >= per {
+                                return Err(observation_limit_error(&format!(
+                                    "fit_template 对 {fit_vertebra} 最多 {per} 次（总计最多 {} 次）",
+                                    budget.fit_template
+                                )));
+                            }
+                        }
+                    }
+                }
+                "adjust_candidate" => {
+                    if let Some(cap) = budget.adjust_candidate {
+                        if self.call_guard.adjust_candidate >= cap {
+                            return Err(observation_limit_error(&format!(
+                                "adjust_candidate 最多 {cap} 次"
+                            )));
+                        }
+                    }
+                }
+                _ => {}
+            }
+            match name {
+                "render_frame" => self.call_guard.render_frame += 1,
+                "render_template" => self.call_guard.render_template += 1,
+                "render_vertebra" => self.call_guard.render_vertebra += 1,
+                "render_grid" | "render_landmarks" => {
+                    self.call_guard.grid_landmarks += 1
+                }
+                "fit_template" => {
+                    self.call_guard.fit_template += 1;
+                    if !fit_vertebra.is_empty() {
+                        *self
+                            .call_guard
+                            .fit_by_vertebra
+                            .entry(fit_vertebra)
+                            .or_insert(0) += 1;
+                    }
+                }
+                "adjust_candidate" => {
+                    if budget.adjust_candidate.is_some() {
+                        self.call_guard.adjust_candidate += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.call_guard.last_signature = Some(signature);
+        Ok(())
+    }
+
     /// Execute one whitelisted tool call.
     pub fn execute(
         &mut self,
@@ -1434,6 +1662,7 @@ impl AgentToolbox {
         if !args.is_object() {
             return Err("tool arguments must be an object".to_string());
         }
+        self.guard_tool_call(name, args)?;
         match name {
             "get_annotation_guide" => self.tool_get_annotation_guide(args),
             "get_frame_context" => self.tool_get_frame_context(args),
@@ -1914,7 +2143,9 @@ mod tests {
         let saved = store.load_frame(&fixture.image_path, 160, 120);
         assert_eq!(saved.vertebrae["L1"].review_state, "draft");
         assert_eq!(saved.vertebrae["L1"].source, "llm");
-        // Same vertebra twice in same run refused.
+        // Same vertebra twice in same run refused (interleave a read so the
+        // adjacent-identical-call guard does not mask the duplicate-write rule).
+        toolbox.execute("get_frame_context", &json!({})).unwrap();
         let err = toolbox.execute("save_draft", &draft_args()).unwrap_err();
         assert!(err.contains("already saved or marked missing in this run"), "{err}");
 
@@ -2346,4 +2577,432 @@ mod tests {
         assert_eq!(repeat_after.pending_remaining(), ["L1"]);
     }
 
+    fn add_template(fixture: &Fixture, vertebra: &str) {
+        let mut session = Session::new(&fixture.subject_root).unwrap();
+        let mut template = Template::build(
+            vertebra,
+            &[[20.0, 20.0], [70.0, 20.0], [70.0, 80.0], [20.0, 80.0]],
+            &[0, 1],
+            "高剂量X线/R01.jpg",
+            1,
+            1.0,
+        )
+        .unwrap();
+        session.save_template(&mut template).unwrap();
+    }
+
+    fn vertebra_render_args(vertebra: &str, cx: f64) -> Value {
+        json!({
+            "vertebra": vertebra,
+            "candidate": {
+                "vertebra": vertebra,
+                "cx": cx,
+                "cy": 50.0,
+                "lam": 0.8,
+                "phi_deg": 0.0,
+                "template_version": 1
+            },
+            "show_existing": false
+        })
+    }
+
+    fn quick_fit_args(vertebra: &str, cx: f64) -> Value {
+        json!({
+            "vertebra": vertebra,
+            "cx": cx,
+            "cy": 50.0,
+            "lam": 0.8,
+            "phi_deg": 0.0,
+            "template_version": 1,
+            "search_radius": 1.0,
+            "scale_range": 0.0,
+            "angle_range_deg": 0.0,
+            "max_candidates": 1,
+            "denoise": false
+        })
+    }
+
+    fn adjust_args(dx: f64) -> Value {
+        json!({
+            "candidate": {
+                "vertebra": "L1",
+                "cx": 70.0,
+                "cy": 50.0,
+                "lam": 0.8,
+                "phi_deg": 0.0
+            },
+            "dx": dx
+        })
+    }
+
+    #[test]
+    fn adjacent_identical_tool_calls_are_rejected_without_rerunning() {
+        let fixture = make_fixture();
+        let mut toolbox = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_frame", None, None),
+            None,
+        );
+        let target = toolbox.write_target_path().unwrap();
+        let (_, images) = toolbox
+            .execute("render_frame", &json!({"title": "same"}))
+            .unwrap();
+        assert_eq!(images.len(), 1);
+        assert_eq!(toolbox.render_counter, 1);
+        let _ = toolbox.take_latest_preview();
+
+        let err = toolbox
+            .execute("render_frame", &json!({"title": "same"}))
+            .unwrap_err();
+        assert_eq!(err, REPEAT_CALL_ERROR);
+        assert!(err.contains("重复调用"));
+        assert!(err.contains("save_draft / mark_missing"));
+        assert_eq!(toolbox.render_counter, 1, "rejected call must not render");
+        assert!(toolbox.take_latest_preview().is_none());
+        assert!(!fixture
+            .data_root
+            .join("work")
+            .join("tb")
+            .join("render_2.png")
+            .exists());
+        assert!(!target.exists(), "guard must never write annotations");
+
+        // Object key order is normalized before signature comparison.
+        let first_render = vertebra_render_args("L1", 70.0);
+        toolbox
+            .execute("render_vertebra", &first_render)
+            .unwrap();
+        let mut reordered = Map::new();
+        for key in ["show_existing", "candidate", "vertebra"] {
+            if let Some(value) = first_render.get(key) {
+                reordered.insert(key.to_string(), value.clone());
+            }
+        }
+        let err = toolbox
+            .execute("render_vertebra", &Value::Object(reordered))
+            .unwrap_err();
+        assert_eq!(err, REPEAT_CALL_ERROR);
+
+        // Different parameters for the same tool are allowed.
+        let (rendered, _) = toolbox
+            .execute("render_vertebra", &vertebra_render_args("L2", 70.0))
+            .unwrap();
+        assert_eq!(rendered["vertebra"], "L2");
+
+        // Rejected duplicates do not consume budget: render_frame budget is 2
+        // for annotate_frame, first call above used 1 and duplicate used none.
+        toolbox
+            .execute("render_grid", &json!({"rows": 2, "cols": 2}))
+            .unwrap();
+        toolbox
+            .execute("render_frame", &json!({"title": "other"}))
+            .unwrap();
+        let err = toolbox
+            .execute("render_frame", &json!({"title": "third"}))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（render_frame 最多 2 次）"), "{err}");
+    }
+
+    #[test]
+    fn annotate_vertebra_observation_budgets_are_enforced() {
+        let fixture = make_fixture();
+        let mut toolbox = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_vertebra", Some("L1"), None),
+            None,
+        );
+        let target = toolbox.write_target_path().unwrap();
+
+        toolbox
+            .execute("render_frame", &json!({"title": "a"}))
+            .unwrap();
+        let before = toolbox.render_counter;
+        let err = toolbox
+            .execute("render_frame", &json!({"title": "b"}))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（render_frame 最多 1 次）"), "{err}");
+        assert!(err.contains("save_draft / mark_missing"), "{err}");
+        assert_eq!(toolbox.render_counter, before);
+
+        toolbox
+            .execute("render_template", &json!({"vertebra": "L1"}))
+            .unwrap();
+        let before = toolbox.render_counter;
+        let err = toolbox
+            .execute("render_template", &json!({"vertebra": "L2"}))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（render_template 最多 1 次）"), "{err}");
+        assert_eq!(toolbox.render_counter, before);
+
+        for cx in [70.0, 71.0, 72.0] {
+            toolbox
+                .execute("render_vertebra", &vertebra_render_args("L1", cx))
+                .unwrap();
+        }
+        let err = toolbox
+            .execute("render_vertebra", &vertebra_render_args("L1", 73.0))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（render_vertebra 最多 3 次）"), "{err}");
+
+        toolbox
+            .execute("render_grid", &json!({"rows": 2, "cols": 2}))
+            .unwrap();
+        let err = toolbox
+            .execute(
+                "render_landmarks",
+                &json!({"landmarks": [{"label": "L1", "x": 20, "y": 20}]}),
+            )
+            .unwrap_err();
+        assert!(
+            err.contains("render_grid 与 render_landmarks 合计最多 1 次"),
+            "{err}"
+        );
+
+        toolbox
+            .execute("fit_template", &quick_fit_args("L1", 70.0))
+            .unwrap();
+        toolbox
+            .execute("fit_template", &quick_fit_args("L1", 71.0))
+            .unwrap();
+        let err = toolbox
+            .execute("fit_template", &quick_fit_args("L1", 72.0))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（fit_template 最多 2 次）"), "{err}");
+
+        toolbox.execute("adjust_candidate", &adjust_args(1.0)).unwrap();
+        toolbox.execute("adjust_candidate", &adjust_args(2.0)).unwrap();
+        let err = toolbox
+            .execute("adjust_candidate", &adjust_args(3.0))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（adjust_candidate 最多 2 次）"), "{err}");
+
+        // Context/read tools and writes are not observation-budget limited.
+        toolbox
+            .execute("get_frame_context", &json!({}))
+            .unwrap();
+        toolbox
+            .execute("list_templates", &json!({"vertebra": "L1"}))
+            .unwrap();
+        toolbox
+            .execute("get_annotation_guide", &json!({}))
+            .unwrap();
+        assert!(!target.exists());
+        let (saved, _) = toolbox.execute("save_draft", &draft_args()).unwrap();
+        assert_eq!(saved["ok"], true);
+        assert!(target.exists());
+    }
+
+    #[test]
+    fn annotate_frame_observation_budgets_include_fit_per_vertebra_and_total() {
+        let fixture = make_fixture();
+        add_template(&fixture, "L3");
+        add_template(&fixture, "L4");
+        let mut toolbox = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_frame", None, None),
+            None,
+        );
+        let target = toolbox.write_target_path().unwrap();
+
+        toolbox
+            .execute("render_frame", &json!({"title": "a"}))
+            .unwrap();
+        toolbox
+            .execute("render_frame", &json!({"title": "b"}))
+            .unwrap();
+        let err = toolbox
+            .execute("render_frame", &json!({"title": "c"}))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（render_frame 最多 2 次）"), "{err}");
+
+        toolbox
+            .execute("render_template", &json!({"vertebra": "L1"}))
+            .unwrap();
+        let err = toolbox
+            .execute("render_template", &json!({"vertebra": "L2"}))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（render_template 最多 1 次）"), "{err}");
+
+        for cx in [70.0, 71.0, 72.0, 73.0] {
+            toolbox
+                .execute("render_vertebra", &vertebra_render_args("L1", cx))
+                .unwrap();
+        }
+        let err = toolbox
+            .execute("render_vertebra", &vertebra_render_args("L1", 74.0))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（render_vertebra 最多 4 次）"), "{err}");
+
+        toolbox
+            .execute(
+                "render_landmarks",
+                &json!({"landmarks": [{"label": "L1", "x": 20, "y": 20}]}),
+            )
+            .unwrap();
+        let err = toolbox
+            .execute("render_grid", &json!({"rows": 2, "cols": 2}))
+            .unwrap_err();
+        assert!(
+            err.contains("render_grid 与 render_landmarks 合计最多 1 次"),
+            "{err}"
+        );
+
+        // Same vertebra at most twice.
+        toolbox
+            .execute("fit_template", &quick_fit_args("L1", 70.0))
+            .unwrap();
+        toolbox
+            .execute("fit_template", &quick_fit_args("L1", 71.0))
+            .unwrap();
+        let err = toolbox
+            .execute("fit_template", &quick_fit_args("L1", 72.0))
+            .unwrap_err();
+        assert!(
+            err.contains("fit_template 对 L1 最多 2 次"),
+            "{err}"
+        );
+
+        // Total 8: remaining 6 fits over L2/L3/L4 fill the budget.
+        for level in ["L2", "L3", "L4"] {
+            toolbox
+                .execute("fit_template", &quick_fit_args(level, 70.0))
+                .unwrap();
+            toolbox
+                .execute("fit_template", &quick_fit_args(level, 71.0))
+                .unwrap();
+        }
+        let err = toolbox
+            .execute("fit_template", &quick_fit_args("L2", 72.0))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（fit_template 最多 8 次）"), "{err}");
+
+        for dx in 1..=6 {
+            toolbox
+                .execute("adjust_candidate", &adjust_args(dx as f64))
+                .unwrap();
+        }
+        let err = toolbox
+            .execute("adjust_candidate", &adjust_args(7.0))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（adjust_candidate 最多 6 次）"), "{err}");
+        assert!(!target.exists(), "observation tools must not write annotations");
+    }
+
+    #[test]
+    fn track_frames_and_review_observation_budgets_are_enforced() {
+        let fixture = make_fixture();
+        let mut track = make_toolbox(
+            &fixture,
+            make_job(&fixture, "track_frames", None, None),
+            None,
+        );
+        track
+            .execute("render_frame", &json!({"title": "a"}))
+            .unwrap();
+        let err = track
+            .execute("render_frame", &json!({"title": "b"}))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（render_frame 最多 1 次）"), "{err}");
+
+        track
+            .execute("render_template", &json!({"vertebra": "L1"}))
+            .unwrap();
+        let err = track
+            .execute("render_template", &json!({"vertebra": "L2"}))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（render_template 最多 1 次）"), "{err}");
+
+        for cx in [70.0, 71.0] {
+            track
+                .execute("render_vertebra", &vertebra_render_args("L1", cx))
+                .unwrap();
+        }
+        let err = track
+            .execute("render_vertebra", &vertebra_render_args("L1", 72.0))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（render_vertebra 最多 2 次）"), "{err}");
+
+        track
+            .execute("render_grid", &json!({"rows": 2, "cols": 2}))
+            .unwrap();
+        let err = track
+            .execute(
+                "render_landmarks",
+                &json!({"landmarks": [{"label": "L1", "x": 20, "y": 20}]}),
+            )
+            .unwrap_err();
+        assert!(
+            err.contains("render_grid 与 render_landmarks 合计最多 1 次"),
+            "{err}"
+        );
+
+        for level in ["L1", "L2"] {
+            track
+                .execute("fit_template", &quick_fit_args(level, 70.0))
+                .unwrap();
+            track
+                .execute("fit_template", &quick_fit_args(level, 71.0))
+                .unwrap();
+        }
+        let err = track
+            .execute("fit_template", &quick_fit_args("L1", 72.0))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（fit_template 最多 4 次）"), "{err}");
+
+        // Review budgets apply when a render tool is somehow exposed to the
+        // review task (the normal schema only exposes review read tools).
+        let mut review = make_toolbox(
+            &fixture,
+            make_job(&fixture, "review", None, None),
+            None,
+        );
+        for name in [
+            "render_frame",
+            "render_template",
+            "render_vertebra",
+            "render_grid",
+            "render_landmarks",
+        ] {
+            review.allowed.insert(name.to_string());
+        }
+        review
+            .execute("render_frame", &json!({"title": "a"}))
+            .unwrap();
+        let err = review
+            .execute("render_frame", &json!({"title": "b"}))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（render_frame 最多 1 次）"), "{err}");
+
+        review
+            .execute("render_template", &json!({"vertebra": "L1"}))
+            .unwrap();
+        let err = review
+            .execute("render_template", &json!({"vertebra": "L2"}))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（render_template 最多 1 次）"), "{err}");
+
+        for cx in [70.0, 71.0] {
+            review
+                .execute("render_vertebra", &vertebra_render_args("L1", cx))
+                .unwrap();
+        }
+        let err = review
+            .execute("render_vertebra", &vertebra_render_args("L1", 72.0))
+            .unwrap_err();
+        assert!(err.contains("已达到观察上限（render_vertebra 最多 2 次）"), "{err}");
+
+        review
+            .execute("render_grid", &json!({"rows": 2, "cols": 2}))
+            .unwrap();
+        let err = review
+            .execute(
+                "render_landmarks",
+                &json!({"landmarks": [{"label": "L1", "x": 20, "y": 20}]}),
+            )
+            .unwrap_err();
+        assert!(
+            err.contains("render_grid 与 render_landmarks 合计最多 1 次"),
+            "{err}"
+        );
+    }
 }

@@ -517,3 +517,229 @@ describe('AgentPanel timeline polish and pending states', () => {
     unmount();
   });
 });
+
+describe('AgentPanel observability and readable process rows', () => {
+  it('shows R badges for single-step rounds even without detail or conflict', () => {
+    const singleRounds: AgentToolEvent[] = [
+      {
+        seq: 1,
+        kind: 'tool',
+        name: 'render_frame',
+        title: '观察帧',
+        detail: '',
+        status: 'done',
+        time: 1,
+        data: {
+          action: 'observe_frame',
+          frame: 'f0003.jpg',
+          round: 1,
+        },
+      },
+      {
+        seq: 2,
+        kind: 'tool',
+        name: 'render_frame',
+        title: '观察帧',
+        detail: '',
+        status: 'done',
+        time: 2,
+        data: {
+          action: 'observe_frame',
+          frame: 'f0004.jpg',
+          round: 2,
+        },
+      },
+    ];
+    const job = makeJob({ events: singleRounds });
+    const { unmount } = render(<AgentPanel {...panelProps({ job })} />);
+    expect(document.querySelectorAll('.agent-round-header')).toHaveLength(0);
+    const rounds = Array.from(document.querySelectorAll('.agent-step-round')).map(
+      (item) => item.textContent,
+    );
+    expect(rounds).toEqual(['R1', 'R2']);
+    const rows = document.querySelectorAll('.agent-process-step');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain('观察帧 f0003.jpg');
+    unmount();
+  });
+
+  it('renders thumbnail and main preview skeletons until images load', () => {
+    const job = makeJob({ has_preview: true, preview_version: 7 });
+    const { unmount } = render(<AgentPanel {...panelProps({ job })} />);
+    const firstRow = document.querySelector('.agent-process-step');
+    expect(firstRow?.querySelector('.agent-process-thumb-slot.is-loading')).not.toBeNull();
+    expect(firstRow?.querySelector('.agent-process-thumb-skeleton')).not.toBeNull();
+    const thumb = firstRow?.querySelector<HTMLImageElement>('.agent-process-thumb');
+    expect(thumb?.classList.contains('is-loaded')).toBe(false);
+    act(() => {
+      thumb!.dispatchEvent(new Event('load'));
+    });
+    expect(firstRow?.querySelector('.agent-process-thumb-slot.is-loaded')).not.toBeNull();
+    expect(firstRow?.querySelector('.agent-process-thumb-skeleton')).toBeNull();
+    expect(
+      firstRow?.querySelector('.agent-process-thumb')?.classList.contains('is-loaded'),
+    ).toBe(true);
+
+    expect(document.querySelector('.agent-preview.is-loading')).not.toBeNull();
+    expect(document.querySelector('.agent-preview-skeleton')?.textContent).toContain(
+      '预览加载中',
+    );
+    const preview = document.querySelector<HTMLImageElement>('.agent-preview img');
+    expect(preview).not.toBeNull();
+    act(() => {
+      preview!.dispatchEvent(new Event('load'));
+    });
+    expect(document.querySelector('.agent-preview.is-loaded')).not.toBeNull();
+    expect(document.querySelector('.agent-preview-skeleton')).toBeNull();
+    unmount();
+  });
+
+  it('shows terminal duration, token usage, round latencies and per-step timing', () => {
+    const timedEvent: AgentToolEvent = {
+      ...events[1],
+      detail: 'score 0.42',
+      data: {
+        ...events[1].data,
+        round: 1,
+        model_ms: 5200,
+        tool_ms: 300,
+      },
+    };
+    const base = makeJob();
+    const job = makeJob({
+      started_at: 10,
+      finished_at: 22.34,
+      events: [timedEvent],
+      result: {
+        ...base.result,
+        usage: { prompt_tokens: 200000, completion_tokens: 75000, total_tokens: 275000 },
+        model_rounds: [
+          { round: 1, model_ms: 5200, tool_ms: 300 },
+          { round: 2, model_ms: 1000, tool_ms: 200 },
+        ],
+      },
+    });
+    const { unmount } = render(<AgentPanel {...panelProps({ job })} />);
+    const metrics = document.querySelector('.agent-metrics');
+    expect(metrics?.textContent).toContain('12.3s');
+    expect(metrics?.textContent).toContain('27.5 万 tokens');
+    expect(metrics?.textContent).toContain('模型 6.2s');
+    expect(metrics?.textContent).toContain('工具 0.5s');
+    const timing = document.querySelector('.agent-step-timing');
+    expect(timing?.textContent).toBe('模型 5.2s · 工具 0.3s');
+    const rowTitle = document.querySelector('.agent-process-step-btn')?.getAttribute('title');
+    expect(rowTitle).toContain('模型 5.2s · 工具 0.3s');
+    unmount();
+  });
+
+  it('hides metrics when duration and tokens are zero or missing', () => {
+    const base = makeJob();
+    const job = makeJob({
+      started_at: 5,
+      finished_at: 5,
+      result: {
+        ...base.result,
+        usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+      },
+    });
+    const { unmount } = render(<AgentPanel {...panelProps({ job })} />);
+    expect(document.querySelector('.agent-metrics')).toBeNull();
+    unmount();
+  });
+
+  it('shows plain guardrail errors as readable failures instead of conflicts', () => {
+    const errorEvent: AgentToolEvent = {
+      seq: 1,
+      kind: 'tool',
+      name: 'render_frame',
+      title: '观察帧',
+      detail: '已达到观察上限，请保存草稿或标记缺失',
+      status: 'error',
+      time: 1,
+      data: {
+        action: 'observe_frame',
+        frame: 'f0003.jpg',
+        status: 'error',
+        message: '已达到观察上限，请保存草稿或标记缺失',
+        round: 2,
+      },
+    };
+    const job = makeJob({ events: [errorEvent] });
+    const { unmount } = render(<AgentPanel {...panelProps({ job })} />);
+    const row = document.querySelector('.agent-process-step');
+    expect(row?.classList.contains('is-error')).toBe(true);
+    expect(row?.classList.contains('is-conflict')).toBe(false);
+    expect(row?.querySelector('.agent-step-kind')?.textContent).toBe('失败');
+    const detail = row?.querySelector('.agent-step-detail');
+    expect(detail?.textContent).toBe('已达到观察上限，请保存草稿或标记缺失');
+    expect(detail?.getAttribute('title')).toContain('已达到观察上限');
+    expect(row?.querySelector('.agent-process-step-btn')?.getAttribute('title')).toContain(
+      '已达到观察上限',
+    );
+    expect(row?.querySelector('.agent-step-round')?.textContent).toBe('R2');
+    unmount();
+  });
+
+  it('keeps the tool label out of the main title row and prioritizes title text', () => {
+    const job = makeJob({
+      events: [
+        {
+          ...events[0],
+          name: 'render_frame',
+          data: { action: 'observe_frame', frame: 'f0003.jpg', round: 1 },
+          title: '观察帧',
+          detail: '',
+        },
+      ],
+    });
+    const { unmount } = render(<AgentPanel {...panelProps({ job })} />);
+    const titleRow = document.querySelector('.agent-process-title-row');
+    expect(titleRow?.querySelector('.agent-process-tool')).toBeNull();
+    expect(titleRow?.querySelector('.agent-step-title')?.textContent).toBe(
+      '观察帧 f0003.jpg',
+    );
+    const metaRow = document.querySelector('.agent-step-meta-row');
+    expect(metaRow?.querySelector('.agent-process-tool')?.textContent).toBe(
+      'render_frame',
+    );
+    unmount();
+  });
+
+  it('renders lightweight markdown in review messages', () => {
+    const base = makeJob();
+    const job = makeJob({
+      task: 'review',
+      result: {
+        ...base.result,
+        message: '**L2** 未标注，请检查 `f0003`\n- 建议人工复核',
+      },
+    });
+    const { unmount } = render(<AgentPanel {...panelProps({ job })} />);
+    const message = document.querySelector('.agent-message');
+    expect(message?.querySelector('strong')?.textContent).toBe('L2');
+    expect(message?.querySelector('code.agent-md-code')?.textContent).toBe('f0003');
+    expect(
+      message?.querySelector('.agent-md-line.is-bullet')?.textContent,
+    ).toContain('建议人工复核');
+    unmount();
+  });
+
+  it('labels non-step-limit partial jobs as 部分完成', () => {
+    const base = makeJob();
+    const job = makeJob({
+      status: 'partial',
+      step_limit_reached: false,
+      result: {
+        ...base.result,
+        message: '已达到 token 预算上限，已停止继续调用模型',
+      },
+    });
+    const { unmount } = render(<AgentPanel {...panelProps({ job })} />);
+    expect(document.querySelector('.agent-status')?.textContent).toBe('部分完成');
+    expect(document.querySelector('.agent-status')?.className).toContain(
+      'is-partial',
+    );
+    unmount();
+  });
+
+});

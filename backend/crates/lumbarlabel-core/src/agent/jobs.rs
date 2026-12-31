@@ -77,6 +77,7 @@ fn default_result() -> Map<String, Value> {
     result.insert("history_recorded".to_string(), Value::Bool(false));
     result.insert("history_label".to_string(), Value::Null);
     result.insert("frames".to_string(), Value::Array(Vec::new()));
+    result.insert("model_rounds".to_string(), Value::Array(Vec::new()));
     result
 }
 
@@ -577,6 +578,28 @@ impl AgentJob {
         }
     }
 
+    /// Cumulative total token usage for budget checks. Uses the reported
+    /// `total_tokens` when present, otherwise falls back to prompt+completion.
+    pub fn total_tokens_used(&self) -> i64 {
+        let state = self.lock_state();
+        let usage = state
+            .result
+            .get("usage")
+            .and_then(Value::as_object);
+        let read = |key: &str| -> i64 {
+            usage
+                .and_then(|map| map.get(key))
+                .and_then(|value| py_int(value).ok())
+                .unwrap_or(0)
+        };
+        let total = read("total_tokens");
+        if total > 0 {
+            total
+        } else {
+            read("prompt_tokens") + read("completion_tokens")
+        }
+    }
+
     pub fn set_drafts(&self, drafts: Vec<Value>) {
         self.update_result(|result| {
             result.insert("drafts".to_string(), Value::Array(drafts));
@@ -833,7 +856,7 @@ impl AgentJob {
 
 fn normalize_result(result: &Map<String, Value>) -> Value {
     let mut out = result.clone();
-    for key in ["drafts", "missing", "frames"] {
+    for key in ["drafts", "missing", "frames", "model_rounds"] {
         let items = match out.get(key) {
             Some(Value::Array(items)) => items.clone(),
             _ => Vec::new(),

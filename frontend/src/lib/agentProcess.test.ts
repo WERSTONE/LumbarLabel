@@ -4,9 +4,13 @@ import {
   actionableEvents,
   agentActionKind,
   agentEventRound,
+  agentStepTiming,
   conciseGhostReason,
   describeAgentAction,
   foldAgentGhosts,
+  formatAgentDuration,
+  formatAgentMs,
+  formatAgentTokens,
   formatMissingReason,
   readableAgentError,
   ghostsForFrame,
@@ -427,6 +431,35 @@ describe('timeline kinds, rounds and compact ghost helpers', () => {
         'refusing to overwrite confirmed annotation(s): L1: confirmed measurement; pass overwrite_confirmed=True to override explicitly',
       ),
     ).toBe('与已确认记录冲突');
+    expect(readableAgentError('重复调用：render_frame 参数未变化')).toBe(
+      '重复调用：render_frame 参数未变化',
+    );
+    expect(readableAgentError('已达到观察上限，请保存草稿或标记缺失')).toBe(
+      '已达到观察上限，请保存草稿或标记缺失',
+    );
+    expect(readableAgentError('unknown vertebra:')).toBe(
+      '缺少椎体参数（请提供 vertebra：L1–S1）',
+    );
+    expect(readableAgentError('unknown vertebra: XX')).toBe('未知椎体：XX');
+  });
+
+  it('formats durations, token counts and per-step timing labels', () => {
+    expect(formatAgentDuration(12.34)).toBe('12.3s');
+    expect(formatAgentDuration(0)).toBe('');
+    expect(formatAgentDuration(null)).toBe('');
+    expect(formatAgentTokens(275000)).toBe('27.5 万 tokens');
+    expect(formatAgentTokens(1234)).toBe('1,234 tokens');
+    expect(formatAgentTokens(0)).toBe('');
+    expect(formatAgentMs(5200)).toBe('5.2s');
+    expect(formatAgentMs(300)).toBe('0.3s');
+    expect(formatAgentMs(12)).toBe('<0.1s');
+    expect(formatAgentMs(0)).toBe('');
+    expect(agentStepTiming({ model_ms: 5200, tool_ms: 300 })).toBe(
+      '模型 5.2s · 工具 0.3s',
+    );
+    expect(agentStepTiming({ model_ms: 5200 })).toBe('模型 5.2s');
+    expect(agentStepTiming({})).toBe('');
+    expect(agentStepTiming(null)).toBe('');
   });
 
   it('hides only LLM measurements that overlap a replayed ghost vertebra', () => {

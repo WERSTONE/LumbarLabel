@@ -224,6 +224,9 @@ export function formatMissingReason(reason: string | null | undefined): string {
 export function readableAgentError(message: string | null | undefined): string {
   const raw = text(message);
   if (!raw) return '';
+  // Newer backend guardrails return already-readable Chinese messages
+  // (e.g. 重复调用 / 已达到观察上限); keep them verbatim.
+  if (/[\u3400-\u9fff]/.test(raw)) return raw;
   const lower = raw.toLowerCase();
   const only = raw.match(/this task only allows ([A-Z0-9]+); refusing to write ([A-Z0-9]+)/i);
   if (only) return `仅允许写入 ${only[1]}（已拒绝 ${only[2]}）`;
@@ -231,8 +234,12 @@ export function readableAgentError(message: string | null | undefined): string {
   if (pending) return `${pending[1]} 不是当前待标注节段`;
   const tool = raw.match(/^tool not available:\s*(.+)$/i);
   if (tool) return `工具不可用：${tool[1]}`;
-  const unknown = raw.match(/^unknown vertebra:\s*([A-Z0-9]+)/i);
-  if (unknown) return `未知椎体：${unknown[1]}`;
+  const unknown = raw.match(/^unknown vertebra:\s*([A-Za-z0-9]*)/i);
+  if (unknown) {
+    return unknown[1]
+      ? `未知椎体：${unknown[1]}`
+      : '缺少椎体参数（请提供 vertebra：L1–S1）';
+  }
   const duplicate = raw.match(/^([A-Z0-9]+) was already saved or marked missing/i);
   if (duplicate) return `${duplicate[1]} 本次已写入，不能重复保存`;
   if (lower.includes('candidates must not be empty')) return '候选列表为空';
@@ -808,4 +815,54 @@ export function describeAgentAction(event: AgentToolEvent | null | undefined): s
   const message = text(data.message);
   if (message) return message;
   return text(data.tool) ?? fallback;
+}
+
+/** Format a positive duration in seconds with one decimal (e.g. 12.3s). */
+export function formatAgentDuration(seconds: number | null | undefined): string {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) {
+    return '';
+  }
+  const rounded = Math.round(seconds * 10) / 10;
+  if (rounded <= 0) return '';
+  return `${rounded.toFixed(1)}s`;
+}
+
+/** Format total token usage compactly, hiding zero/missing values. */
+export function formatAgentTokens(total: number | null | undefined): string {
+  if (typeof total !== 'number' || !Number.isFinite(total) || total <= 0) {
+    return '';
+  }
+  const value = Math.round(total);
+  if (value <= 0) return '';
+  if (value >= 10000) {
+    return `${(value / 10000).toFixed(1)} 万 tokens`;
+  }
+  return `${value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')} tokens`;
+}
+
+/** Format a millisecond latency as seconds with one decimal. */
+export function formatAgentMs(ms: number | null | undefined): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return '';
+  const seconds = ms / 1000;
+  if (seconds < 0.05) return '<0.1s';
+  return `${seconds.toFixed(1)}s`;
+}
+
+/** Compact per-step timing label from optional backend latency fields. */
+export function agentStepTiming(
+  data: AgentActionData | null | undefined,
+): string {
+  if (!data || typeof data !== 'object') return '';
+  const parts: string[] = [];
+  const modelMs = finiteNumber(data.model_ms);
+  if (modelMs !== null && modelMs > 0) {
+    const formatted = formatAgentMs(modelMs);
+    if (formatted) parts.push(`模型 ${formatted}`);
+  }
+  const toolMs = finiteNumber(data.tool_ms);
+  if (toolMs !== null && toolMs > 0) {
+    const formatted = formatAgentMs(toolMs);
+    if (formatted) parts.push(`工具 ${formatted}`);
+  }
+  return parts.join(' · ');
 }

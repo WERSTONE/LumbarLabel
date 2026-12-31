@@ -59,6 +59,49 @@ fn load_image(
     Ok(image)
 }
 
+type BBox = (f64, f64, f64, f64);
+
+fn bbox_from_points(points: &[[f64; 2]]) -> Option<BBox> {
+    if points.is_empty() {
+        return None;
+    }
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for p in points {
+        min_x = min_x.min(p[0]);
+        max_x = max_x.max(p[0]);
+        min_y = min_y.min(p[1]);
+        max_y = max_y.max(p[1]);
+    }
+    Some((min_x, min_y, max_x, max_y))
+}
+
+fn measurement_bbox(measurement: &Measurement) -> Option<BBox> {
+    if let Some(bbox) = bbox_from_points(&measurement.contour) {
+        return Some(bbox);
+    }
+    if measurement.area_px2 > 0.0 {
+        let half = measurement.area_px2.sqrt() / 2.0;
+        let [cx, cy] = measurement.centroid;
+        return Some((cx - half, cy - half, cx + half, cy + half));
+    }
+    None
+}
+
+fn bbox_overlap_ratio(a: BBox, b: BBox) -> f64 {
+    let ix = 0.0f64.max(a.2.min(b.2) - a.0.max(b.0));
+    let iy = 0.0f64.max(a.3.min(b.3) - a.1.max(b.1));
+    let inter = ix * iy;
+    if inter <= 0.0 {
+        return 0.0;
+    }
+    let area_a = 1.0f64.max((a.2 - a.0) * (a.3 - a.1));
+    let area_b = 1.0f64.max((b.2 - b.0) * (b.3 - b.1));
+    inter / area_a.min(area_b)
+}
+
 /// Track template placements from the nearest annotated anchor frame.
 ///
 /// Each requested vertebra is resolved independently: prefer the nearest
@@ -426,6 +469,101 @@ pub fn track_from_previous(
         }
     }
 
+    // Cross-check proposals against measurements already present on the
+    // current frame. A candidate that substantially overlaps a different
+    // vertebra's measurement (e.g. wrong level tracked from a neighbor frame)
+    // must never remain trusted.
+    let current_annotation = load_annotation(store, &mut annotation_cache, &entry.images, index);
+    let overlap_threshold = 0.35;
+    for item in candidates.iter_mut() {
+        let level = item["vertebra"].as_str().unwrap_or("").to_string();
+        let Some(candidate_box) = boxes.get(&level).copied() else {
+            continue;
+        };
+        let mut conflict: Option<(String, f64, String)> = None;
+        for (other_level, measurement) in &current_annotation.vertebrae {
+            if other_level == &level {
+                continue;
+            }
+            let Some(other_box) = measurement_bbox(measurement) else {
+                continue;
+            };
+            let ratio = bbox_overlap_ratio(candidate_box, other_box);
+            if ratio > overlap_threshold {
+                let replace = conflict
+                    .as_ref()
+                    .map_or(true, |(_, best_ratio, _)| ratio > *best_ratio);
+                if replace {
+                    conflict = Some((
+                        other_level.clone(),
+                        ratio,
+                        measurement.review_state.clone(),
+                    ));
+                }
+            }
+        }
+        let same_level_existing = current_annotation.vertebrae.contains_key(&level);
+        let mut candidate_messages: Vec<String> = Vec::new();
+        if let Some((other_level, ratio, state)) = conflict {
+            let phrase = match state.as_str() {
+                "confirmed" => format!("已确认 {other_level} 重叠"),
+                "draft" => format!("已有 {other_level} 草稿重叠"),
+                _ => format!("已有 {other_level} 测量重叠"),
+            };
+            let message = format!(
+                "{level} 候选与当前帧{phrase}（bbox 重叠度 {:.2}），已标记为低置信度，请勿直接保存",
+                ratio
+            );
+            let old_confidence = item
+                .get("confidence")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            if let Some(map) = item.as_object_mut() {
+                map.insert("trusted".to_string(), Value::Bool(false));
+                map.insert("low_confidence".to_string(), Value::Bool(true));
+                map.insert(
+                    "conflict".to_string(),
+                    Value::String("existing_measurement_overlap".to_string()),
+                );
+                map.insert(
+                    "conflict_vertebra".to_string(),
+                    Value::String(other_level),
+                );
+                map.insert(
+                    "confidence".to_string(),
+                    json_f64(round4(old_confidence.min(0.25))),
+                );
+            }
+            candidate_messages.push(message.clone());
+            warnings.push(message);
+        }
+        if same_level_existing {
+            if let Some(map) = item.as_object_mut() {
+                map.insert("trusted".to_string(), Value::Bool(false));
+                map.insert("low_confidence".to_string(), Value::Bool(true));
+                map.insert("existing_record".to_string(), Value::Bool(true));
+            }
+            let message = format!(
+                "当前帧已存在 {level} 记录，{level} 候选不再标记为可信，请勿直接覆盖已有记录"
+            );
+            candidate_messages.push(message.clone());
+            warnings.push(message);
+        }
+        if !candidate_messages.is_empty() {
+            if let Some(map) = item.as_object_mut() {
+                let mut existing_warnings = map
+                    .get("warnings")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                for message in candidate_messages {
+                    existing_warnings.push(Value::String(message));
+                }
+                map.insert("warnings".to_string(), Value::Array(existing_warnings));
+            }
+        }
+    }
+
     let anchor_frames: BTreeSet<String> = candidates
         .iter()
         .filter_map(|item| item["anchor_frame"].as_str().map(str::to_string))
@@ -757,5 +895,122 @@ mod tests {
             serde_json::json!("L3")
         );
         let _ = normalize_repeat_id(None).unwrap();
+    }
+
+    #[test]
+    fn track_flags_candidate_overlapping_existing_measurement_on_current_frame() {
+        let (dir, root) = make_subject(3);
+        let l3_template = save_template(&root, "L3");
+        let l1_template = save_template(&root, "L1");
+        let images = low_images(&root);
+        let mut session = Session::new(&root).unwrap();
+        // f0002: confirmed L3 anchor
+        session.open_image(&images[1], 160, 120);
+        let mut anchor = Measurement::from_template(
+            &l3_template,
+            &Transform::new(80.0, 60.0, 0.5, 0.0),
+        );
+        anchor.review_state = "confirmed".to_string();
+        anchor.source = "human".to_string();
+        session.add_measurement(anchor).unwrap();
+        // f0003 (current frame): confirmed L1 sitting where tracked L3 lands.
+        session.open_image(&images[2], 160, 120);
+        let mut existing = Measurement::from_template(
+            &l1_template,
+            &Transform::new(81.0, 61.0, 0.5, 0.0),
+        );
+        existing.vertebra = "L1".to_string();
+        existing.review_state = "confirmed".to_string();
+        existing.source = "human".to_string();
+        session.add_measurement(existing).unwrap();
+
+        let result = track_from_previous(
+            &root.to_string_lossy(),
+            "low_dose",
+            &images[2].file_name().unwrap().to_string_lossy(),
+            Some(&["L3".to_string()]),
+            Some(dir.path()),
+            2,
+            None,
+        )
+        .unwrap();
+        let candidates = result["candidates"].as_array().unwrap();
+        let l3 = candidates
+            .iter()
+            .find(|item| item["vertebra"] == serde_json::json!("L3"))
+            .expect("L3 candidate");
+        assert_eq!(l3["trusted"], serde_json::json!(false));
+        assert_eq!(l3["low_confidence"], serde_json::json!(true));
+        assert_eq!(
+            l3["conflict"],
+            serde_json::json!("existing_measurement_overlap")
+        );
+        assert_eq!(l3["conflict_vertebra"], serde_json::json!("L1"));
+        assert!(l3["confidence"].as_f64().unwrap() <= 0.25);
+        assert!(l3["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning.as_str().unwrap().contains("L1")));
+        // All original candidate fields are preserved.
+        for key in ["cx", "cy", "lam", "phi_deg", "sign", "anchor_frame"] {
+            assert!(l3.get(key).is_some(), "missing key {key}");
+        }
+        let warnings: Vec<&str> = result["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item.as_str().unwrap())
+            .collect();
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.contains("L3")
+                && warning.contains("已确认 L1")
+                && warning.contains("请勿直接保存")));
+        assert!(result["found"].as_bool().unwrap());
+        assert!(result["message"].as_str().unwrap().contains("proposals only"));
+    }
+
+    #[test]
+    fn track_keeps_trusted_when_existing_measurement_does_not_overlap() {
+        let (dir, root) = make_subject(3);
+        let l3_template = save_template(&root, "L3");
+        let l1_template = save_template(&root, "L1");
+        let images = low_images(&root);
+        let mut session = Session::new(&root).unwrap();
+        session.open_image(&images[1], 160, 120);
+        let mut anchor = Measurement::from_template(
+            &l3_template,
+            &Transform::new(80.0, 60.0, 0.5, 0.0),
+        );
+        anchor.review_state = "confirmed".to_string();
+        anchor.source = "human".to_string();
+        session.add_measurement(anchor).unwrap();
+        session.open_image(&images[2], 160, 120);
+        let mut far = Measurement::from_template(
+            &l1_template,
+            &Transform::new(25.0, 25.0, 0.5, 0.0),
+        );
+        far.vertebra = "L1".to_string();
+        far.review_state = "confirmed".to_string();
+        far.source = "human".to_string();
+        session.add_measurement(far).unwrap();
+
+        let result = track_from_previous(
+            &root.to_string_lossy(),
+            "low_dose",
+            &images[2].file_name().unwrap().to_string_lossy(),
+            Some(&["L3".to_string()]),
+            Some(dir.path()),
+            2,
+            None,
+        )
+        .unwrap();
+        let l3 = &result["candidates"][0];
+        assert_eq!(l3["vertebra"], serde_json::json!("L3"));
+        assert_eq!(l3["trusted"], serde_json::json!(true));
+        assert_eq!(l3["low_confidence"], serde_json::json!(false));
+        assert!(l3.get("conflict").is_none());
+        assert!(l3.get("conflict_vertebra").is_none());
     }
 }

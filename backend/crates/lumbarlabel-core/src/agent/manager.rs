@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use super::actions::build_action_data;
+use super::actions::{attach_action_timing, build_action_data};
 use super::config::{
     clamp_int, config_to_public, load_config_with_env, normalize_base_url,
     save_config_with_env, AgentConfig, EnvMap, ProviderError,
@@ -35,7 +35,7 @@ use super::toolbox::AgentToolbox;
 use super::tools::{
     is_write_tool, tool_event_detail, tool_title,
 };
-use crate::json_util::{py_str, py_truthy};
+use crate::json_util::{py_int, py_str, py_truthy};
 use crate::mcp_data;
 use crate::paths::{expand_user, resolve_path};
 use crate::series;
@@ -50,6 +50,118 @@ const TASKS: [&str; 4] = [
 
 const MAX_CONTEXT_RENDER_MESSAGES: usize = 2;
 const MAX_INCOMPLETE_NUDGES: usize = 2;
+const DEFAULT_MAX_TOKENS: i64 = 500_000;
+const MIN_MAX_TOKENS: i64 = 10_000;
+const MAX_NO_WRITE_ROUNDS_ANNOTATE: usize = 12;
+const MAX_NO_WRITE_ROUNDS_GENERAL: usize = 16;
+const BUDGET_STOP_MESSAGE: &str = "已达到 token 预算上限，已停止继续调用模型";
+const STALL_STOP_MESSAGE: &str = "连续多轮未产生有效写入，已停止任务";
+
+fn elapsed_ms(start: std::time::Instant) -> u64 {
+    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+fn usage_token(usage: &Value, key: &str) -> i64 {
+    usage
+        .get(key)
+        .filter(|value| py_truthy(value))
+        .and_then(|value| py_int(value).ok())
+        .unwrap_or(0)
+}
+
+fn value_char_count(value: &Value) -> usize {
+    match value {
+        Value::Null => 0,
+        Value::String(text) => text.chars().count(),
+        Value::Array(items) => items.iter().map(value_char_count).sum(),
+        other if py_truthy(other) => py_str(other).chars().count(),
+        _ => 0,
+    }
+}
+
+/// Remove provider-only metadata/nonstandard reasoning fields from an
+/// assistant message so they never re-enter the next API request. Returns
+/// `(finish_reason, reasoning_chars)` for diagnostics.
+fn extract_assistant_meta(assistant: &mut Value) -> (Value, i64) {
+    let mut finish_reason = Value::Null;
+    let mut reasoning_chars = 0i64;
+    if let Some(map) = assistant.as_object_mut() {
+        if let Some(meta) = map.remove("_meta") {
+            if let Some(meta_map) = meta.as_object() {
+                if let Some(value) = meta_map.get("finish_reason") {
+                    if !value.is_null() {
+                        finish_reason = value.clone();
+                    }
+                }
+                if let Some(value) = meta_map.get("reasoning_chars") {
+                    reasoning_chars = py_int(value).unwrap_or(0).max(0);
+                }
+            }
+        }
+        for key in ["reasoning_content", "reasoning"] {
+            if let Some(value) = map.remove(key) {
+                if reasoning_chars == 0 {
+                    let count = value_char_count(&value) as i64;
+                    if count > 0 {
+                        reasoning_chars = count;
+                    }
+                }
+            }
+        }
+    }
+    (finish_reason, reasoning_chars)
+}
+
+fn model_round_entry(
+    duration_ms: u64,
+    usage: &Value,
+    finish_reason: Value,
+    assistant_chars: usize,
+    assistant_preview: &str,
+    reasoning_chars: i64,
+    tool_count: usize,
+) -> Value {
+    json!({
+        "duration_ms": duration_ms,
+        "prompt_tokens": usage_token(usage, "prompt_tokens"),
+        "completion_tokens": usage_token(usage, "completion_tokens"),
+        "total_tokens": usage_token(usage, "total_tokens"),
+        "finish_reason": finish_reason,
+        "assistant_chars": assistant_chars,
+        "assistant_preview": assistant_preview,
+        "reasoning_chars": reasoning_chars,
+        "tool_count": tool_count,
+    })
+}
+
+fn record_model_round(job: &AgentJob, entry: Value) {
+    job.update_result(|result| {
+        let items = result
+            .entry("model_rounds".to_string())
+            .or_insert_with(|| Value::Array(Vec::new()));
+        if !items.is_array() {
+            *items = Value::Array(Vec::new());
+        }
+        if let Value::Array(items) = items {
+            let mut entry = entry;
+            if let Some(map) = entry.as_object_mut() {
+                map.insert("round".to_string(), json!(items.len() + 1));
+            }
+            items.push(entry);
+        }
+    });
+}
+
+fn resolve_max_tokens(raw: Option<&str>) -> i64 {
+    match raw
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .and_then(|value| value.parse::<i64>().ok())
+    {
+        Some(value) if value > 0 => value.max(MIN_MAX_TOKENS),
+        _ => DEFAULT_MAX_TOKENS,
+    }
+}
 
 fn encode_agent_image(bytes: &[u8]) -> (Vec<u8>, &'static str) {
     // Rendered PNGs of X-ray frames are large; convert to JPEG for the model
@@ -351,6 +463,14 @@ impl AgentManager {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
+    }
+
+    fn max_tokens_budget(&self) -> i64 {
+        let raw = match self.env_map() {
+            Some(map) => map.get("LUMBARLABEL_AGENT_MAX_TOKENS").cloned(),
+            None => std::env::var("LUMBARLABEL_AGENT_MAX_TOKENS").ok(),
+        };
+        resolve_max_tokens(raw.as_deref())
     }
 
     fn history_callback(&self) -> Option<HistoryCallback> {
@@ -889,6 +1009,7 @@ impl AgentManager {
         messages: &mut Vec<Value>,
         max_steps: i32,
         frame_label: &str,
+        max_tokens: i64,
     ) -> Result<ConversationOutcome, ProviderError> {
         let tools = toolbox.tool_schemas();
         let mut final_message = String::new();
@@ -898,6 +1019,12 @@ impl AgentManager {
         let mut last_assistant_note = String::new();
         let steps = max_steps.max(2);
         let mut loop_exhausted = true;
+        let mut no_write_rounds = 0usize;
+        let max_no_write_rounds = if job.task == "annotate_vertebra" {
+            MAX_NO_WRITE_ROUNDS_ANNOTATE
+        } else {
+            MAX_NO_WRITE_ROUNDS_GENERAL
+        };
         for step in 1..=steps {
             self.wait_while_paused(job).await;
             if job.cancel_requested() {
@@ -905,10 +1032,27 @@ impl AgentManager {
                     final_message,
                     status: "cancelled",
                     exhausted,
+                    stop_reason: None,
+                });
+            }
+            if job.total_tokens_used() >= max_tokens {
+                job.add_warning(&format!(
+                    "已达到单任务 token 预算上限（{max_tokens} tokens），任务提前结束，仅保留已完成写入"
+                ));
+                let remaining = toolbox.pending_remaining();
+                if !remaining.is_empty() {
+                    record_incomplete_levels(job, frame_label, &remaining);
+                }
+                return Ok(ConversationOutcome {
+                    final_message: BUDGET_STOP_MESSAGE.to_string(),
+                    status: "partial",
+                    exhausted: true,
+                    stop_reason: Some(StopReason::Budget),
                 });
             }
             job.increment_step();
             prune_render_images(messages, MAX_CONTEXT_RENDER_MESSAGES);
+            let model_started = std::time::Instant::now();
             let outcome = provider
                 .chat(
                     messages.clone(),
@@ -917,21 +1061,60 @@ impl AgentManager {
                     job.cancel_token(),
                 )
                 .await;
-            let (assistant, usage) = match outcome {
+            let model_ms = elapsed_ms(model_started);
+            let (mut assistant, usage) = match outcome {
                 Ok(value) => value,
                 Err(error) => {
                     if job.cancel_requested() {
                         return Err(ProviderError::new("已取消"));
                     }
+                    record_model_round(
+                        job,
+                        model_round_entry(
+                            model_ms,
+                            &Value::Null,
+                            Value::String("error".to_string()),
+                            0,
+                            "",
+                            0,
+                            0,
+                        ),
+                    );
                     return Err(error);
                 }
             };
             job.add_usage(&usage);
+            let (finish_reason, reasoning_chars) = extract_assistant_meta(&mut assistant);
+            let content_text = match assistant.get("content") {
+                Some(content) if py_truthy(content) => py_str(content),
+                _ => String::new(),
+            };
+            let assistant_chars = content_text.chars().count();
+            let assistant_preview: String =
+                content_text.chars().take(200).collect();
+            let tool_calls: Vec<Value> = assistant
+                .get("tool_calls")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            record_model_round(
+                job,
+                model_round_entry(
+                    model_ms,
+                    &usage,
+                    finish_reason,
+                    assistant_chars,
+                    &assistant_preview,
+                    reasoning_chars,
+                    tool_calls.len(),
+                ),
+            );
             if job.cancel_requested() {
                 return Ok(ConversationOutcome {
                     final_message,
                     status: "cancelled",
                     exhausted,
+                    stop_reason: None,
                 });
             }
             self.wait_while_paused(job).await;
@@ -940,20 +1123,15 @@ impl AgentManager {
                     final_message,
                     status: "cancelled",
                     exhausted,
+                    stop_reason: None,
                 });
             }
-            if let Some(content) = assistant.get("content") {
-                if py_truthy(content) {
-                    last_assistant_note = py_str(content).trim().chars().take(240).collect();
-                }
-            }
             messages.push(assistant.clone());
-            let tool_calls: Vec<Value> = assistant
-                .get("tool_calls")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
             if tool_calls.is_empty() {
+                if !content_text.trim().is_empty() {
+                    last_assistant_note =
+                        content_text.trim().chars().take(240).collect();
+                }
                 let remaining = toolbox.pending_remaining();
                 if job.task == "annotate_frame"
                     && !remaining.is_empty()
@@ -992,6 +1170,8 @@ impl AgentManager {
                 loop_exhausted = false;
                 break;
             }
+            let writes_before_round =
+                toolbox.drafts.len() + toolbox.missing.len();
             for call in &tool_calls {
                 self.wait_while_paused(job).await;
                 if job.cancel_requested() {
@@ -999,6 +1179,7 @@ impl AgentManager {
                         final_message,
                         status: "cancelled",
                         exhausted,
+                        stop_reason: None,
                     });
                 }
                 let call_map = call.as_object();
@@ -1043,6 +1224,11 @@ impl AgentManager {
                             error_preview,
                             step,
                         );
+                        let action_data = attach_action_timing(
+                            action_data,
+                            Some(model_ms),
+                            Some(0),
+                        );
                         job.update_event_with_data(
                             event_seq,
                             Some("error"),
@@ -1070,6 +1256,7 @@ impl AgentManager {
                                 final_message: format!("工具调用失败：{message}"),
                                 status: "completed",
                                 exhausted,
+                                stop_reason: None,
                             });
                         }
                         let content = serde_json::to_string(&json!({"error": message}))
@@ -1094,6 +1281,7 @@ impl AgentManager {
                 if !detail.is_empty() {
                     job.update_event(event_seq, None, Some(&detail));
                 }
+                let tool_started = std::time::Instant::now();
                 let execution = if is_write_tool(&name) {
                     let lock = self.mutation_lock();
                     let guard = lock
@@ -1106,6 +1294,7 @@ impl AgentManager {
                 } else {
                     toolbox.execute(&name, &args)
                 };
+                let tool_ms = elapsed_ms(tool_started);
                 match execution {
                     Ok((result, images)) => {
                         let preview_version = if let Some(preview) = toolbox.take_latest_preview() {
@@ -1123,6 +1312,11 @@ impl AgentManager {
                             &toolbox.series_name,
                             preview_version,
                             step,
+                        );
+                        let action_data = attach_action_timing(
+                            action_data,
+                            Some(model_ms),
+                            Some(tool_ms),
                         );
                         job.update_event_with_data(
                             event_seq,
@@ -1172,6 +1366,11 @@ impl AgentManager {
                             None,
                             step,
                         );
+                        let action_data = attach_action_timing(
+                            action_data,
+                            Some(model_ms),
+                            Some(tool_ms),
+                        );
                         job.update_event_with_data(
                             event_seq,
                             Some("error"),
@@ -1206,6 +1405,7 @@ impl AgentManager {
                                 final_message: format!("工具调用失败：{message}"),
                                 status: "completed",
                                 exhausted,
+                                stop_reason: None,
                             });
                         }
                         let content = serde_json::to_string(&json!({"error": message}))
@@ -1235,13 +1435,42 @@ impl AgentManager {
                         ),
                         status: "completed",
                         exhausted,
+                        stop_reason: None,
                     });
                 }
                 return Ok(ConversationOutcome {
                     final_message: summary,
                     status: "completed",
                     exhausted,
+                    stop_reason: None,
                 });
+            }
+            let writes_after_round =
+                toolbox.drafts.len() + toolbox.missing.len();
+            if writes_after_round > writes_before_round {
+                no_write_rounds = 0;
+            } else {
+                no_write_rounds += 1;
+                if no_write_rounds > max_no_write_rounds {
+                    let prefix = if frame_label.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{frame_label}：")
+                    };
+                    job.add_warning(&format!(
+                        "{prefix}连续 {no_write_rounds} 轮模型调用未产生任何写入，已停止该任务"
+                    ));
+                    let remaining = toolbox.pending_remaining();
+                    if !remaining.is_empty() {
+                        record_incomplete_levels(job, frame_label, &remaining);
+                    }
+                    return Ok(ConversationOutcome {
+                        final_message: STALL_STOP_MESSAGE.to_string(),
+                        status: "partial",
+                        exhausted: true,
+                        stop_reason: Some(StopReason::Stalled),
+                    });
+                }
             }
         }
         if loop_exhausted {
@@ -1267,6 +1496,7 @@ impl AgentManager {
             final_message,
             status: "completed",
             exhausted,
+            stop_reason: None,
         })
     }
 
@@ -1288,6 +1518,7 @@ impl AgentManager {
         let workdir_path = tempdir.path().to_path_buf();
         let mut toolboxes: Vec<AgentToolbox> = Vec::new();
         let mut frame_summaries: Vec<Value> = Vec::new();
+        let mut track_stop_message: Option<String> = None;
         let mut status = "completed".to_string();
         let mut error: Option<String> = None;
         if !job.mark_running(now_secs()) {
@@ -1297,6 +1528,7 @@ impl AgentManager {
             let factory = self.provider_factory();
             let provider = factory(&config, job.cancel_token());
             let data_root = self.data_root();
+            let max_tokens = self.max_tokens_budget();
             if job.task == "track_frames" {
                 let frames = job.target_frames.clone();
                 let frames_len = frames.len();
@@ -1383,10 +1615,14 @@ impl AgentManager {
                             &mut messages,
                             per_frame_steps as i32,
                             &frame_name,
+                            max_tokens,
                         )
                         .await
                     };
                     let conversation = conversation.map_err(RunFailure::Provider)?;
+                    if conversation.stop_reason.is_some() {
+                        track_stop_message = Some(conversation.final_message.clone());
+                    }
                     let drafts_count = toolboxes[index].drafts.len();
                     let missing_count = toolboxes[index].missing.len();
                     let remaining = toolboxes[index].pending_remaining();
@@ -1413,11 +1649,14 @@ impl AgentManager {
                         error = Some("已取消".to_string());
                         break;
                     }
+                    if conversation.status == "partial" {
+                        status = "partial".to_string();
+                    }
                     if conversation.exhausted {
                         break;
                     }
                 }
-                if status == "completed" {
+                if status == "completed" || status == "partial" {
                     let total_drafts: usize =
                         toolboxes.iter().map(|tb| tb.drafts.len()).sum();
                     let total_missing: usize =
@@ -1449,7 +1688,11 @@ impl AgentManager {
                         .collect();
                     job.set_drafts(drafts);
                     job.set_missing(missing);
-                    job.set_message(&message);
+                    if let Some(stop_message) = track_stop_message.as_deref() {
+                        job.set_message(stop_message);
+                    } else {
+                        job.set_message(&message);
+                    }
                 }
             } else {
                 let toolbox = AgentToolbox::new(
@@ -1505,14 +1748,18 @@ impl AgentManager {
                             &mut messages,
                             job.max_steps,
                             "",
+                            max_tokens,
                         )
                         .await
                     };
                     let conversation = conversation.map_err(RunFailure::Provider)?;
+                    let stop_reason = conversation.stop_reason;
                     let mut final_message = conversation.final_message;
                     if conversation.status == "cancelled" {
                         status = "cancelled".to_string();
                         error = Some("已取消".to_string());
+                    } else if conversation.status == "partial" {
+                        status = "partial".to_string();
                     } else if final_message.is_empty() {
                         final_message =
                             if !toolboxes[index].drafts.is_empty()
@@ -1525,6 +1772,7 @@ impl AgentManager {
                     }
                     if job.task != "review"
                         && conversation.status != "cancelled"
+                        && stop_reason.is_none()
                         && toolboxes[index].drafts.is_empty()
                         && toolboxes[index].missing.is_empty()
                     {
@@ -1680,10 +1928,17 @@ impl AgentManager {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StopReason {
+    Budget,
+    Stalled,
+}
+
 struct ConversationOutcome {
     final_message: String,
     status: &'static str,
     exhausted: bool,
+    stop_reason: Option<StopReason>,
 }
 
 enum RunFailure {
@@ -1943,6 +2198,13 @@ mod tests {
     fn fixture_with_provider(
         provider_factory: ProviderFactory,
     ) -> Env {
+        fixture_with_env_and_provider(provider_factory, EnvMap::new())
+    }
+
+    fn fixture_with_env_and_provider(
+        provider_factory: ProviderFactory,
+        env_map: EnvMap,
+    ) -> Env {
         let temp = tempdir().unwrap();
         let data_root = temp.path().join("data");
         let subject_root = data_root.join("0001");
@@ -1976,7 +2238,7 @@ mod tests {
         });
         let manager = AgentManager::new(&data_root)
             .with_config_path(&config_path)
-            .with_env(EnvMap::new())
+            .with_env(env_map)
             .with_history_callback(callback)
             .with_provider_factory(provider_factory);
         let saved = save_config_from(
@@ -2011,6 +2273,13 @@ mod tests {
 
     fn fixture(provider: Arc<ScriptedProvider>) -> Env {
         fixture_with_provider(factory_for(provider))
+    }
+
+    fn fixture_with_env(
+        provider: Arc<ScriptedProvider>,
+        env_map: EnvMap,
+    ) -> Env {
+        fixture_with_env_and_provider(factory_for(provider), env_map)
     }
 
     async fn wait_job(manager: &AgentManager, job_id: &str) -> Value {
@@ -3038,21 +3307,24 @@ mod tests {
     }
     #[tokio::test]
     async fn render_messages_are_pruned_and_images_are_compact() {
-        let render = tool_call(
-            "r",
-            "render_vertebra",
-            json!({
-                "vertebra": "L1",
-                "candidate": {
-                    "cx": 70, "cy": 50, "lam": 0.8, "phi_deg": 0,
-                    "template_version": 1
-                },
-            }),
-        );
+        let render = |id: &str, show_existing: bool| {
+            tool_call(
+                id,
+                "render_vertebra",
+                json!({
+                    "vertebra": "L1",
+                    "show_existing": show_existing,
+                    "candidate": {
+                        "cx": 70, "cy": 50, "lam": 0.8, "phi_deg": 0,
+                        "template_version": 1
+                    },
+                }),
+            )
+        };
         let provider = make_job(vec![
-            render.clone(),
-            render.clone(),
-            render,
+            render("r1", false),
+            render("r2", true),
+            render("r3", false),
             final_turn("完成"),
         ]);
         let env = fixture(provider.clone());
@@ -3453,6 +3725,213 @@ mod tests {
             .load_frame(&env.image_path, 160, 120);
         assert_eq!(saved.vertebrae["L1"].review_state, "confirmed");
         assert_eq!(saved.missing["L2"].review_state, "confirmed");
+    }
+
+    #[tokio::test]
+    async fn model_rounds_capture_diagnostics_and_events_capture_timing() {
+        let long_content = "a".repeat(260);
+        let provider = make_job(vec![
+            Turn::Message(
+                json!({
+                    "role": "assistant",
+                    "content": long_content,
+                    "reasoning_content": "hidden reasoning text",
+                    "_meta": {"finish_reason": "tool_calls", "reasoning_chars": 42},
+                    "tool_calls": [{
+                        "id": "c1",
+                        "type": "function",
+                        "function": {"name": "get_frame_context", "arguments": "{}"}
+                    }]
+                }),
+                json!({"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}),
+            ),
+            final_turn("done"),
+        ]);
+        let env = fixture(provider.clone());
+        let job = start(&env.manager, review_payload());
+        let done = wait_job(&env.manager, job["id"].as_str().unwrap()).await;
+        assert_eq!(done["status"], "completed", "{done}");
+        let rounds = done["result"]["model_rounds"].as_array().unwrap();
+        assert_eq!(rounds.len(), 2, "{rounds:?}");
+        assert_eq!(rounds[0]["round"], 1);
+        assert!(rounds[0]["duration_ms"].as_u64().is_some());
+        assert_eq!(rounds[0]["prompt_tokens"], 11);
+        assert_eq!(rounds[0]["completion_tokens"], 7);
+        assert_eq!(rounds[0]["total_tokens"], 18);
+        assert_eq!(rounds[0]["finish_reason"], "tool_calls");
+        assert_eq!(rounds[0]["assistant_chars"], 260);
+        assert_eq!(
+            rounds[0]["assistant_preview"]
+                .as_str()
+                .unwrap()
+                .chars()
+                .count(),
+            200
+        );
+        assert_eq!(rounds[0]["reasoning_chars"], 42);
+        assert_eq!(rounds[0]["tool_count"], 1);
+        assert!(!rounds[0].to_string().contains("hidden reasoning text"));
+        assert_eq!(rounds[1]["round"], 2);
+        assert_eq!(rounds[1]["prompt_tokens"], 10);
+        assert_eq!(rounds[1]["completion_tokens"], 5);
+        assert_eq!(rounds[1]["total_tokens"], 15);
+        assert_eq!(rounds[1]["finish_reason"], Value::Null);
+        assert_eq!(rounds[1]["assistant_chars"], 4);
+        assert_eq!(rounds[1]["assistant_preview"], "done");
+        assert_eq!(rounds[1]["reasoning_chars"], 0);
+        assert_eq!(rounds[1]["tool_count"], 0);
+
+        // Internal metadata and nonstandard reasoning fields are stripped
+        // before the assistant message enters the next API request.
+        let calls = provider.calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        for message in &calls[1] {
+            assert!(message.get("_meta").is_none(), "{message}");
+            assert!(message.get("reasoning_content").is_none(), "{message}");
+            assert!(message.get("reasoning").is_none(), "{message}");
+        }
+        drop(calls);
+
+        let events = done["events"].as_array().unwrap();
+        let tool_event = events
+            .iter()
+            .find(|event| event["kind"] == "tool" && event["name"] == "get_frame_context")
+            .expect("tool event");
+        assert_eq!(tool_event["data"]["round"], 1);
+        assert!(tool_event["data"]["model_ms"].as_u64().is_some(), "{tool_event}");
+        assert!(tool_event["data"]["tool_ms"].as_u64().is_some(), "{tool_event}");
+        assert!(tool_event["seq"].as_u64().is_some());
+        assert!(tool_event["updated_seq"].as_u64().is_some());
+    }
+
+    #[tokio::test]
+    async fn model_rounds_record_provider_error_entries() {
+        let provider = make_job(vec![Turn::Error("模型断开".to_string())]);
+        let env = fixture(provider);
+        let job = start(&env.manager, review_payload());
+        let done = wait_job(&env.manager, job["id"].as_str().unwrap()).await;
+        assert_eq!(done["status"], "failed", "{done}");
+        let rounds = done["result"]["model_rounds"].as_array().unwrap();
+        assert_eq!(rounds.len(), 1, "{rounds:?}");
+        assert_eq!(rounds[0]["round"], 1);
+        assert_eq!(rounds[0]["finish_reason"], "error");
+        assert!(rounds[0]["duration_ms"].as_u64().is_some());
+        assert_eq!(rounds[0]["tool_count"], 0);
+        assert_eq!(rounds[0]["total_tokens"], 0);
+        assert_eq!(rounds[0]["assistant_chars"], 0);
+        assert_eq!(rounds[0]["assistant_preview"], "");
+        assert_eq!(rounds[0]["reasoning_chars"], 0);
+    }
+
+    #[test]
+    fn token_budget_resolution_uses_default_minimum_and_env_override() {
+        assert_eq!(resolve_max_tokens(None), 500_000);
+        assert_eq!(resolve_max_tokens(Some("")), 500_000);
+        assert_eq!(resolve_max_tokens(Some("not-a-number")), 500_000);
+        assert_eq!(resolve_max_tokens(Some("0")), 500_000);
+        assert_eq!(resolve_max_tokens(Some("-100")), 500_000);
+        assert_eq!(resolve_max_tokens(Some("500")), 10_000);
+        assert_eq!(resolve_max_tokens(Some(" 25000 ")), 25_000);
+        assert_eq!(
+            resolve_max_tokens(Some("999999999999999999999999999")),
+            500_000
+        );
+    }
+
+    #[tokio::test]
+    async fn token_budget_stops_before_next_model_call_and_keeps_writes() {
+        let mut env_map = EnvMap::new();
+        env_map.insert(
+            "LUMBARLABEL_AGENT_MAX_TOKENS".to_string(),
+            "10000".to_string(),
+        );
+        let provider = make_job(vec![
+            Turn::Message(
+                json!({
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [{
+                        "id": "s1",
+                        "type": "function",
+                        "function": {"name": "save_draft", "arguments": draft_args().to_string()}
+                    }]
+                }),
+                json!({"prompt_tokens": 8000, "completion_tokens": 4000, "total_tokens": 12000}),
+            ),
+            final_turn("不应到达"),
+        ]);
+        let env = fixture_with_env(provider.clone(), env_map);
+        let job = start(
+            &env.manager,
+            json!({
+                "subject": "0001", "series": "高剂量X线", "frame": "R01.jpg",
+                "task": "annotate_frame"
+            }),
+        );
+        let done = wait_job(&env.manager, job["id"].as_str().unwrap()).await;
+        assert_eq!(done["status"], "partial", "{done}");
+        assert_eq!(provider.calls.lock().unwrap().len(), 1);
+        assert_eq!(done["step_limit_reached"], false);
+        assert_eq!(done["result"]["message"], BUDGET_STOP_MESSAGE);
+        let warnings = done["result"]["warnings"].as_array().unwrap();
+        assert!(warnings.iter().any(|warning| {
+            warning
+                .as_str()
+                .unwrap()
+                .contains("已达到单任务 token 预算上限（10000 tokens）")
+        }));
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.as_str().unwrap().contains("仅保留已完成写入")));
+        assert_eq!(done["result"]["drafts"].as_array().unwrap().len(), 1);
+        assert_eq!(done["result"]["drafts"][0]["vertebra"], "L1");
+        assert_eq!(done["result"]["usage"]["total_tokens"], 12000);
+        let rounds = done["result"]["model_rounds"].as_array().unwrap();
+        assert_eq!(rounds.len(), 1);
+        assert_eq!(rounds[0]["finish_reason"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn repeated_no_write_rounds_stop_along_task_with_summary() {
+        let turns: Vec<Turn> = (0..15)
+            .map(|index| {
+                // Alternate read tools so the toolbox adjacent-duplicate guard
+                // is not what ends the run; this test exercises the manager's
+                // no-write round limit.
+                let name = if index % 2 == 0 {
+                    "get_frame_context"
+                } else {
+                    "get_annotation_guide"
+                };
+                tool_call(&format!("c{index}"), name, json!({}))
+            })
+            .collect();
+        let provider = make_job(turns);
+        let env = fixture(provider.clone());
+        env.manager
+            .update_config(&json!({"max_steps": 30}))
+            .unwrap();
+        let job = start(
+            &env.manager,
+            json!({
+                "subject": "0001", "series": "高剂量X线", "frame": "R01.jpg",
+                "task": "annotate_vertebra", "vertebra": "L1"
+            }),
+        );
+        let done = wait_job(&env.manager, job["id"].as_str().unwrap()).await;
+        assert_eq!(done["status"], "partial", "{done}");
+        assert_eq!(done["step_limit_reached"], false);
+        assert_eq!(provider.calls.lock().unwrap().len(), 13);
+        assert_eq!(done["result"]["message"], STALL_STOP_MESSAGE);
+        let warnings = done["result"]["warnings"].as_array().unwrap();
+        assert!(warnings.iter().any(|warning| {
+            let text = warning.as_str().unwrap();
+            text.contains("连续 13 轮模型调用未产生任何写入") && text.contains("已停止该任务")
+        }));
+        assert_eq!(
+            done["result"]["model_rounds"].as_array().unwrap().len(),
+            13
+        );
     }
 
 }

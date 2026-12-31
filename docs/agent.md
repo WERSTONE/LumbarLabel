@@ -27,6 +27,26 @@ AI 助手是可选的、任务型、**只生成草稿**的视觉标注助手。�
 
 `track_frames` 以当前帧之后的剩余帧为上限自动截断；每帧最多 5 个模型步骤，已有记录/缺失的椎体不会被改写；整批写入合并为一条撤销历史（`Agent：批量跟踪草稿`）。缺少可跟踪后续帧或处于盲标 repeat 时 API 返回 400。`annotate_frame` 也会排除当前作用域已有记录（measurement 或 missing，含 confirmed/draft）的椎体，只把尚未记录且有模板的节段作为必需目标；盲标 repeat 只读取 repeat 记录，不读取主标注。
 
+## 工作流与观察护栏（Prompt 对齐契约）
+
+System/Task Prompt 要求模型采用类人的“**粗定位 → 局部拟合/调整 → 验证 → 立即写入**”流程，避免只观察不写入：
+
+- 观察是昂贵的：渲染图片会自动进入模型上下文；同一工具 + 相同参数的紧邻重复调用会被运行时拒绝（返回中文错误，提示改走 `fit_template` / `render_vertebra` / `adjust_candidate` / 保存 / `mark_missing`）。模型遇到重复或超预算错误时应立即换动作，而不是重试相同调用。
+- 先取上下文/模板（`get_frame_context` + `list_templates` 可并行），再优先获得粗候选（`track_from_previous`、`propose_chain_from_seed(s)`，或按模板 `initial_lam_hint` 人工估算），随后用 `render_vertebra` 局部检查、`fit_template` 拟合、必要时 `adjust_candidate` 小幅移动/缩放/旋转修正，最多再局部验证一次，最后必须 `save_draft/save_drafts` 或 `mark_missing`。`render_frame` 仅作一次全帧概览（最好带 grid/candidates），之后用 `render_vertebra` 局部裁剪/放大/终板视图，不再反复全帧检查。
+- 观察硬上限（每任务；`track_frames` 每帧独立计数）：
+
+| 任务 | render_frame | render_template | render_vertebra | render_grid + render_landmarks | fit_template | adjust_candidate |
+| --- | --- | --- | --- | --- | --- | --- |
+| `annotate_vertebra` | ≤1 | ≤1 | ≤3 | ≤1 | ≤2 | ≤2 |
+| `annotate_frame` | ≤2 | ≤1 | ≤4 | ≤1 | ≤8（同椎体≤2） | ≤6 |
+| `review` | ≤1 | ≤1 | ≤2 | ≤1 | — | — |
+| `track_frames`（每帧） | ≤1 | ≤1 | ≤2 | ≤1 | ≤4 | — |
+
+- 单节段任务应在约 6–10 步内收敛；两次局部观察无改善必须决策（保存最佳候选或标记缺失），不能耗尽步数或只观察不写入。
+- 候选质量：尊重 `track_from_previous` / `propose_chain` 返回的 `trusted`、`low_confidence`、`untracked`、`conflict`、`conflict_vertebra`、`warnings`。若候选与当前帧已有测量（例如其他已确认椎体）显著重叠，会返回 `trusted=false`、`low_confidence=true`、`conflict="existing_measurement_overlap"`、`conflict_vertebra` 及 warnings；此类冲突候选**不可直接保存**，必须改为独立放置 + 拟合，或 `mark_missing` 并说明原因。`fit_template` 低分或备选冲突不是自动失败，但需要局部核对或标记缺失。
+- `review` 只读：先取 context/QC（blind repeat 仅 context），仅在信息不足且暴露了渲染工具时允许一次 `render_frame`，随后给出 ≤5 条中文要点，不循环观察。
+- 运行时另有 token 预算与错误熔断；Prompt 主动减少无效观察与重复调用，模型应尽早写入或标记缺失。
+
 ## 配置
 
 设置弹窗分“AI 助手 / 数据 / MCP 服务”三部分：启用开关、服务预设（自定义 / OpenAI / BigModel / DashScope / Ollama 本地）、Base URL、模型、最大步骤、API Key、测试连接、测试图像与工具（`/api/agent/test_capabilities` 用合成图 + tool calling 验证）、数据目录（可复制，更改立即生效并记住，未保存的 AI 设置不会丢失）、MCP stdio 启动命令（可复制）与版本。切换预设或修改 Base URL 会清空 Key 输入并提示重新输入；修改 Base URL 保存且不提供新 Key 时后端自动清除旧 Key；测试覆盖到不同服务地址时不会回退使用旧 Key；清除 Key 需二次确认，provider 错误信息会脱敏 Key/Bearer。

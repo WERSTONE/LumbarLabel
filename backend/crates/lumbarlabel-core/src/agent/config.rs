@@ -109,6 +109,9 @@ pub fn redact_secrets(text: &str, secrets: &[&str]) -> String {
 pub struct ProviderError {
     pub message: String,
     pub status: Option<u16>,
+    /// True when the failure was a connect/request timeout. Used internally by
+    /// the provider retry loop; never surfaced as raw reqwest details.
+    pub timed_out: bool,
 }
 
 impl ProviderError {
@@ -116,6 +119,7 @@ impl ProviderError {
         Self {
             message: message.into(),
             status: None,
+            timed_out: false,
         }
     }
 
@@ -123,11 +127,24 @@ impl ProviderError {
         Self {
             message: message.into(),
             status,
+            timed_out: false,
+        }
+    }
+
+    pub fn timeout(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            status: None,
+            timed_out: true,
         }
     }
 
     pub fn status(&self) -> Option<u16> {
         self.status
+    }
+
+    pub fn timed_out(&self) -> bool {
+        self.timed_out
     }
 }
 

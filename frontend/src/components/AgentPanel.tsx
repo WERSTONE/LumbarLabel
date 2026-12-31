@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { buildAgentPreviewUrl, fetchTrackPreflight, safeErrorMessage } from '../api/client';
 import type {
   AgentConfig,
@@ -8,6 +8,7 @@ import type {
   AgentJobSnapshot,
   AgentMissing,
   AgentTask,
+  AgentToolEvent,
   AgentTrackPreflight,
   FrameInfo,
   Vertebra,
@@ -22,7 +23,11 @@ import {
   actionableEvents,
   agentActionKind,
   agentEventRound,
+  agentStepTiming,
   describeAgentAction,
+  formatAgentDuration,
+  formatAgentMs,
+  formatAgentTokens,
   formatMissingReason,
   readableAgentError,
   type AgentActionKind,
@@ -133,6 +138,69 @@ function readableAgentWarning(warning: string): string {
   );
 }
 
+function renderInlineAgentMarkdown(text: string): ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, index) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={index}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code key={index} className="agent-md-code">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <Fragment key={index}>{part}</Fragment>;
+  });
+}
+
+function AgentMessageText({ text }: { text: string }) {
+  const lines = text.split(/\r?\n/);
+  return (
+    <div className="agent-md">
+      {lines.map((line, index) => {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          return <div key={index} className="agent-md-spacer" aria-hidden="true" />;
+        }
+        const bullet = trimmed.match(/^(\d+[.)]|[-*•])\s+(.*)$/);
+        if (bullet) {
+          return (
+            <div key={index} className="agent-md-line is-bullet">
+              <span className="agent-md-bullet" aria-hidden="true">
+                {bullet[1] === '-' || bullet[1] === '*' || bullet[1] === '•'
+                  ? '•'
+                  : bullet[1]}
+              </span>
+              <span className="agent-md-text">
+                {renderInlineAgentMarkdown(bullet[2])}
+              </span>
+            </div>
+          );
+        }
+        return (
+          <div key={index} className="agent-md-line">
+            <span className="agent-md-text">
+              {renderInlineAgentMarkdown(trimmed)}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function agentStatusLabel(
+  job: AgentJobSnapshot,
+  status: string,
+): string {
+  if (status === 'partial' && job.step_limit_reached !== true) {
+    return '部分完成';
+  }
+  return STATUS_LABELS[status] ?? status;
+}
+
 function AgentStepThumb({
   src,
   alt,
@@ -140,11 +208,11 @@ function AgentStepThumb({
   src: string;
   alt: string;
 }) {
-  const [failed, setFailed] = useState(false);
+  const [state, setState] = useState<'loading' | 'loaded' | 'error'>('loading');
   useEffect(() => {
-    setFailed(false);
+    setState('loading');
   }, [src]);
-  if (failed) {
+  if (state === 'error') {
     return (
       <span
         className="agent-process-thumb is-fallback"
@@ -156,15 +224,30 @@ function AgentStepThumb({
       </span>
     );
   }
+  const loaded = state === 'loaded';
   return (
-    <img
-      className="agent-process-thumb"
-      src={src}
-      alt={alt}
-      loading="lazy"
-      decoding="async"
-      onError={() => setFailed(true)}
-    />
+    <span
+      className={`agent-process-thumb-slot${loaded ? ' is-loaded' : ' is-loading'}`}
+    >
+      {!loaded ? (
+        <span
+          className="agent-process-thumb-skeleton"
+          role="img"
+          aria-label={`${alt}（加载中）`}
+        >
+          <Icon name="eye" size={12} />
+        </span>
+      ) : null}
+      <img
+        className={`agent-process-thumb${loaded ? ' is-loaded' : ''}`}
+        src={src}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        onLoad={() => setState('loaded')}
+        onError={() => setState('error')}
+      />
+    </span>
   );
 }
 
@@ -173,27 +256,42 @@ function AgentPreviewPanel({
 }: {
   job: AgentJobSnapshot;
 }) {
-  const [failed, setFailed] = useState(false);
+  const [state, setState] = useState<'loading' | 'loaded' | 'error'>('loading');
   const src = buildAgentPreviewUrl(job.id, job.preview_version);
   useEffect(() => {
-    setFailed(false);
+    setState('loading');
   }, [src]);
+  const failed = state === 'error';
+  const loaded = state === 'loaded';
   return (
-    <div className={`agent-preview${failed ? ' is-fallback' : ''}`}>
+    <div
+      className={`agent-preview${failed ? ' is-fallback' : ''}${
+        !failed && !loaded ? ' is-loading' : ''
+      }${loaded ? ' is-loaded' : ''}`}
+    >
       {failed ? (
         <div className="agent-preview-fallback" role="status">
           <Icon name="alert" size={14} />
           <span>预览不可用</span>
         </div>
       ) : (
-        <img
-          key={job.preview_version}
-          src={src}
-          alt={job.repeat ? `盲标 ${job.repeat} · AI 预览图` : 'AI 预览图'}
-          loading="lazy"
-          decoding="async"
-          onError={() => setFailed(true)}
-        />
+        <>
+          {!loaded ? (
+            <div className="agent-preview-skeleton" role="status">
+              <span className="spinner spinner-sm" aria-hidden="true" />
+              <span>预览加载中…</span>
+            </div>
+          ) : null}
+          <img
+            key={job.preview_version}
+            src={src}
+            alt={job.repeat ? `盲标 ${job.repeat} · AI 预览图` : 'AI 预览图'}
+            loading="lazy"
+            decoding="async"
+            onLoad={() => setState('loaded')}
+            onError={() => setState('error')}
+          />
+        </>
       )}
     </div>
   );
@@ -201,6 +299,49 @@ function AgentPreviewPanel({
 
 function isRunning(job: AgentJobSnapshot | null): boolean {
   return isAgentRunning(job);
+}
+
+function formatJobMetrics(job: AgentJobSnapshot): string {
+  if (isRunning(job)) return '';
+  const parts: string[] = [];
+  const started = job.started_at;
+  const finished = job.finished_at;
+  if (
+    typeof started === 'number' &&
+    Number.isFinite(started) &&
+    typeof finished === 'number' &&
+    Number.isFinite(finished)
+  ) {
+    const duration = formatAgentDuration(finished - started);
+    if (duration) parts.push(duration);
+  }
+  const tokens = formatAgentTokens(job.result?.usage?.total_tokens);
+  if (tokens) parts.push(tokens);
+  const rounds = Array.isArray(job.result?.model_rounds)
+    ? job.result.model_rounds
+    : [];
+  let modelMs = 0;
+  let toolMs = 0;
+  for (const round of rounds) {
+    if (!round || typeof round !== 'object') continue;
+    if (
+      typeof round.model_ms === 'number' &&
+      Number.isFinite(round.model_ms) &&
+      round.model_ms > 0
+    ) {
+      modelMs += round.model_ms;
+    }
+    if (
+      typeof round.tool_ms === 'number' &&
+      Number.isFinite(round.tool_ms) &&
+      round.tool_ms > 0
+    ) {
+      toolMs += round.tool_ms;
+    }
+  }
+  if (modelMs > 0) parts.push(`模型 ${formatAgentMs(modelMs)}`);
+  if (toolMs > 0) parts.push(`工具 ${formatAgentMs(toolMs)}`);
+  return parts.join(' · ');
 }
 
 function conflictLabel(conflict: string): string {
@@ -299,6 +440,10 @@ function AgentRunningControls({
       ) : null}
     </span>
   );
+}
+
+function toolLabelFor(event: AgentToolEvent, title: string): string {
+  return event.name && event.name !== title ? event.name : '';
 }
 
 interface AgentProcessTimelineProps {
@@ -531,13 +676,20 @@ function AgentProcessTimeline({
               }
               if (skippedCount > 0) detailParts.push(`跳过 ${skippedCount} 项`);
               const detail = detailParts.join(' · ');
-              const hasSkipped = skippedCount > 0;
+              const timing = agentStepTiming(data);
               const tooltipDetail = conflict ? conflictLabel(conflict) : detail;
-              const rawTitle = [title, tooltipDetail]
+              const rawTitle = [
+                title,
+                toolLabelFor(event, title),
+                timing,
+                tooltipDetail,
+              ]
                 .filter(Boolean)
                 .join(' · ');
               const isError = eventError;
-              const isConflictRow = Boolean(conflict) || hasSkipped;
+              // Only backend-reported conflicts get conflict styling; plain
+              // tool/guardrail failures are shown as errors ("失败").
+              const isConflictRow = Boolean(conflict);
               const isSelected = liveMode
                 ? index === stepCount - 1
                 : event.seq === selectedStepSeq;
@@ -546,8 +698,9 @@ function AgentProcessTimeline({
                 Number.isFinite(data.preview_version)
                   ? data.preview_version
                   : null;
-              const toolLabel =
-                event.name && event.name !== title ? event.name : '';
+              const toolLabel = toolLabelFor(event, title);
+              const singleRound =
+                round !== null && (roundCounts.get(round) ?? 0) <= 1;
               const kindMeta = ACTION_KIND_META[kind];
               return (
                 <Fragment key={`${event.seq}-${index}`}>
@@ -595,6 +748,28 @@ function AgentProcessTimeline({
                           <span className="agent-step-title" title={title}>
                             {title}
                           </span>
+                          {isSelected ? (
+                            <span className="agent-step-flag">
+                              {liveMode ? '当前' : '回放'}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="agent-step-meta-row">
+                          <span
+                            className={`agent-step-kind is-kind-${kind}`}
+                          >
+                            {kind === 'error' && conflict
+                              ? '冲突'
+                              : kindMeta.label}
+                          </span>
+                          {singleRound && round !== null ? (
+                            <span
+                              className="agent-step-round"
+                              title={`模型第 ${round} 轮`}
+                            >
+                              R{round}
+                            </span>
+                          ) : null}
                           {toolLabel ? (
                             <span
                               className="agent-process-tool"
@@ -603,40 +778,23 @@ function AgentProcessTimeline({
                               {toolLabel}
                             </span>
                           ) : null}
-                          {isSelected ? (
-                            <span className="agent-step-flag">
-                              {liveMode ? '当前' : '回放'}
+                          {timing ? (
+                            <span
+                              className="agent-step-timing"
+                              title={timing}
+                            >
+                              {timing}
+                            </span>
+                          ) : null}
+                          {detail ? (
+                            <span
+                              className="agent-step-detail"
+                              title={detail}
+                            >
+                              {detail}
                             </span>
                           ) : null}
                         </span>
-                        {detail || conflict ? (
-                          <span className="agent-step-meta-row">
-                            <span
-                              className={`agent-step-kind is-kind-${kind}`}
-                            >
-                              {kind === 'error' && conflict
-                                ? '冲突'
-                                : kindMeta.label}
-                            </span>
-                            {round !== null &&
-                            (roundCounts.get(round) ?? 0) <= 1 ? (
-                              <span
-                                className="agent-step-round"
-                                title={`模型第 ${round} 轮`}
-                              >
-                                R{round}
-                              </span>
-                            ) : null}
-                            {detail ? (
-                              <span
-                                className="agent-step-detail"
-                                title={detail}
-                              >
-                                {detail}
-                              </span>
-                            ) : null}
-                          </span>
-                        ) : null}
                         {conflict ? (
                           <span className="agent-process-conflict">
                             {conflictLabel(conflict)}
@@ -783,7 +941,7 @@ function JobView({
   const isTrack = job.task === 'track_frames';
   const trackGroups = isTrack ? groupTrackResults(job) : [];
   const terminal = !running;
-  const statusLabel = STATUS_LABELS[status] ?? status;
+  const statusLabel = agentStatusLabel(job, status);
   const showMessage =
     job.task === 'review' ||
     (!counts &&
@@ -797,6 +955,7 @@ function JobView({
     terminal && counts > 0 && Boolean(onOpenReviewQueue);
   const showUndo = terminal && result.history_recorded && canUndoJob;
   const showActions = showRetry || showReviewQueue || showUndo;
+  const metricsText = formatJobMetrics(job);
 
   const renderDraftRow = (draft: AgentDraft, showFrame: boolean) => {
     const level = draft.vertebra as Vertebra;
@@ -871,7 +1030,7 @@ function JobView({
               ? '暂停中…'
               : jobPausedConfirmed
                 ? '已暂停'
-                : STATUS_LABELS[status] ?? status}
+                : statusLabel}
         </span>
         <span className="agent-job-head-right">
           {job.repeat ? (
@@ -914,11 +1073,16 @@ function JobView({
       ) : null}
 
       {showMessage && result.message ? (
-        <div className="agent-message">{result.message}</div>
+        <div className="agent-message">
+          <AgentMessageText text={result.message} />
+        </div>
       ) : null}
 
       {result.model_note ? (
-        <div className="agent-model-note">{result.model_note}</div>
+        <div className="agent-model-note">
+          <span className="agent-model-note-label">模型说明</span>
+          <AgentMessageText text={result.model_note} />
+        </div>
       ) : null}
 
       {terminal && counts > 0 ? (
@@ -932,6 +1096,13 @@ function JobView({
           {warnings.length > 0 ? (
             <span className="chip chip-yellow">提示 {warnings.length}</span>
           ) : null}
+        </div>
+      ) : null}
+
+      {metricsText ? (
+        <div className="agent-metrics" title={`运行指标：${metricsText}`}>
+          <Icon name="chart" size={11} />
+          <span className="agent-metrics-text">{metricsText}</span>
         </div>
       ) : null}
 
@@ -1548,7 +1719,7 @@ export function AgentPanel({
                       ? '暂停中…'
                       : itemStatus === 'running' && item.paused
                         ? '已暂停'
-                        : STATUS_LABELS[itemStatus] ?? itemStatus}
+                        : agentStatusLabel(item, itemStatus)}
                   </span>
                 </button>
               );
