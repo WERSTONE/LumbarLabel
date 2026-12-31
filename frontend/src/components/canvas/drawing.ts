@@ -134,6 +134,8 @@ function layoutChip(
   bounds?: LabelBounds | null,
   maxWidth?: number,
 ): ChipLayout {
+  ctx.save();
+  ctx.font = `600 ${fontSize}px ${FONT_STACK}`;
   const padX = chip ? 5 : 4;
   const height = fontSize + (chip ? 8 : 7);
   let allowed = Number.POSITIVE_INFINITY;
@@ -148,6 +150,7 @@ function layoutChip(
     ? truncateToWidth(ctx, text, innerMax, fontSize)
     : text;
   const width = measureTextWidth(ctx, fitted, fontSize) + padX * 2;
+  ctx.restore();
   return { text: fitted, width, height, padX };
 }
 
@@ -959,6 +962,7 @@ function ghostAngleText(angle: number): string {
 function ghostActionVerb(action: string | null | undefined): string {
   if (action === 'fit') return '拟合';
   if (action === 'transform') return '调整';
+  if (action === 'locate') return '定位';
   if (action === 'observe_vertebra' || action === 'observe_frame') return '放置';
   if (action === 'propose' || action === 'track') return '放置';
   return '候选';

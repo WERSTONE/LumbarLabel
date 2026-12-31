@@ -35,6 +35,8 @@ export interface AgentGhost {
   reason?: string | null;
   label?: string | null;
   score?: number | null;
+  confidence?: number | null;
+  source?: string | null;
   seq: number;
   action?: string | null;
   tool?: string | null;
@@ -46,6 +48,8 @@ const TOOL_ACTION_MAP: Record<string, string> = {
   render_vertebra: 'observe_vertebra',
   render_grid: 'observe_grid',
   render_landmarks: 'observe_landmarks',
+  locate_vertebrae: 'locate',
+  render_bone_enhanced: 'observe_bone',
   adjust_candidate: 'transform',
   propose_chain_from_seed: 'propose',
   propose_chain_from_seeds: 'propose',
@@ -64,6 +68,7 @@ export type AgentActionKind =
   | 'read'
   | 'render'
   | 'observe'
+  | 'locate'
   | 'candidate'
   | 'fit'
   | 'adjust'
@@ -75,6 +80,7 @@ export type AgentActionKind =
 const CANDIDATE_ACTIONS = new Set([
   'observe_frame',
   'observe_vertebra',
+  'locate',
   'propose',
   'track',
   'transform',
@@ -174,6 +180,7 @@ export function agentActionKind(
   if (action === 'save_draft' || action === 'save_drafts') return 'save';
   if (action === 'fit') return 'fit';
   if (action === 'transform' || action === 'adjust_candidate') return 'adjust';
+  if (action === 'locate') return 'locate';
   if (action === 'propose' || action === 'track') return 'candidate';
   if (action === 'read' || action === 'context') return 'read';
   if (
@@ -184,7 +191,7 @@ export function agentActionKind(
   ) {
     return 'render';
   }
-  if (action === 'observe_vertebra') return 'observe';
+  if (action === 'observe_vertebra' || action === 'observe_bone') return 'observe';
   return 'other';
 }
 
@@ -367,11 +374,28 @@ function candidateScore(
   candidate: Partial<AgentActionCandidate>,
   data: AgentActionData,
 ): number | null {
+  const direct = finiteNumber(candidate.score);
+  if (direct !== null) return direct;
   const fitScore = finiteNumber(data.fit?.score);
   if (fitScore !== null) return fitScore;
-  const direct = finiteNumber(data.score);
-  if (direct !== null) return direct;
-  return finiteNumber((candidate as Record<string, unknown>).score);
+  return finiteNumber(data.score);
+}
+
+function candidateConfidence(
+  candidate: Partial<AgentActionCandidate>,
+): number | null {
+  return finiteNumber(candidate.confidence);
+}
+
+function candidateSource(
+  candidate: Partial<AgentActionCandidate>,
+  data: AgentActionData,
+): string | null {
+  return (
+    text(candidate.source) ??
+    text((candidate as Record<string, unknown>).source) ??
+    text(data.source)
+  );
 }
 
 function reasonText(data: AgentActionData): string | null {
@@ -410,6 +434,8 @@ function setCandidateGhost(
       reason: reasonText(data),
       label: null,
       score: candidateScore(candidate, data),
+      confidence: candidateConfidence(candidate),
+      source: candidateSource(candidate, data),
       seq: event.seq,
       action,
       tool: tools,
@@ -682,6 +708,16 @@ export function transformSummary(
   return `(${Math.round(cx)},${Math.round(cy)}) ×${lam.toFixed(2)} ${formatAngle(angle)}`;
 }
 
+function locateWarningText(data: AgentActionData): string | null {
+  const warnings = Array.isArray(data.warnings)
+    ? data.warnings
+        .map((item) => (typeof item === 'string' ? item.trim() : ''))
+        .filter(Boolean)
+    : [];
+  if (warnings.length > 0) return warnings[0];
+  return text(data.message) ?? text(data.detail);
+}
+
 function describeDelta(data: AgentActionData): string {
   const delta = data.delta;
   if (!delta || typeof delta !== 'object') return '';
@@ -761,6 +797,23 @@ export function describeAgentAction(event: AgentToolEvent | null | undefined): s
     const placement = describeCandidatesPlacement('放置', data, candidates);
     if (candidates.length > 0) return placement;
     return action === 'track' ? '跟踪候选' : '生成候选';
+  }
+  if (action === 'locate') {
+    if (candidates.length > 0) {
+      const names: string[] = [];
+      for (const candidate of candidates) {
+        const name = candidateVertebra(candidate, data, candidates.length);
+        if (name && !names.includes(name)) names.push(name);
+      }
+      const head = `定位 ${candidates.length} 个候选`;
+      return names.length > 0 ? `${head}（${names.join('、')}）` : head;
+    }
+    const warning = locateWarningText(data);
+    if (warning) return `未定位到候选（${warning}）`;
+    return '未定位到候选';
+  }
+  if (action === 'observe_bone') {
+    return '骨增强视图';
   }
   if (action === 'observe_vertebra') {
     if (candidates.length > 0) {

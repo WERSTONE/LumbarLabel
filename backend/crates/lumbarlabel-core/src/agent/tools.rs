@@ -166,6 +166,22 @@ fn build_tool_defs() -> Vec<(&'static str, Value)> {
         ),
     );
     push(
+        "locate_vertebrae",
+        tool(
+            "locate_vertebrae",
+            "Deterministic global template localization with chain constraints; returns high-accuracy candidates and an overlay preview. Call once early (before manual guessing) and pass returned candidates directly to render_vertebra / save_draft(s); do not repeat calls or rewrite cx/cy/lam/phi_deg by eye. Read-only. Optional vertebrae filters returned levels; include_alternatives adds per-level alternatives.",
+            Some(json!({
+                "vertebrae": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": VERTEBRAE},
+                    "description": "optional subset of levels; omit to return all detected levels"
+                },
+                "include_alternatives": {"type": "boolean", "default": false},
+            })),
+            None,
+        ),
+    );
+    push(
         "render_template",
         tool(
             "render_template",
@@ -182,7 +198,7 @@ fn build_tool_defs() -> Vec<(&'static str, Value)> {
         "render_frame",
         tool(
             "render_frame",
-            "Render enhanced whole frame with optional grid and candidate overlays. Whole-frame overview only: call once (prefer with grid/candidates); repeating the same or bare no-arg render yields no new information and is rejected by the runtime. After the overview use render_vertebra for local checks. Returns image + metadata.",
+            "Render enhanced whole frame (fallback overview) with optional grid and candidate overlays. Prefer locate_vertebrae first and render_vertebra / render_bone_enhanced for local checks; call render_frame once only when you truly need a whole-frame overview (prefer with grid/candidates). Repeating the same or bare no-arg render yields no new information and is rejected by the runtime. After the overview use render_vertebra for local checks. Returns image + metadata.",
             Some(json!({
                 "candidates": {
                     "type": "array",
@@ -201,6 +217,19 @@ fn build_tool_defs() -> Vec<(&'static str, Value)> {
                 "grid_step": {"type": "number"},
                 "title": {"type": "string"},
                 "auto_crop": {"type": "boolean"},
+            })),
+            None,
+        ),
+    );
+    push(
+        "render_bone_enhanced",
+        tool(
+            "render_bone_enhanced",
+            "Render a bone-enhanced + spine-mask view (suppresses soft tissue/background, highlights vertebral bodies and endplates) for low-contrast visual verification. Coordinates are 1:1 with the original image. Call at most once; do not loop renders. Read-only. Returns image + metadata.",
+            Some(json!({
+                "spine_mask": {"type": "boolean", "default": true},
+                "grid": {"type": "boolean", "default": false},
+                "max_size": {"type": "integer", "minimum": 300, "maximum": 1200},
             })),
             None,
         ),
@@ -291,7 +320,7 @@ fn build_tool_defs() -> Vec<(&'static str, Value)> {
         "fit_template",
         tool(
             "fit_template",
-            "Refine a rough candidate by aligning the template contour/endplate to image edges (read-only). Place a rough candidate first (track_from_previous/propose_chain or estimate), then fit; provide vertebra plus candidate (cx/cy/lam/phi_deg or bbox/quad/endplate_points) or explicit cx/cy/lam/phi_deg. Returns best fitted candidate, score, improvement and top alternatives; check score/alternatives and conflicts, inspect locally with render_vertebra before saving. Prefer this over guessing precise cx/cy/lam/phi_deg by eye.",
+            "Refine a rough candidate by aligning the template contour/endplate to image edges (read-only). Place a rough candidate first (prefer locate_vertebrae candidates; fallback track_from_previous/propose_chain or estimate), then fit only when the preview is visibly off; provide vertebra plus candidate (cx/cy/lam/phi_deg or bbox/quad/endplate_points) or explicit cx/cy/lam/phi_deg. Returns best fitted candidate, score, improvement and top alternatives; check score/alternatives and conflicts, inspect locally with render_vertebra before saving. Prefer this over guessing precise cx/cy/lam/phi_deg by eye.",
             Some(json!({
                 "vertebra": vertebra_prop(),
                 "candidate": {"type": "object", "properties": candidate_props()},
@@ -354,7 +383,7 @@ fn build_tool_defs() -> Vec<(&'static str, Value)> {
         "track_from_previous",
         tool(
             "track_from_previous",
-            "Propose initial candidates for this frame by local similarity tracking from the nearest annotated neighbor frames. Read-only, never writes; unavailable in blind/repeat scope. Results may include trusted/low_confidence/untracked/conflict/warnings; conflict=existing_measurement_overlap (with conflict_vertebra) warns that a candidate significantly overlaps an existing measurement such as a confirmed other vertebra — do NOT save such a candidate directly; verify locally and place independently + fit, or mark_missing with a reason. Re-render/verify before saving.",
+            "Fallback initializer when locate_vertebrae misses levels or fails: propose initial candidates for this frame by local similarity tracking from the nearest annotated neighbor frames. Read-only, never writes; unavailable in blind/repeat scope. Results may include trusted/low_confidence/untracked/conflict/warnings; conflict=existing_measurement_overlap (with conflict_vertebra) warns that a candidate significantly overlaps an existing measurement such as a confirmed other vertebra — do NOT save such a candidate directly; verify locally and place independently + fit, or mark_missing with a reason. Re-render/verify before saving.",
             Some(json!({
                 "vertebrae": {
                     "type": "array",
@@ -456,8 +485,10 @@ pub const READ_ONLY_TOOLS: &[&str] = &[
     "get_frame_context",
     "list_templates",
     "get_qc_issues",
+    "locate_vertebrae",
     "render_template",
     "render_frame",
+    "render_bone_enhanced",
     "render_vertebra",
     "render_grid",
     "render_landmarks",
@@ -475,8 +506,10 @@ pub const TOOL_TITLES: &[(&str, &str)] = &[
     ("get_frame_context", "读取当前帧"),
     ("list_templates", "查看模板"),
     ("get_qc_issues", "读取质控提示"),
+    ("locate_vertebrae", "确定性定位"),
     ("render_template", "渲染模板"),
     ("render_frame", "渲染帧"),
+    ("render_bone_enhanced", "骨增强视图"),
     ("render_vertebra", "渲染候选"),
     ("render_grid", "渲染网格"),
     ("render_landmarks", "校验层级点位"),
@@ -586,7 +619,7 @@ pub fn tool_event_detail(name: &str, args: &Value) -> String {
             _ => String::new(),
         },
         "propose_chain_from_seed" => truthy_str(args.get("vertebra")),
-        "track_from_previous" => match args.get("vertebrae") {
+        "track_from_previous" | "locate_vertebrae" => match args.get("vertebrae") {
             Some(Value::Array(levels)) => {
                 levels.iter().map(py_str).collect::<Vec<_>>().join("、")
             }
@@ -600,13 +633,15 @@ pub fn tool_event_detail(name: &str, args: &Value) -> String {
 mod tests {
     use super::*;
 
-    const EXPECTED_TOOLS: [&str; 17] = [
+    const EXPECTED_TOOLS: [&str; 19] = [
         "get_annotation_guide",
         "get_frame_context",
         "list_templates",
         "get_qc_issues",
+        "locate_vertebrae",
         "render_template",
         "render_frame",
+        "render_bone_enhanced",
         "render_vertebra",
         "render_grid",
         "render_landmarks",
@@ -657,8 +692,10 @@ mod tests {
         assert!(required("get_frame_context").is_empty());
         assert!(required("list_templates").is_empty());
         assert!(required("get_qc_issues").is_empty());
+        assert!(required("locate_vertebrae").is_empty());
         assert_eq!(required("render_template"), vec!["vertebra"]);
         assert!(required("render_frame").is_empty());
+        assert!(required("render_bone_enhanced").is_empty());
         assert_eq!(required("render_vertebra"), vec!["vertebra"]);
         assert!(required("render_grid").is_empty());
         assert_eq!(required("render_landmarks"), vec!["landmarks"]);
@@ -760,8 +797,23 @@ mod tests {
                 .unwrap()
                 .to_string()
         };
+        let locate = desc("locate_vertebrae");
+        assert!(locate.contains("Deterministic global template localization"));
+        assert!(locate.contains("chain constraints"));
+        assert!(locate.contains("render_vertebra"));
+        assert!(locate.contains("save_draft"));
+        assert!(locate.contains("do not repeat calls"));
+
+        let bone = desc("render_bone_enhanced");
+        assert!(bone.contains("bone-enhanced"));
+        assert!(bone.contains("spine-mask"));
+        assert!(bone.contains("1:1"));
+        assert!(bone.contains("do not loop renders"));
+
         let render_frame = desc("render_frame");
-        assert!(render_frame.contains("call once"));
+        assert!(render_frame.contains("fallback overview"));
+        assert!(render_frame.contains("Prefer locate_vertebrae"));
+        assert!(render_frame.contains("call render_frame once"));
         assert!(render_frame.contains("no new information"));
         assert!(render_frame.contains("use render_vertebra"));
 
@@ -771,11 +823,14 @@ mod tests {
 
         let fit_template = desc("fit_template");
         assert!(fit_template.contains("rough candidate first"));
+        assert!(fit_template.contains("locate_vertebrae"));
         assert!(fit_template.contains("score"));
         assert!(fit_template.contains("alternatives"));
         assert!(fit_template.contains("conflicts"));
 
         let track = desc("track_from_previous");
+        assert!(track.contains("Fallback initializer"));
+        assert!(track.contains("locate_vertebrae"));
         for needle in [
             "trusted",
             "low_confidence",
@@ -829,6 +884,24 @@ mod tests {
         assert_eq!(track["max_lookback"]["maximum"], 60);
         assert_eq!(track["vertebrae"]["items"]["enum"], json!(VERTEBRAE));
 
+        let locate =
+            &tool_def("locate_vertebrae").unwrap()["function"]["parameters"]["properties"];
+        assert_eq!(locate["vertebrae"]["items"]["enum"], json!(VERTEBRAE));
+        assert_eq!(locate["include_alternatives"]["type"], "boolean");
+        assert_eq!(locate["include_alternatives"]["default"], false);
+        assert_eq!(locate.as_object().unwrap().len(), 2);
+
+        let bone =
+            &tool_def("render_bone_enhanced").unwrap()["function"]["parameters"]
+                ["properties"];
+        assert_eq!(bone["spine_mask"]["type"], "boolean");
+        assert_eq!(bone["spine_mask"]["default"], true);
+        assert_eq!(bone["grid"]["type"], "boolean");
+        assert_eq!(bone["grid"]["default"], false);
+        assert_eq!(bone["max_size"]["type"], "integer");
+        assert_eq!(bone["max_size"]["minimum"], 300);
+        assert_eq!(bone["max_size"]["maximum"], 1200);
+
         let mark_missing =
             &tool_def("mark_missing").unwrap()["function"]["parameters"]["properties"];
         assert_eq!(
@@ -855,7 +928,9 @@ mod tests {
                 "get_qc_issues"
             ]
         );
-        assert_eq!(READ_ONLY_TOOLS.len(), 14);
+        assert_eq!(READ_ONLY_TOOLS.len(), 16);
+        assert!(is_read_only_tool("locate_vertebrae"));
+        assert!(is_read_only_tool("render_bone_enhanced"));
         assert_eq!(WRITE_TOOLS, &["save_draft", "save_drafts", "mark_missing"]);
         for name in READ_ONLY_TOOLS {
             assert!(!WRITE_TOOLS.contains(name), "{name} in both sets");
@@ -870,6 +945,8 @@ mod tests {
             assert!(is_read_only_tool(name));
         }
         assert_eq!(tool_title("render_vertebra"), Some("渲染候选"));
+        assert_eq!(tool_title("locate_vertebrae"), Some("确定性定位"));
+        assert_eq!(tool_title("render_bone_enhanced"), Some("骨增强视图"));
         assert_eq!(tool_title("mark_missing"), Some("标记缺失"));
         assert_eq!(tool_title("unknown"), None);
         assert_eq!(TOOL_TITLES.len(), READ_ONLY_TOOLS.len() + WRITE_TOOLS.len());
@@ -993,5 +1070,11 @@ mod tests {
             tool_event_detail("track_from_previous", &json!({"vertebrae": "L1"})),
             ""
         );
+        assert_eq!(
+            tool_event_detail("locate_vertebrae", &json!({"vertebrae": ["L1", "L2"]})),
+            "L1、L2"
+        );
+        assert_eq!(tool_event_detail("locate_vertebrae", &json!({})), "");
+        assert_eq!(tool_event_detail("render_bone_enhanced", &json!({})), "");
     }
 }

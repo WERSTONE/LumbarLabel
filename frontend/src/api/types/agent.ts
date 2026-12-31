@@ -48,6 +48,8 @@ export interface AgentActionCandidate {
   template_source?: string | null;
   input_mode?: string | null;
   score?: number | null;
+  confidence?: number | null;
+  source?: string | null;
 }
 
 export interface AgentActionData {
@@ -76,6 +78,11 @@ export interface AgentActionData {
   note?: string | null;
   status?: string | null;
   message?: string | null;
+  detail?: string | null;
+  warnings?: string[] | null;
+  score?: number | null;
+  confidence?: number | null;
+  source?: string | null;
   conflict?: string | null;
   skipped?: Array<{ vertebra: string; reason: string }>;
   fit?: {

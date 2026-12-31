@@ -44,6 +44,7 @@ fn extract_candidate(value: &Value) -> Option<Value> {
         "low_confidence",
         "confidence",
         "score",
+        "source",
     ] {
         if let Some(item) = map.get(key) {
             if !item.is_null() {
@@ -120,7 +121,9 @@ fn result_vertebra(args: &Value, result: Option<&Value>) -> Option<String> {
 fn result_candidates(tool: &str, result: &Value) -> Vec<Value> {
     match tool {
         "render_frame" | "propose_chain_from_seed" | "propose_chain_from_seeds"
-        | "track_from_previous" => extract_candidates(result, "candidates"),
+        | "track_from_previous" | "locate_vertebrae" => {
+            extract_candidates(result, "candidates")
+        }
         "render_vertebra" => extract_candidate(result).into_iter().collect(),
         "adjust_candidate" | "fit_template" => extract_candidate(result).into_iter().collect(),
         "save_draft" => extract_candidate(result.get("result").unwrap_or(result))
@@ -134,7 +137,9 @@ fn result_candidates(tool: &str, result: &Value) -> Vec<Value> {
 fn action_name(tool: &str) -> &'static str {
     match tool {
         "render_template" => "select_template",
+        "locate_vertebrae" => "locate",
         "render_frame" => "observe_frame",
+        "render_bone_enhanced" => "observe_bone",
         "render_vertebra" => "observe_vertebra",
         "render_grid" => "observe_grid",
         "render_landmarks" => "observe_landmarks",
@@ -547,5 +552,82 @@ mod tests {
         assert_eq!(chain["action"], "propose");
         assert_eq!(chain["round"], 2);
         assert_eq!(chain["skipped_levels"], json!(["S1"]));
+    }
+
+    #[test]
+    fn locate_and_bone_actions_carry_candidates_preview_and_timing() {
+        let locate_result = json!({
+            "ok": true,
+            "candidates": [{
+                "vertebra": "L1", "cx": 120.5, "cy": 88.25, "lam": 0.3333,
+                "phi_deg": 2.5, "angle_deg": 4.0, "sign": -1,
+                "template_version": 2, "template_source": "高剂量/R01.png",
+                "score": 0.712345, "confidence": 0.9, "source": "global_localizer"
+            }, {
+                "vertebra": "L2", "cx": 121.0, "cy": 160.0, "lam": 0.33,
+                "phi_deg": 1.0, "angle_deg": 2.0, "sign": -1,
+                "template_version": 2, "template_source": "高剂量/R01.png",
+                "score": 0.65, "confidence": 0.8, "source": "global_localizer"
+            }],
+            "alternatives": {},
+            "warnings": []
+        });
+        let data = attach_action_timing(
+            build_action_data(
+                "locate_vertebrae",
+                &json!({"include_alternatives": false}),
+                Some(&locate_result),
+                None,
+                "f0001.png",
+                "低剂量X线序列",
+                Some(5),
+                2,
+            ),
+            Some(120),
+            Some(340),
+        );
+        assert_eq!(data["action"], "locate");
+        assert_eq!(data["round"], 2);
+        assert_eq!(data["preview_version"], 5);
+        assert_eq!(data["model_ms"], 120);
+        assert_eq!(data["tool_ms"], 340);
+        assert_eq!(data["status"], "done");
+        let candidates = data["candidates"].as_array().unwrap();
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0]["vertebra"], "L1");
+        assert_eq!(candidates[0]["cx"], 120.5);
+        assert_eq!(candidates[0]["angle_deg"], 4.0);
+        assert_eq!(candidates[0]["sign"], -1);
+        assert_eq!(candidates[0]["score"], 0.712345);
+        assert_eq!(candidates[0]["confidence"], 0.9);
+        assert_eq!(candidates[0]["source"], "global_localizer");
+
+        let bone = attach_action_timing(
+            build_action_data(
+                "render_bone_enhanced",
+                &json!({"spine_mask": true, "grid": false}),
+                Some(&json!({
+                    "ok": true, "width": 400, "height": 600, "polarity": -1,
+                    "elapsed_ms": 42,
+                    "spine_band": {"center_x": 192.0, "half_width": 60.0},
+                    "options": {"spine_mask": true, "grid": false, "max_size": null}
+                })),
+                None,
+                "f0001.png",
+                "低剂量X线序列",
+                Some(6),
+                3,
+            ),
+            Some(80),
+            Some(42),
+        );
+        assert_eq!(bone["action"], "observe_bone");
+        assert_eq!(bone["round"], 3);
+        assert_eq!(bone["preview_version"], 6);
+        assert_eq!(bone["model_ms"], 80);
+        assert_eq!(bone["tool_ms"], 42);
+        assert_eq!(bone["status"], "done");
+        assert!(bone.get("candidates").is_none());
+        assert!(bone.get("transform").is_none());
     }
 }

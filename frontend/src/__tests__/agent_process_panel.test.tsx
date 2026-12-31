@@ -724,6 +724,107 @@ describe('AgentPanel observability and readable process rows', () => {
     unmount();
   });
 
+  it('renders locate and bone enhancement rows with previews, metrics, and full warnings', () => {
+    const locateWarning =
+      'L4: low confidence (0.38, score 0.34); verify manually';
+    const processEvents: AgentToolEvent[] = [
+      {
+        seq: 1,
+        kind: 'tool',
+        name: 'locate_vertebrae',
+        title: '全局定位椎体',
+        detail: '',
+        status: 'done',
+        time: 1,
+        data: {
+          action: 'locate',
+          tool: 'locate_vertebrae',
+          frame: 'f1.jpg',
+          round: 1,
+          preview_version: 8,
+          model_ms: 1200,
+          tool_ms: 800,
+          candidates: [
+            {
+              vertebra: 'L1',
+              cx: 280,
+              cy: 320,
+              lam: 0.31,
+              phi_deg: 0,
+              angle_deg: 8,
+              sign: 1,
+              score: 0.61,
+              confidence: 0.92,
+              source: 'global_localizer',
+            },
+            {
+              vertebra: 'L2',
+              cx: 290,
+              cy: 430,
+              lam: 0.31,
+              phi_deg: 0,
+              angle_deg: 12,
+              sign: 1,
+              score: 0.35,
+              confidence: 0.4,
+              source: 'global_localizer',
+            },
+          ],
+          warnings: [locateWarning],
+        },
+      },
+      {
+        seq: 2,
+        kind: 'tool',
+        name: 'render_bone_enhanced',
+        title: '骨增强视图',
+        detail: '',
+        status: 'done',
+        time: 2,
+        data: {
+          action: 'observe_bone',
+          tool: 'render_bone_enhanced',
+          frame: 'f1.jpg',
+          round: 2,
+          preview_version: 9,
+          model_ms: 900,
+          tool_ms: 500,
+        },
+      },
+    ];
+    const job = makeJob({ events: processEvents });
+    const { unmount } = render(<AgentPanel {...panelProps({ job })} />);
+    const rows = document.querySelectorAll('.agent-process-step');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].className).toContain('is-kind-locate');
+    expect(rows[0].querySelector('.agent-step-title')?.textContent).toBe(
+      '定位 2 个候选（L1、L2）',
+    );
+    expect(rows[0].querySelector('.agent-step-kind')?.textContent).toBe('定位');
+    const detail = rows[0].querySelector('.agent-step-detail');
+    expect(detail?.textContent).toContain(locateWarning);
+    expect(detail?.getAttribute('title')).toContain(locateWarning);
+    expect(detail?.textContent).toContain('最高 score 0.61');
+    expect(detail?.textContent).toContain('平均置信 0.66');
+    expect(
+      rows[0]
+        .querySelector('.agent-process-step-btn')
+        ?.getAttribute('title'),
+    ).toContain(locateWarning);
+    expect(rows[1].className).toContain('is-kind-observe');
+    expect(rows[1].querySelector('.agent-step-title')?.textContent).toBe(
+      '骨增强视图',
+    );
+    expect(rows[1].querySelector('.agent-step-kind')?.textContent).toBe('观察');
+    const thumbs = document.querySelectorAll<HTMLImageElement>(
+      '.agent-process-thumb',
+    );
+    expect(thumbs).toHaveLength(2);
+    expect(thumbs[0].getAttribute('src')).toContain('v=8');
+    expect(thumbs[1].getAttribute('src')).toContain('v=9');
+    unmount();
+  });
+
   it('labels non-step-limit partial jobs as 部分完成', () => {
     const base = makeJob();
     const job = makeJob({

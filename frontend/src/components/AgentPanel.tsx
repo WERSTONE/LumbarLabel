@@ -100,6 +100,7 @@ const ACTION_KIND_META: Record<
   read: { label: '读取', icon: 'search' },
   render: { label: '渲染', icon: 'layers' },
   observe: { label: '观察', icon: 'eye' },
+  locate: { label: '定位', icon: 'target' },
   candidate: { label: '候选', icon: 'sparkles' },
   fit: { label: '拟合', icon: 'fit' },
   adjust: { label: '调整', icon: 'edit' },
@@ -639,6 +640,17 @@ function AgentProcessTimeline({
                 typeof data?.message === 'string' && data.message.trim()
                   ? data.message.trim()
                   : null;
+              const dataDetailRaw =
+                typeof data?.detail === 'string' && data.detail.trim()
+                  ? data.detail.trim()
+                  : null;
+              const warningsRaw = Array.isArray(data?.warnings)
+                ? data.warnings
+                    .map((item) =>
+                      typeof item === 'string' ? item.trim() : '',
+                    )
+                    .filter(Boolean)
+                : [];
               const detailParts: string[] = [];
               // Conflict rows show a concise Chinese label; errors/detail are
               // translated so raw English API wording stays out of the UI.
@@ -656,9 +668,45 @@ function AgentProcessTimeline({
                     eventError ? readableAgentError(messageRaw) : messageRaw,
                   );
                 }
+                if (dataDetailRaw && !title.includes(dataDetailRaw)) {
+                  candidates.push(dataDetailRaw);
+                }
                 if (reasonRaw) {
                   const reason = formatMissingReason(reasonRaw);
                   if (!title.includes(reason)) candidates.push(reason);
+                }
+                for (const warning of warningsRaw) {
+                  if (!title.includes(warning)) candidates.push(warning);
+                }
+                if (kind === 'locate' && Array.isArray(data?.candidates)) {
+                  const scores: number[] = [];
+                  const confidences: number[] = [];
+                  for (const candidate of data.candidates) {
+                    if (!candidate || typeof candidate !== 'object') continue;
+                    if (
+                      typeof candidate.score === 'number' &&
+                      Number.isFinite(candidate.score)
+                    ) {
+                      scores.push(candidate.score);
+                    }
+                    if (
+                      typeof candidate.confidence === 'number' &&
+                      Number.isFinite(candidate.confidence)
+                    ) {
+                      confidences.push(candidate.confidence);
+                    }
+                  }
+                  if (scores.length > 0) {
+                    candidates.push(
+                      `最高 score ${Math.max(...scores).toFixed(2)}`,
+                    );
+                  }
+                  if (confidences.length > 0) {
+                    const avg =
+                      confidences.reduce((sum, value) => sum + value, 0) /
+                      confidences.length;
+                    candidates.push(`平均置信 ${avg.toFixed(2)}`);
+                  }
                 }
                 for (const rawPart of candidates) {
                   if (!rawPart) continue;

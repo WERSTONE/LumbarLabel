@@ -269,6 +269,102 @@ describe('foldAgentGhosts', () => {
     });
   });
 
+  it('folds locate_vertebrae candidates into locate candidate ghosts with metrics', () => {
+    const events: AgentToolEvent[] = [
+      event(1, {
+        action: 'locate',
+        tool: 'locate_vertebrae',
+        frame: 'f1.jpg',
+        series: 'low',
+        candidates: [
+          {
+            ...baseCandidate,
+            vertebra: 'L1',
+            cx: 280,
+            cy: 320,
+            angle_deg: 8,
+            sign: 1,
+            score: 0.61,
+            confidence: 0.92,
+            source: 'global_localizer',
+          },
+          {
+            ...baseCandidate,
+            vertebra: 'L2',
+            cx: 290,
+            cy: 430,
+            angle_deg: 12,
+            sign: 1,
+            score: 0.35,
+            confidence: 0.4,
+            source: 'global_localizer',
+          },
+        ],
+      }),
+    ];
+    const ghosts = foldAgentGhosts(events);
+    expect(ghosts.map((ghost) => ghost.vertebra)).toEqual(['L1', 'L2']);
+    expect(ghosts[0]).toMatchObject({
+      frame: 'f1.jpg',
+      series: 'low',
+      state: 'candidate',
+      action: 'locate',
+      tool: 'locate_vertebrae',
+      transform: {
+        cx: 280,
+        cy: 320,
+        lam: 0.31,
+        phi_deg: 0,
+        angle_deg: 8,
+        sign: 1,
+      },
+      score: 0.61,
+      confidence: 0.92,
+      source: 'global_localizer',
+    });
+    expect(ghosts[1]).toMatchObject({
+      vertebra: 'L2',
+      action: 'locate',
+      score: 0.35,
+      confidence: 0.4,
+      transform: { angle_deg: 12, sign: 1 },
+    });
+  });
+
+  it('maps tool names to locate and does not create ghosts for bone enhancement', () => {
+    const events: AgentToolEvent[] = [
+      event(1, {
+        tool: 'locate_vertebrae',
+        frame: 'f1.jpg',
+        candidates: [baseCandidate],
+      }),
+      event(2, {
+        action: 'observe_bone',
+        tool: 'render_bone_enhanced',
+        frame: 'f1.jpg',
+        preview_version: 2,
+      }),
+    ];
+    const ghosts = foldAgentGhosts(events);
+    expect(ghosts).toHaveLength(1);
+    expect(ghosts[0]).toMatchObject({
+      vertebra: 'L3',
+      state: 'candidate',
+      action: 'locate',
+      tool: 'locate_vertebrae',
+    });
+    expect(
+      foldAgentGhosts([
+        event(1, {
+          action: 'observe_bone',
+          tool: 'render_bone_enhanced',
+          frame: 'f1.jpg',
+          candidates: [baseCandidate],
+        }),
+      ]),
+    ).toEqual([]);
+  });
+
   it('safely ignores malformed or unknown payloads', () => {
     const events: AgentToolEvent[] = [
       event(1, { action: 'observe_frame', frame: 'f1.jpg', candidates: [{ vertebra: 'L3' } as never] }),
@@ -365,6 +461,43 @@ describe('event helpers and descriptions', () => {
         event(7, null, { kind: 'tool', title: '自定义工具标题' }),
       ),
     ).toBe('自定义工具标题');
+
+    expect(
+      describeAgentAction(
+        event(8, {
+          action: 'locate',
+          tool: 'locate_vertebrae',
+          frame: 'f1.jpg',
+          candidates: [
+            { ...baseCandidate, vertebra: 'L1' },
+            { ...baseCandidate, vertebra: 'L2' },
+            { ...baseCandidate, vertebra: 'L3' },
+          ],
+        }),
+      ),
+    ).toBe('定位 3 个候选（L1、L2、L3）');
+
+    expect(
+      describeAgentAction(
+        event(9, {
+          action: 'locate',
+          tool: 'locate_vertebrae',
+          frame: 'f1.jpg',
+          candidates: [],
+          warnings: ['L5: low confidence; verify manually'],
+        }),
+      ),
+    ).toBe('未定位到候选（L5: low confidence; verify manually）');
+
+    expect(
+      describeAgentAction(
+        event(10, {
+          action: 'observe_bone',
+          tool: 'render_bone_enhanced',
+          frame: 'f1.jpg',
+        }),
+      ),
+    ).toBe('骨增强视图');
   });
 
   it('formats transform summaries', () => {
@@ -399,6 +532,24 @@ describe('timeline kinds, rounds and compact ghost helpers', () => {
       agentActionKind(event(8, { action: 'save_draft', frame: 'f1.jpg', conflict: 'manual_draft' })),
     ).toBe('error');
     expect(agentActionKind(event(9, null, { kind: 'tool', title: 'raw' }))).toBe('other');
+    expect(
+      agentActionKind(
+        event(10, {
+          action: 'locate',
+          tool: 'locate_vertebrae',
+          frame: 'f1.jpg',
+        }),
+      ),
+    ).toBe('locate');
+    expect(
+      agentActionKind(
+        event(11, {
+          action: 'observe_bone',
+          tool: 'render_bone_enhanced',
+          frame: 'f1.jpg',
+        }),
+      ),
+    ).toBe('observe');
 
     expect(agentEventRound(event(1, { round: 2 }))).toBe(2);
     expect(agentEventRound(event(2, { round: 0 }))).toBeNull();

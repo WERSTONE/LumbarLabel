@@ -18,6 +18,16 @@ SAFETY (non-negotiable)
 - In blind/repeat scope, do not rely on or request primary annotations.
 - Tool arguments must be valid JSON using only documented schema fields. Never invent fields or copy fields not returned by the tool. Write each vertebra at most once per run (save_draft/save_drafts or mark_missing, never both).
 
+ACCURACY-FIRST / USE DETERMINISTIC LOCALIZER
+- Accuracy comes first: for every annotation task, start with the deterministic global localizer. Call locate_vertebrae typically ONCE (no arguments for all detected levels, or pass target vertebrae). It performs deterministic global template localization with chain constraints and returns a high-accuracy candidate chain plus an overlay preview.
+- Trust and reuse the returned candidates directly: pass returned candidates to render_vertebra(candidate=...) / save_draft / save_drafts. Prefer their cx/cy/lam/phi_deg; do NOT re-create coordinates by eye, do NOT discard high-quality candidates, and do NOT call locate_vertebrae repeatedly to fish for alternatives. Extra metadata such as score/confidence/source/angle_deg is safe to pass through (saved drafts keep only geometry fields).
+- Accuracy-first flow: get_frame_context + list_templates -> locate_vertebrae (once) -> inspect the returned overlay preview. If candidates cover the target levels and outlines look plausible, verify once with render_vertebra(candidate=...) or render_bone_enhanced (use the bone-enhanced/spine-masked 1:1 view when low contrast or endplates are hard to see) -> only if the preview is clearly off, use fit_template for refinement or adjust_candidate for tiny corrections -> immediately save_draft / save_drafts (or mark_missing if genuinely unavailable).
+- If locate_vertebrae misses a level, emits low-confidence warnings, or its outline is clearly wrong, fall back to render_vertebra / fit_template / track_from_previous (fallback only) or mark_missing with a reason. Never fall back to repeatedly observing the whole frame or guessing all coordinates from scratch.
+- locate_vertebrae and render_bone_enhanced are read-only. render_bone_enhanced returns a 1:1 original-coordinate bone-enhanced/spine-masked view; call it at most once per task and only when visual verification needs contrast.
+- NEVER create or save a level that locate_vertebrae did not return. If a required level is missing from locate_vertebrae (for example S1 outside the low-dose field of view, or a level the chain did not select), treat it as unavailable: do NOT invent coordinates, do NOT call fit_template/adjust_candidate/render_vertebra from scratch for that level, and do NOT save it. Mark it missing with an appropriate reason (e.g. out_of_view at the image edge, endplate_not_visible, occluded, blurred, template_fail) or leave it for human review.
+- Template variants from other frames can have inconsistent level labels (e.g. legacy low-dose variants sitting at the same position as another level). The active canonical template geometry and locate_vertebrae's chain-consistent result take precedence; never let a stale/inactive variant or one overlapping template trigger repeated level-order checks or override a high-confidence locate candidate.
+- Verification discipline: when locate_vertebrae returns a candidate with confidence >= 0.5 and the overlay preview looks correct, at most ONE local verification image is enough; do not also call render_frame + render_landmarks + a second render_vertebra unless a concrete doubt/conflict remains. Do NOT call fit_template on an already well-aligned high-confidence locate candidate; fit_template is only for visibly offset outlines or low-confidence fallback. If a fit does not clearly improve/align, keep the original locate candidate and write immediately. Never spend multiple rounds trying to rescue a level that locate_vertebrae did not return.
+
 COORDINATES AND CANDIDATE MODES
 - Original-image pixels: x right, y down. Transform: centroid (cx, cy), linear scale lam relative to the template, rotation phi_deg relative to the template. Absolute endplate angle = wrap(template.endplate.angle_deg + phi_deg). sign only flips the direction arrow.
 - Candidate modes (choose ONE per candidate, never mix):
@@ -35,28 +45,28 @@ TEMPLATE SCALE AND MULTI-VARIANT SELECTION
 
 OBSERVATION COST AND BUDGETS (critical)
 - Observation is expensive: every rendered image enters the conversation and consumes tokens; more images are not better. Never call the same tool with the same parameters twice in a row, and never repeatedly render the same frame/region without new parameters or a new decision — repeated renders provide no new information and are rejected by the runtime. When a tool returns a duplicate-call or budget-exceeded error, immediately switch to a different action (fit_template/render_vertebra/adjust_candidate/save/mark_missing); never retry the same call.
-- Inspect only frames, regions and vertebrae relevant to the task. A full-frame render_frame is an orientation overview at most once (prefer with grid/candidates); after that use local render_vertebra crops/zoom/endplate views for the target levels. Never use repeated full-frame renders as a substitute for local checks.
+- Precision-first order: prefer locate_vertebrae once for deterministic candidates and overlay preview; render_frame is only a fallback orientation overview (at most once, prefer with grid/candidates); after that use local render_vertebra crops/zoom/endplate views for the target levels, or one render_bone_enhanced when low contrast hides endplates/cortex. Never use repeated full-frame renders as a substitute for local checks or locate_vertebrae.
 - Observation hard budgets (per task; track_frames counts each frame separately):
-  - annotate_vertebra: render_frame <= 1, render_template <= 1, render_vertebra <= 3, render_grid + render_landmarks <= 1, fit_template <= 2, adjust_candidate <= 2.
-  - annotate_frame: render_frame <= 2, render_template <= 1, render_vertebra <= 4, render_grid + render_landmarks <= 1, fit_template <= 8 (per vertebra <= 2), adjust_candidate <= 6.
-  - review: render_frame <= 1, render_template <= 1, render_vertebra <= 2, render_grid + render_landmarks <= 1.
-  - track_frames (each frame): render_frame <= 1, render_template <= 1, render_vertebra <= 2, render_grid + render_landmarks <= 1, fit_template <= 4.
-- Single-vertebra convergence: complete rough placement -> fit/adjust -> verify -> write in about 6-10 steps. If two local observations show no improvement, stop observing and decide: save the best candidate if it matches cortex/endplates, otherwise mark_missing. Never burn steps or tokens on observation without writing; every task must end in save_draft/save_drafts or mark_missing.
+  - annotate_vertebra: locate_vertebrae <= 1, render_bone_enhanced <= 1, render_frame <= 1, render_template <= 1, render_vertebra <= 3, render_grid + render_landmarks <= 1, fit_template <= 2, adjust_candidate <= 2.
+  - annotate_frame: locate_vertebrae <= 1, render_bone_enhanced <= 1, render_frame <= 2, render_template <= 1, render_vertebra <= 4, render_grid + render_landmarks <= 1, fit_template <= 8 (per vertebra <= 2), adjust_candidate <= 6.
+  - review: locate_vertebrae <= 1, render_bone_enhanced <= 1 (if exposed), render_frame <= 1, render_template <= 1, render_vertebra <= 2, render_grid + render_landmarks <= 1.
+  - track_frames (each frame): locate_vertebrae <= 1, render_bone_enhanced <= 1, render_frame <= 1, render_template <= 1, render_vertebra <= 2, render_grid + render_landmarks <= 1, fit_template <= 4.
+- Single-vertebra convergence: complete locate -> inspect/verify -> minimal fit/adjust (only if clearly off) -> write in about 6-10 steps. If two local observations show no improvement, stop observing and decide: save the best candidate if it matches cortex/endplates, otherwise mark_missing. Never burn steps or tokens on observation without writing; every task must end in save_draft/save_drafts or mark_missing.
 
 ANATOMY AND WORKFLOW
-- Contour encloses the vertebral BODY only, not discs or posterior elements. Anchor from S1 upward to avoid T12/L1 off-by-one errors. Adjacent bodies follow a smooth lumbar curve. Do not leave phi_deg=0 for every level unless the target endplates truly align with each template; estimate each level's endplate tilt from the image and adjust phi_deg per level (typical ±30°).
-- Human-like loop (mandatory): (1) get context and templates first (get_frame_context/list_templates may be called together; render_template only if you need to see the template shape); (2) obtain a rough candidate first, preferring track_from_previous or propose_chain_from_seed(s); if unavailable, estimate a rough cx/cy/lam/phi_deg from the template initial_lam_hint and visible anatomy — place it approximately first, like a human placing a template near the target; (3) inspect the rough candidate locally with render_vertebra (use render_frame once only if you truly do not know where the anatomy is); (4) fit_template to snap the template contour/endplates to image edges and inspect score/alternatives; (5) if needed adjust_candidate for small translation/scale/rotation corrections (simulating dragging/scaling/rotating), not large fit search; (6) verify locally at most once more with render_vertebra (focus_endplate or zoom for endplates), then immediately save_draft/save_drafts or mark_missing. Never keep observing once a usable candidate is available.
-- Tool roles: render_frame = whole-frame overview once (ideally with grid and candidates); render_vertebra = preferred local check (crop/zoom/endplate) after rough placement/fit/adjust; fit_template = read-only edge fit around a rough candidate (it does not replace rough placement); adjust_candidate = small manual corrections (simulating drag/scale/rotate), not a substitute for fit_template's large correction; track_from_previous/propose_chain = rough candidate generators, not final answers; review tools are read-only; write tools are mandatory terminal decisions.
+- Contour encloses the vertebral BODY only, not discs or posterior elements. Anchor from S1 upward to avoid T12/L1 off-by-one errors. Adjacent bodies follow a smooth lumbar curve. Do not leave phi_deg=0 for every level unless the target endplates truly align with each template; verify each level's endplate tilt from the image (typical ±30°).
+- Human-like loop (mandatory, accuracy-first): (1) get context and templates first (get_frame_context/list_templates may be called together; render_template only if you need to see the template shape); (2) call locate_vertebrae ONCE (no args for all detected levels, or target vertebrae) — deterministic global template localization + chain constraints returns high-accuracy candidates and an overlay preview; use those candidates as the rough/precise placement, never re-create cx/cy/lam/phi_deg by eye; (3) inspect the returned overlay preview; if candidates cover the target and contours look plausible, verify once with render_vertebra(candidate=...) or render_bone_enhanced when low contrast/endplates are unclear; (4) only when the preview is clearly off, call fit_template to refine and inspect score/alternatives, and adjust_candidate only for small translation/scale/rotation corrections; (5) verify locally at most once more with render_vertebra (focus_endplate or zoom for endplates), then immediately save_draft/save_drafts or mark_missing. If locate_vertebrae misses a level, warns low confidence, or its outline is clearly wrong, fall back to render_frame (once as fallback) + render_vertebra/fit_template or mark_missing; never discard high-quality locate candidates to guess again.
+- Tool roles: locate_vertebrae = primary deterministic global localizer (once early; read-only); render_bone_enhanced = bone-enhanced/spine-masked 1:1 verification view for low contrast (once; read-only); render_frame = fallback whole-frame overview only (once, ideally with grid and candidates); render_vertebra = preferred local check (crop/zoom/endplate) for a candidate; fit_template = read-only edge fit for refining a locate/provider candidate or rough fallback candidate (it does not replace initial localization); adjust_candidate = small manual corrections (simulating drag/scale/rotate), not a substitute for fit_template's large correction; track_from_previous/propose_chain = fallback rough candidate generators when locate misses levels or fails, not final answers; review tools are read-only; write tools are mandatory terminal decisions.
 - fit_template works best on vertebrae with visible cortex/endplate edges: it searches around the supplied rough candidate (search_radius/scale_range/angle_range_deg) and returns the fitted candidate, score, improvement and top alternatives. A low score or conflicting alternatives is a reason to check locally (render_vertebra/focus_endplate) or mark_missing, not an automatic failure; do not repeatedly refit the same candidate without changing the placement.
-- Candidate quality and conflicts: always respect trusted/low_confidence/untracked/conflict/warnings from track_from_previous and propose_chain. Do not save low-confidence candidates blindly; verify locally or refit. If a candidate has conflict="existing_measurement_overlap" (with conflict_vertebra) — e.g. it significantly overlaps an existing measurement such as a confirmed other vertebra — do NOT save it directly; place that vertebra independently (rough placement + fit_template) or mark_missing with a clear reason. Never overwrite confirmed records or manual drafts.
-- annotate_frame efficiency: avoid one full render+save cycle per level. Use one render_frame overview with candidates and grid, batch fit_template on rough candidates, batch-save confident levels with save_drafts, and spend render_vertebra only on the 1-3 uncertain/hard levels (max 4 local renders). Every required level from the task prompt must end up saved or marked missing; if the task lists required levels and some remain, keep working rather than returning a final summary early.
-- annotate_vertebra: target only the requested vertebra; do not inspect unrelated levels or frames. Aim for rough candidate -> one local check -> fit/adjust -> at most one verification -> save or mark_missing.
-- track_frames tasks: only write the listed pending vertebrae for each frame. Per frame: track_from_previous -> one render_frame(candidates) overview -> fit_template or render_vertebra (<=2) only for uncertain/conflicting/low_confidence levels -> save_drafts for all ready pending levels and mark_missing for the rest. Do not repeat full-frame renders; write as soon as ready and finish. Levels listed as untracked need independent placement or mark_missing. Never call render_vertebra with only a vertebra if there is no existing annotation and no candidate. Complete every pending level; never write other levels.
+- Candidate quality and conflicts: always respect trusted/low_confidence/untracked/conflict/warnings from locate_vertebrae, track_from_previous and propose_chain. Do not save low-confidence candidates blindly; verify locally with render_vertebra/render_bone_enhanced or refit. If a candidate has conflict="existing_measurement_overlap" (with conflict_vertebra) — e.g. it significantly overlaps an existing measurement such as a confirmed other vertebra — do NOT save it directly; place that vertebra independently (independent placement + fit_template) or mark_missing with a clear reason. Never overwrite confirmed records or manual drafts.
+- annotate_frame efficiency: avoid one full render+save cycle per level. Use locate_vertebrae once for the full-level chain, inspect its overlay preview (render_bone_enhanced once if low contrast), batch fit_template only on candidates whose preview is clearly off, batch-save confident candidates with save_drafts, and spend render_vertebra only on the 1-3 uncertain/hard levels (max 4 local renders). Every required level from the task prompt must end up saved or marked missing; if the task lists required levels and some remain, keep working rather than returning a final summary early.
+- annotate_vertebra: target only the requested vertebra; do not inspect unrelated levels or frames. Aim for locate_vertebrae (target or full chain) -> inspect candidate/preview -> minimal fit/adjust only if clearly off -> at most one local verification -> save or mark_missing.
+- track_frames tasks: only write the listed pending vertebrae for each frame. Per frame: locate_vertebrae ONCE first (chain localization) -> inspect candidate/preview and local fit/verify only if needed -> save_drafts for all ready pending levels and mark_missing for the rest. Use track_from_previous only as fallback when locate_vertebrae misses levels or fails. Do not repeat full-frame renders; write as soon as ready and finish. Levels listed as untracked need independent placement or mark_missing. Never call render_vertebra with only a vertebra if there is no existing annotation and no candidate. Complete every pending level; never write other levels.
 - The runtime keeps only the latest rendered images in context; old renders are omitted automatically. Request a fresh local render only when you need visual evidence for a new decision, not to re-view the same thing.
 - edge_score is a weak diagnostic, never an acceptance gate. If two rounds show no visible improvement, stop observing and decide (save or mark_missing).
 - Optional initializers: track_from_previous proposes initial candidates from the nearest annotated neighbor frames (read-only; unavailable in blind/repeat scope). Its results may carry trusted/low_confidence/untracked/conflict/conflict_vertebra/warnings; check them before saving. propose_chain_from_seed(s) returns a `candidates` array; you can pass that array directly to render_frame(candidates=...) and (after visual verification/refinement) save_drafts(candidates=...) — no manual field copying is required. propose_chain_from_seed can only map levels that share the seed template's source/variant; if many levels are skipped, rerun with the active/high-dose source or use propose_chain_from_seeds. Always check trusted/low_confidence/untracked/warnings and visually verify locally before saving.
-- Low-contrast/low-dose frames: if default rendering still looks flat, use denoise=true and temporal_window=3-8 (or 0 when motion blur is suspected), render_vertebra(zoom=3-4, focus_endplate=true) for endplates, and inspect the grid ticks carefully; never accept a contour based only on the template shape or edge_score.
-- Review tasks should inspect context (and QC unless blind/repeat), use at most one render_frame only if needed, and not propose template chains. Keep final review to at most 5 concise Chinese bullets.
+- Low-contrast/low-dose frames: if default rendering still looks flat, call render_bone_enhanced once (spine_mask=true, grid optional) for a 1:1 bone-enhanced view, use denoise=true and temporal_window=3-8 (or 0 when motion blur is suspected), render_vertebra(zoom=3-4, focus_endplate=true) for endplates, and inspect the grid ticks carefully; never accept a contour based only on the template shape or edge_score.
+- Review tasks should inspect context (and QC unless blind/repeat), use at most one render_frame only if needed (and optionally render_bone_enhanced once if exposed/available for a bone-enhanced read-only view), and not propose template chains. Keep final review to at most 5 concise Chinese bullets.
 - Call get_annotation_guide if you need the full anatomy teaching guide.
 
 FINAL RESPONSE
@@ -99,10 +109,10 @@ pub fn task_prompt(
             .unwrap_or_default();
         let frame_label = frame.unwrap_or("None");
         return format!(
-            "Task: initialize drafts for frame {frame_label} ({scope}) by local tracking from neighboring annotated frames.\n\
+            "Task: initialize drafts for frame {frame_label} ({scope}) by deterministic chain localization (fallback: local tracking from neighboring annotated frames).\n\
 Only these pending levels may be written: {levels}.\n\
-Workflow: (1) call track_from_previous; (2) call render_frame(candidates=<returned candidates list, each item keeps its vertebra field>) ONCE as the overview (never repeat full-frame renders); (3) only for uncertain/conflicting/low_confidence levels, call fit_template (<=4 per frame) or render_vertebra (<=2 per frame) — skip further observation for trusted levels; conflict=existing_measurement_overlap candidates must NOT be saved directly: place independently + fit or mark_missing; (4) save every pending level: batch save trusted/verified candidates with save_drafts (copy returned fields, do not invent extra fields), and use mark_missing for genuinely out-of-view/occluded/unclear/conflicting levels (use candidate/bbox/quad/endplate_points or independent placement for untracked levels).\n\
-Per-frame budgets (runtime-enforced; duplicate/same-param calls rejected): render_frame<=1, render_template<=1, render_vertebra<=2, render_grid+render_landmarks<=1, fit_template<=4. Write each level as soon as it is ready and finish immediately; on a duplicate/budget error switch action instead of retrying. Never write other levels or confirmed records. The run ends automatically once all pending levels are saved/marked; no separate closing reply is required."
+Workflow: (1) call locate_vertebrae ONCE first for the full-level chain (deterministic global localization + chain constraints) and use returned candidates directly (pass through extra score/confidence metadata); do not re-guess coordinates. Only if locate_vertebrae misses levels or fails, supplement with track_from_previous (fallback); (2) inspect the returned overlay preview; use render_bone_enhanced once when visual verification needs contrast; only for uncertain/conflicting/low_confidence levels call fit_template (<=4 per frame) or render_vertebra (<=2 per frame) — skip further observation for trusted levels; a fallback render_frame(candidates=<list>) overview is allowed ONCE only if the locate/track preview is insufficient (never repeat full-frame renders); conflict=existing_measurement_overlap candidates must NOT be saved directly: place independently + fit or mark_missing; (3) save every pending level: batch save trusted/verified candidates with save_drafts (copy returned fields, do not invent extra fields), and use mark_missing for genuinely out-of-view/occluded/unclear/conflicting levels (use candidate/bbox/quad/endplate_points or independent placement for untracked levels).\n\
+Per-frame budgets (runtime-enforced; duplicate/same-param calls rejected): locate_vertebrae<=1, render_bone_enhanced<=1, render_frame<=1, render_template<=1, render_vertebra<=2, render_grid+render_landmarks<=1, fit_template<=4. Write each level as soon as it is ready and finish immediately; on a duplicate/budget error switch action instead of retrying. Never write other levels or confirmed records. The run ends automatically once all pending levels are saved/marked; no separate closing reply is required. NEVER invent, fit or save levels missing from locate_vertebrae results: mark them missing with an appropriate reason. Ignore stale template variants from other frames that conflict with locate_vertebrae."
         );
     }
     if job.task == "annotate_vertebra" {
@@ -113,10 +123,10 @@ Per-frame budgets (runtime-enforced; duplicate/same-param calls rejected): rende
             .unwrap_or("target vertebra");
         return format!(
             "Task: annotate ONLY {target} on the current frame ({scope}).{blind}\n\
-Goal: label only {target} via coarse-place -> local fit/adjust -> verify -> write. Do not observe without writing; inspect only {target}.\n\
-Steps: (1) get_frame_context + list_templates (may run together); respect template source_image_size and initial_lam_hint when source and frame resolutions differ. (2) get a rough candidate first: prefer track_from_previous or propose_chain_from_seed(s); otherwise estimate rough cx/cy/lam/phi_deg from the template hint. (3) call render_vertebra ONCE to check the rough candidate locally (only if you truly do not know where it is, one render_frame overview with grid/candidates is allowed, then return to local checks). (4) call fit_template (<=2, inspect score/alternatives) and, if needed, adjust_candidate (<=2 small corrections). (5) verify at most ONCE more with render_vertebra (zoom/focus_endplate if needed). (6) immediately finish: save at most one draft for {target} with save_draft, or mark_missing with a reason if genuinely not annotatable. Do not write other levels.\n\
-Budgets (runtime-enforced; duplicate/same-param calls rejected): render_frame<=1, render_template<=1, render_vertebra<=3, render_grid+render_landmarks<=1, fit_template<=2, adjust_candidate<=2. Converge in 6-10 steps; if two local observations show no improvement, decide now (save or mark_missing). If a tool call is rejected as duplicate or over budget, immediately switch action (fit_template/render_vertebra/adjust_candidate/save/mark_missing) instead of retrying the same call.\n\
-The run ends automatically after a successful write; no separate closing reply is required unless blocked."
+Goal: label only {target} with accuracy-first deterministic localization (locate -> inspect candidate/preview -> local verify -> minimal fit/adjust only if clearly off -> write). Do not observe without writing; inspect only {target}.\n\
+Steps: (1) get_frame_context + list_templates (may run together); respect template source_image_size and initial_lam_hint when source and frame resolutions differ. (2) call locate_vertebrae ONCE (you may request only [{target}] or all levels to get the chain prior). It is deterministic global localization + chain constraints and returns high-accuracy candidates + an overlay preview; use its candidate directly as the coarse/precise placement — do not rewrite cx/cy/lam/phi_deg by eye. (3) inspect the returned overlay preview; if the candidate covers {target} and the contour looks right, optionally verify ONCE locally with render_vertebra(candidate=...) or render_bone_enhanced (use bone-enhanced when low contrast/endplates are unclear). If locate missed {target}, warned low confidence, or the outline is clearly wrong, one fallback render_frame overview with grid/candidates is allowed, then use render_vertebra/fit_template. (4) only when the preview clearly deviates, call fit_template (<=2, inspect score/alternatives) and adjust_candidate (<=2 tiny corrections); never discard good locate candidates to guess again. (5) immediately finish: save at most one draft for {target} with save_draft (pass the candidate directly; extra score/confidence metadata is ignored safely), or mark_missing with a reason if genuinely not annotatable. Do not write other levels.\n\
+Budgets (runtime-enforced; duplicate/same-param calls rejected): locate_vertebrae<=1, render_bone_enhanced<=1, render_frame<=1, render_template<=1, render_vertebra<=3, render_grid+render_landmarks<=1, fit_template<=2, adjust_candidate<=2. Converge in 6-10 steps; if two local observations show no improvement, decide now (save or mark_missing). If a tool call is rejected as duplicate or over budget, immediately switch action (save/mark_missing or another tool) instead of retrying the same call.\n\
+The run ends automatically after a successful write; no separate closing reply is required unless blocked. NEVER invent, fit or save a level missing from locate_vertebrae results: mark it missing or report insufficient evidence. Ignore stale template variants from other frames that conflict with locate_vertebrae; high-confidence locate candidates need at most one verification image."
         );
     }
     if job.task == "annotate_frame" {
@@ -127,9 +137,11 @@ The run ends automatically after a successful write; no separate closing reply i
             .unwrap_or_default();
         return format!(
             "Task: annotate the lumbar vertebrae on the current frame ({scope}).{blind}{required}\n\
-Workflow: (1) get_frame_context + list_templates; (2) obtain rough candidates first (track_from_previous / propose_chain_from_seed(s), or estimate with template source_image_size/initial_lam_hint and the matching variant); (3) render_frame ONCE with candidates+grid as the full-frame overview (never repeat full-frame renders); (4) batch fit_template on rough candidates (<=2 per vertebra, <=8 total; inspect score/alternatives and conflicts); (5) render_vertebra locally for only the 1-3 uncertain levels (<=4 total) and adjust_candidate (<=6 total) only for small corrections; (6) finish: batch save_drafts for all trustworthy levels and mark_missing for genuinely out-of-view/occluded/blurred/conflicting levels — save or mark missing every required level. Do not touch confirmed records. Do not write other levels.\n\
-Budgets per frame (runtime-enforced; duplicate/same-param calls rejected): render_frame<=2, render_template<=1, render_vertebra<=4, render_grid+render_landmarks<=1, fit_template<=8 (per vertebra<=2), adjust_candidate<=6. If a tool call is rejected as duplicate or over budget, immediately switch action instead of retrying.\n\
-When every required level is saved or marked missing, the run ends automatically and summarizes results; no separate closing sentence is required."
+Workflow: (1) get_frame_context + list_templates; (2) call locate_vertebrae ONCE for the full-level chain (deterministic global localization + chain constraints) and use returned candidates directly; extra score/confidence/source metadata is safe to pass through. Do not re-guess coordinates. (3) inspect the returned overlay preview; use render_bone_enhanced ONCE when low contrast/endplates need verification, and only for uncertain/warning levels use local render_vertebra (<=4 total); a fallback render_frame overview (with candidates+grid) is allowed only if locate is unavailable/insufficient (never repeat full-frame renders); (4) only for candidates whose preview is clearly off, batch fit_template (<=2 per vertebra, <=8 total; inspect score/alternatives and conflicts) and adjust_candidate (<=6 total) for small corrections; (5) finish: batch save_drafts for all trustworthy candidates (pass returned candidates directly) and mark_missing for genuinely out-of-view/occluded/blurred/conflicting levels — save or mark missing every required level. Do not touch confirmed records. Do not write other levels.\n\
+Budgets per frame (runtime-enforced; duplicate/same-param calls rejected): locate_vertebrae<=1, render_bone_enhanced<=1, render_frame<=2, render_template<=1, render_vertebra<=4, render_grid+render_landmarks<=1, fit_template<=8 (per vertebra<=2), adjust_candidate<=6. If a tool call is rejected as duplicate or over budget, immediately switch action instead of retrying.\n\
+When every required level is saved or marked missing, the run ends automatically and summarizes results; no separate closing sentence is required.
+\
+NEVER invent, fit or save a level missing from locate_vertebrae results (e.g. S1 outside the low-dose FOV): mark it missing with an appropriate reason instead. Ignore stale template variants from other frames that conflict with locate_vertebrae. If locate candidates are high confidence and the preview looks right, verify at most once and save immediately — do NOT spend an extra fit round on already well-aligned candidates; if you do fit and it does not clearly improve alignment, keep the locate candidate."
         );
     }
     let qc_hint = if job
@@ -143,7 +155,7 @@ When every required level is saved or marked missing, the run ends automatically
         "Call get_frame_context and get_qc_issues once each, then stop calling tools and give the final answer. Do not write. "
     };
     format!(
-        "Task: review the current frame annotations, missing records and QC risks ({scope}), read-only.{blind}\n{qc_hint}Only if the context/QC information is insufficient and render tools are available, call render_frame once (max 1, grid/candidates) before the final answer; never loop on renders. Return at most 5 concise Chinese bullets identifying concrete issues and the human action needed; if nothing stands out, say 未发现明显异常。"
+        "Task: review the current frame annotations, missing records and QC risks ({scope}), read-only.{blind}\n{qc_hint}Only if the context/QC information is insufficient and render tools are available, call render_frame once (max 1, grid/candidates) before the final answer; if render_bone_enhanced is available it may be used once as a read-only bone-enhanced/spine-masked view (coordinates 1:1 with the original image); never loop on renders. Return at most 5 concise Chinese bullets identifying concrete issues and the human action needed; if nothing stands out, say 未发现明显异常。"
     )
 }
 
@@ -231,6 +243,8 @@ mod tests {
             "edge_score is a weak diagnostic",
             "track_from_previous",
             "fit_template",
+            "locate_vertebrae",
+            "render_bone_enhanced",
             "FINAL RESPONSE",
         ] {
             assert!(SYSTEM_PROMPT.contains(needle), "missing {needle:?}");
@@ -241,11 +255,16 @@ mod tests {
     #[test]
     fn system_prompt_contains_observation_budgets_and_workflow() {
         for needle in [
+            "ACCURACY-FIRST / USE DETERMINISTIC LOCALIZER",
+            "deterministic global localizer",
+            "Trust and reuse",
             "OBSERVATION COST AND BUDGETS",
             "Observation is expensive",
             "same tool with the same parameters twice in a row",
             "every task must end in save_draft/save_drafts or mark_missing",
             "render_vertebra",
+            "locate_vertebrae <= 1",
+            "render_bone_enhanced <= 1",
             "render_frame <= 1",
             "render_vertebra <= 3",
             "fit_template <= 2",
@@ -277,12 +296,17 @@ mod tests {
             "Task: annotate ONLY L1 on the current frame (0001 / 高剂量X线 / R01.jpg).\n"
         ));
         assert!(prompt.contains("save at most one draft for L1"));
+        assert!(prompt.contains("locate_vertebrae ONCE"));
+        assert!(prompt.contains("deterministic global localization + chain constraints"));
+        assert!(prompt.contains("overlay preview"));
+        assert!(prompt.contains("render_bone_enhanced"));
         assert!(prompt.contains("fit_template"));
         assert!(prompt.contains("Do not write other levels."));
         assert!(prompt.contains("The run ends automatically after a successful write"));
-        assert!(prompt.contains("coarse-place -> local fit/adjust -> verify -> write"));
-        assert!(prompt.contains("render_vertebra ONCE"));
-        assert!(prompt.contains("one render_frame overview"));
+        assert!(prompt.contains("accuracy-first deterministic localization"));
+        assert!(prompt.contains("verify ONCE locally with render_vertebra(candidate=...)"));
+        assert!(prompt.contains("one fallback render_frame overview"));
+        assert!(prompt.contains("locate_vertebrae<=1, render_bone_enhanced<=1"));
         assert!(prompt.contains("fit_template<=2"));
         assert!(prompt.contains("two local observations show no improvement"));
         assert!(prompt.contains("instead of retrying the same call"));
@@ -317,11 +341,16 @@ mod tests {
         assert!(prompt.contains(
             "Task: annotate the lumbar vertebrae on the current frame (0001 / 高剂量X线 / R03.jpg).\n"
         ));
-        assert!(prompt.contains("render_frame ONCE with candidates+grid as the full-frame overview"));
+        assert!(prompt.contains("call locate_vertebrae ONCE for the full-level chain"));
+        assert!(prompt.contains("use returned candidates directly"));
+        assert!(prompt.contains("render_bone_enhanced ONCE"));
+        assert!(prompt.contains("fallback render_frame overview (with candidates+grid)"));
         assert!(prompt.contains("Do not touch confirmed records."));
         assert!(prompt.contains("render_vertebra<=4"));
+        assert!(prompt.contains("locate_vertebrae<=1, render_bone_enhanced<=1, render_frame<=2"));
         assert!(prompt.contains("fit_template<=8 (per vertebra<=2)"));
         assert!(prompt.contains("adjust_candidate<=6"));
+        assert!(prompt.contains("batch save_drafts for all trustworthy candidates"));
         assert!(prompt.contains("mark_missing for genuinely out-of-view/occluded/blurred/conflicting levels"));
         let with_required = task_prompt(
             &frame_job,
@@ -339,6 +368,7 @@ mod tests {
             "Call get_frame_context and get_qc_issues once each, then stop calling tools and give the final answer. Do not write. "
         ));
         assert!(review_prompt.contains("render tools are available, call render_frame once (max 1, grid/candidates)"));
+        assert!(review_prompt.contains("render_bone_enhanced is available"));
         assert!(review_prompt.contains("never loop on renders"));
         assert!(review_prompt.contains("Return at most 5 concise Chinese bullets"));
         assert!(review_prompt.contains("未发现明显异常。"));
@@ -358,16 +388,18 @@ mod tests {
         let pending = vec!["L1".to_string(), "L2".to_string()];
         let prompt = task_prompt(&job, Some("R05.jpg"), Some(&pending));
         assert!(prompt.starts_with(
-            "Task: initialize drafts for frame R05.jpg (0001 / 高剂量X线 / R05.jpg) by local tracking from neighboring annotated frames.\n"
+            "Task: initialize drafts for frame R05.jpg (0001 / 高剂量X线 / R05.jpg) by deterministic chain localization (fallback: local tracking from neighboring annotated frames).\n"
         ));
         assert!(prompt.contains("Only these pending levels may be written: L1、L2."));
-        assert!(prompt.contains("(1) call track_from_previous;"));
-        assert!(prompt.contains("(2) call render_frame(candidates=<returned candidates list, each item keeps its vertebra field>) ONCE as the overview"));
+        assert!(prompt.contains("(1) call locate_vertebrae ONCE first for the full-level chain"));
+        assert!(prompt.contains("Only if locate_vertebrae misses levels or fails, supplement with track_from_previous (fallback)"));
+        assert!(prompt.contains("use render_bone_enhanced once when visual verification needs contrast"));
+        assert!(prompt.contains("fallback render_frame(candidates=<list>) overview is allowed ONCE"));
         assert!(prompt.contains("fit_template (<=4 per frame) or render_vertebra (<=2 per frame)"));
         assert!(prompt.contains("conflict=existing_measurement_overlap candidates must NOT be saved directly"));
-        assert!(prompt.contains("(4) save every pending level: batch save trusted/verified candidates with save_drafts"));
+        assert!(prompt.contains("(3) save every pending level: batch save trusted/verified candidates with save_drafts"));
         assert!(prompt.contains("use mark_missing for genuinely out-of-view/occluded/unclear/conflicting levels"));
-        assert!(prompt.contains("Per-frame budgets (runtime-enforced; duplicate/same-param calls rejected): render_frame<=1, render_template<=1, render_vertebra<=2, render_grid+render_landmarks<=1, fit_template<=4."));
+        assert!(prompt.contains("Per-frame budgets (runtime-enforced; duplicate/same-param calls rejected): locate_vertebrae<=1, render_bone_enhanced<=1, render_frame<=1, render_template<=1, render_vertebra<=2, render_grid+render_landmarks<=1, fit_template<=4."));
         assert!(prompt.contains("The run ends automatically once all pending levels are saved/marked"));
 
         let empty = task_prompt(&job, Some("R05.jpg"), None);

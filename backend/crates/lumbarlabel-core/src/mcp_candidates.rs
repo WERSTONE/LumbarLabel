@@ -750,6 +750,7 @@ const ALLOWED_KEYS: &[&str] = &[
     "phi_deg",
     "quad",
     "resolution",
+    "score",
     "seed_vertebra",
     "sign",
     "source",
@@ -1273,6 +1274,22 @@ mod tests {
         assert_eq!(transform["sign"], json!(1));
         assert_eq!(transform["lam_raw"], json!(0.5));
         assert_eq!(transform["lam_clamped"], json!(false));
+
+        // Localizer metadata (score/confidence/source/angle_deg) is accepted
+        // without weakening unknown-field validation.
+        let with_meta = resolve_candidate(
+            &json!({
+                "vertebra": "L3",
+                "cx": 10, "cy": 20, "lam": 0.5, "phi_deg": 0,
+                "angle_deg": 0, "sign": -1,
+                "template_version": 1, "template_source": "R01.jpg",
+                "score": 0.71, "confidence": 0.9, "source": "global_localizer"
+            }),
+            &tpl,
+            "",
+        )
+        .unwrap();
+        assert_eq!(with_meta["cx"], json!(10.0));
 
         let by_angle = resolve_candidate(
             &json!({"cx": 10, "cy": 20, "lam": 1.0, "endplate_angle_deg": 10.0}),

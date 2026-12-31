@@ -23,29 +23,41 @@ AI 助手是可选的、任务型、**只生成草稿**的视觉标注助手。�
 | `review` | 复核当前帧 | 只读检查当前帧标注、缺失与 QC（repeat 下不调用主标注 QC），返回简短中文要点 |
 | `track_frames` | 批量跟踪后续帧 | 对当前帧之后的 1–10 帧逐帧生成初值草稿；只写各帧尚未记录的椎体，每帧需要视觉核对；可选 `frame_count`（默认 3，盲标 repeat 内禁用） |
 
-标注任务可选使用只读初值/拟合工具：`track_from_previous`（仅主标注/非盲标可用，repeat 作用域自动隐藏）、`propose_chain_from_seed(s)` 和 `fit_template`（在粗略候选附近按轮廓/终板边缘自动拟合 `cx/cy/lam/phi_deg`，返回分数与 top 备选，不写盘）；`edge_score`、拟合分数与跟踪置信度均不作为自动验收门槛，仍需渲染看图并人工复核。
+标注任务优先使用确定性定位与只读验证工具：`locate_vertebrae`（确定性全局模板定位 + 链式约束，返回高精度候选链、置信度/分数与叠加预览 PNG；只读，每任务至多 1 次）和 `render_bone_enhanced`（骨增强 + 脊柱带遮罩视图，压制软组织/背景、突出椎体与终板；坐标与原图 1:1；只读，每任务至多 1 次）。返回候选可直接传给 `render_vertebra(candidate=...)`、`save_draft`、`save_drafts`（额外的 `score/confidence/source/angle_deg` 等元数据会安全保留于预览/事件或被保存清理剥离，不会导致校验失败）。
+
+仍保留只读备选/微调工具：`fit_template`（仅在预览明显偏差时在候选附近按轮廓/终板边缘自动拟合 `cx/cy/lam/phi_deg`，返回分数与 top 备选，不写盘）、`adjust_candidate`（小幅平移/缩放/旋转）、`track_from_previous`（仅主标注/非盲标可用，repeat 作用域自动隐藏；locate 缺失某层或失败时才作为备选补充）、`propose_chain_from_seed(s)`；`render_frame` 降级为仅需要全帧概览时的 fallback。`edge_score`、拟合分数与定位/跟踪置信度均不作为自动验收门槛，仍需渲染看图并人工复核。
 
 `track_frames` 以当前帧之后的剩余帧为上限自动截断；每帧最多 5 个模型步骤，已有记录/缺失的椎体不会被改写；整批写入合并为一条撤销历史（`Agent：批量跟踪草稿`）。缺少可跟踪后续帧或处于盲标 repeat 时 API 返回 400。`annotate_frame` 也会排除当前作用域已有记录（measurement 或 missing，含 confirmed/draft）的椎体，只把尚未记录且有模板的节段作为必需目标；盲标 repeat 只读取 repeat 记录，不读取主标注。
 
 ## 工作流与观察护栏（Prompt 对齐契约）
 
-System/Task Prompt 要求模型采用类人的“**粗定位 → 局部拟合/调整 → 验证 → 立即写入**”流程，避免只观察不写入：
+System/Task Prompt 要求模型采用**精度优先、使用确定性定位**的流程（`ACCURACY-FIRST / USE DETERMINISTIC LOCALIZER`）：**`locate_vertebrae` → 查看叠加预览 → 视觉核对 → 必要时最小微调 → 立即写入**，避免凭感觉重写坐标或只观察不写入：
 
 - 观察是昂贵的：渲染图片会自动进入模型上下文；同一工具 + 相同参数的紧邻重复调用会被运行时拒绝（返回中文错误，提示改走 `fit_template` / `render_vertebra` / `adjust_candidate` / 保存 / `mark_missing`）。模型遇到重复或超预算错误时应立即换动作，而不是重试相同调用。
-- 先取上下文/模板（`get_frame_context` + `list_templates` 可并行），再优先获得粗候选（`track_from_previous`、`propose_chain_from_seed(s)`，或按模板 `initial_lam_hint` 人工估算），随后用 `render_vertebra` 局部检查、`fit_template` 拟合、必要时 `adjust_candidate` 小幅移动/缩放/旋转修正，最多再局部验证一次，最后必须 `save_draft/save_drafts` 或 `mark_missing`。`render_frame` 仅作一次全帧概览（最好带 grid/candidates），之后用 `render_vertebra` 局部裁剪/放大/终板视图，不再反复全帧检查。
+- 先取上下文/模板（`get_frame_context` + `list_templates` 可并行），再调用 `locate_vertebrae`（通常一次，可省略参数返回所有检测层，或传 `vertebrae` 只请求目标/指定层级）获取确定性全局候选链与叠加预览；优先直接信任/复用返回的 `cx/cy/lam/phi_deg` 候选，不要凭感觉另造坐标或丢弃高质量候选重猜。随后查看叠加预览；覆盖目标且轮廓合理时，用 `render_vertebra(candidate=...)` 或 `render_bone_enhanced` 做一次视觉核对（低对比/终板看不清时用骨增强视图），仅在预览明显偏差时用 `fit_template` 拟合或 `adjust_candidate` 小幅修正，最后必须 `save_draft/save_drafts` 或 `mark_missing`。若 locate 缺失某层/警告低置信/轮廓明显不对，再回退到 `render_vertebra`/`fit_template` 或 `track_from_previous`（仅作备选）或 `mark_missing`。`render_frame` 仅作 fallback 全帧概览（最多一次，最好带 grid/candidates），之后用 `render_vertebra` 局部裁剪/放大/终板视图，不再反复全帧检查。
 - 观察硬上限（每任务；`track_frames` 每帧独立计数）：
 
-| 任务 | render_frame | render_template | render_vertebra | render_grid + render_landmarks | fit_template | adjust_candidate |
-| --- | --- | --- | --- | --- | --- | --- |
-| `annotate_vertebra` | ≤1 | ≤1 | ≤3 | ≤1 | ≤2 | ≤2 |
-| `annotate_frame` | ≤2 | ≤1 | ≤4 | ≤1 | ≤8（同椎体≤2） | ≤6 |
-| `review` | ≤1 | ≤1 | ≤2 | ≤1 | — | — |
-| `track_frames`（每帧） | ≤1 | ≤1 | ≤2 | ≤1 | ≤4 | — |
+| 任务 | locate_vertebrae | render_bone_enhanced | render_frame | render_template | render_vertebra | render_grid + render_landmarks | fit_template | adjust_candidate |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `annotate_vertebra` | ≤1 | ≤1 | ≤1 | ≤1 | ≤3 | ≤1 | ≤2 | ≤2 |
+| `annotate_frame` | ≤1 | ≤1 | ≤2 | ≤1 | ≤4 | ≤1 | ≤8（同椎体≤2） | ≤6 |
+| `review` | ≤1 | ≤1（若暴露） | ≤1 | ≤1 | ≤2 | ≤1 | — | — |
+| `track_frames`（每帧） | ≤1 | ≤1 | ≤1 | ≤1 | ≤2 | ≤1 | ≤4 | — |
 
 - 单节段任务应在约 6–10 步内收敛；两次局部观察无改善必须决策（保存最佳候选或标记缺失），不能耗尽步数或只观察不写入。
-- 候选质量：尊重 `track_from_previous` / `propose_chain` 返回的 `trusted`、`low_confidence`、`untracked`、`conflict`、`conflict_vertebra`、`warnings`。若候选与当前帧已有测量（例如其他已确认椎体）显著重叠，会返回 `trusted=false`、`low_confidence=true`、`conflict="existing_measurement_overlap"`、`conflict_vertebra` 及 warnings；此类冲突候选**不可直接保存**，必须改为独立放置 + 拟合，或 `mark_missing` 并说明原因。`fit_template` 低分或备选冲突不是自动失败，但需要局部核对或标记缺失。
-- `review` 只读：先取 context/QC（blind repeat 仅 context），仅在信息不足且暴露了渲染工具时允许一次 `render_frame`，随后给出 ≤5 条中文要点，不循环观察。
+- 候选质量：尊重 `locate_vertebrae` / `track_from_previous` / `propose_chain` 返回的 `trusted`、`low_confidence`、`untracked`、`conflict`、`conflict_vertebra`、`warnings`、`confidence`。若候选与当前帧已有测量（例如其他已确认椎体）显著重叠，会返回 `trusted=false`、`low_confidence=true`、`conflict="existing_measurement_overlap"`、`conflict_vertebra` 及 warnings；此类冲突候选**不可直接保存**，必须改为独立放置 + 拟合，或 `mark_missing` 并说明原因。`fit_template` 低分或备选冲突不是自动失败，但需要局部核对或标记缺失。
+- `review` 只读：先取 context/QC（blind repeat 仅 context），仅在信息不足且暴露了渲染工具时允许一次 `render_frame`；若 `render_bone_enhanced` 可用可额外使用一次（只读、1:1 坐标、骨增强视图），随后给出 ≤5 条中文要点，不循环观察。
 - 运行时另有 token 预算与错误熔断；Prompt 主动减少无效观察与重复调用，模型应尽早写入或标记缺失。
+
+### 示例（标注任务精度流程）
+
+1. `get_frame_context` + `list_templates`（可并行）：确认模板 variant、`source_image_size`、`initial_lam_hint`。
+2. `locate_vertebrae`（可带 `{"vertebrae":["L3"]}` 或省略返回全链）：读取返回的 `candidates` 与叠加预览。
+3. 预览合理：`render_vertebra({"vertebra":"L3","candidate":<候选>})` 或低对比时 `render_bone_enhanced({"spine_mask":true})` 核对一次。
+4. 预览明显偏差：`fit_template({"vertebra":"L3","candidate":<候选>})`（≤2 次）→ 必要时 `adjust_candidate` 小幅修正。
+5. 立即 `save_draft(<候选含 vertebra/cx/cy/lam/phi_deg>)` 或批量 `save_drafts({"candidates":[...]})`；不可标注的层用 `mark_missing`。
+
+工具事件 `data` 会携带 `action`（`locate_vertebrae` → `locate`、`render_bone_enhanced` → `observe_bone`）、`candidates`（含 `angle_deg/sign/score/confidence/source` 等紧凑字段）、`preview_version`、`round`、`model_ms`、`tool_ms`、`status` 等字段，供时间线与幽灵图层使用。
 
 ## 配置
 

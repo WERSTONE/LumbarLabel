@@ -35,6 +35,8 @@ use crate::models::{frame_status, FrameAnnotation, VERTEBRAE};
 use crate::paths::resolve_path;
 use crate::series::{self, Series};
 use crate::session::Session;
+use crate::spine_enhance::{render_bone_enhanced, BoneEnhanceOptions};
+use crate::spine_localize::{locate_vertebrae, LocateOptions};
 use crate::template_fit::{fit_template, FitOptions};
 
 fn py_repr_string(value: &str) -> String {
@@ -160,6 +162,8 @@ fn observation_limit_error(limit_label: &str) -> String {
 
 #[derive(Debug, Clone, Copy)]
 struct ObservationBudget {
+    locate_vertebrae: usize,
+    render_bone_enhanced: usize,
     render_frame: usize,
     render_template: usize,
     render_vertebra: usize,
@@ -172,6 +176,8 @@ struct ObservationBudget {
 fn observation_budget(task: &str) -> Option<ObservationBudget> {
     match task {
         "annotate_vertebra" => Some(ObservationBudget {
+            locate_vertebrae: 1,
+            render_bone_enhanced: 1,
             render_frame: 1,
             render_template: 1,
             render_vertebra: 3,
@@ -181,6 +187,8 @@ fn observation_budget(task: &str) -> Option<ObservationBudget> {
             adjust_candidate: Some(2),
         }),
         "annotate_frame" => Some(ObservationBudget {
+            locate_vertebrae: 1,
+            render_bone_enhanced: 1,
             render_frame: 2,
             render_template: 1,
             render_vertebra: 4,
@@ -190,6 +198,8 @@ fn observation_budget(task: &str) -> Option<ObservationBudget> {
             adjust_candidate: Some(6),
         }),
         "review" => Some(ObservationBudget {
+            locate_vertebrae: 1,
+            render_bone_enhanced: 1,
             render_frame: 1,
             render_template: 1,
             render_vertebra: 2,
@@ -201,6 +211,8 @@ fn observation_budget(task: &str) -> Option<ObservationBudget> {
         // Each frame of a batch tracking job gets a fresh toolbox, so these
         // limits are naturally per frame.
         "track_frames" => Some(ObservationBudget {
+            locate_vertebrae: 1,
+            render_bone_enhanced: 1,
             render_frame: 1,
             render_template: 1,
             render_vertebra: 2,
@@ -230,6 +242,8 @@ fn tool_vertebra_arg(args: &Value) -> String {
 #[derive(Debug, Default)]
 struct ToolCallGuard {
     last_signature: Option<String>,
+    locate_vertebrae: usize,
+    render_bone_enhanced: usize,
     render_frame: usize,
     render_template: usize,
     render_vertebra: usize,
@@ -267,6 +281,8 @@ pub struct AgentToolbox {
     render_counter: usize,
     written_vertebrae: HashSet<String>,
     candidate_cache: HashMap<String, Value>,
+    /// Levels returned by a full-frame locate_vertebrae call (batch tasks).
+    locate_full_levels: Option<HashSet<String>>,
     target_levels: Vec<String>,
     call_guard: ToolCallGuard,
 }
@@ -419,6 +435,7 @@ impl AgentToolbox {
             render_counter: 0,
             written_vertebrae: HashSet::new(),
             candidate_cache: HashMap::new(),
+            locate_full_levels: None,
             target_levels,
             call_guard: ToolCallGuard::default(),
         })
@@ -827,6 +844,86 @@ impl AgentToolbox {
         Ok((result, Vec::new()))
     }
 
+    fn tool_locate_vertebrae(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        let vertebrae = match get_arg(args, "vertebrae") {
+            None => None,
+            Some(Value::Array(items)) => {
+                let mut out = Vec::new();
+                for item in items {
+                    let level = py_str(item);
+                    if !VERTEBRAE.contains(&level.as_str()) {
+                        return Err("vertebrae must be a list of L1..S1".to_string());
+                    }
+                    out.push(level);
+                }
+                if out.is_empty() {
+                    None
+                } else {
+                    Some(out)
+                }
+            }
+            Some(_) => return Err("vertebrae must be a list of L1..S1".to_string()),
+        };
+        let options = LocateOptions {
+            vertebrae,
+            include_alternatives: arg_bool(args, "include_alternatives", false),
+            max_alternatives: 5,
+        };
+        let full_frame = options.vertebrae.is_none();
+        let path = self.render_path("png");
+        let result = locate_vertebrae(
+            &self.subject_name,
+            &self.series_name,
+            &self.frame_name,
+            Some(self.data_root.as_path()),
+            &options,
+            Some(path.as_path()),
+        )?;
+        self.remember_candidates(&result);
+        if full_frame {
+            let mut levels = HashSet::new();
+            if let Some(items) = result.get("candidates").and_then(Value::as_array) {
+                for item in items {
+                    if let Some(level) = item.get("vertebra").and_then(Value::as_str) {
+                        levels.insert(level.to_string());
+                    }
+                }
+            }
+            self.locate_full_levels = Some(levels);
+        }
+        self.image_result(result, &path)
+    }
+
+    fn tool_render_bone_enhanced(
+        &mut self,
+        args: &Value,
+    ) -> Result<(Value, Vec<Vec<u8>>), String> {
+        let spine_mask = arg_bool(args, "spine_mask", true);
+        let grid = arg_bool(args, "grid", false);
+        let max_size = match get_arg(args, "max_size") {
+            None => None,
+            Some(_) => Some(clamp_int(args.get("max_size"), 300, 1200, 900) as u32),
+        };
+        let path = self.render_path("png");
+        let options = BoneEnhanceOptions {
+            spine_mask,
+            grid,
+            max_size,
+        };
+        let meta = render_bone_enhanced(
+            &self.subject_name,
+            &self.series_name,
+            &self.frame_name,
+            Some(self.data_root.as_path()),
+            &path,
+            &options,
+        )?;
+        self.image_result(meta, &path)
+    }
+
     fn tool_render_template(
         &mut self,
         args: &Value,
@@ -1044,6 +1141,13 @@ impl AgentToolbox {
         let candidate = get_arg(args, "candidate")
             .filter(|value| value.is_object())
             .ok_or_else(|| "candidate must be an object".to_string())?;
+        if let Some(vertebra) = candidate
+            .get("vertebra")
+            .filter(|value| py_truthy(value))
+            .map(py_str)
+        {
+            self.check_locate_provenance(&vertebra, "调整未定位层")?;
+        }
         let dx = arg_float_truthy(args, "dx", 0.0)?;
         let dy = arg_float_truthy(args, "dy", 0.0)?;
         let scale_factor = arg_float_truthy(args, "scale_factor", 1.0)?;
@@ -1069,6 +1173,7 @@ impl AgentToolbox {
         if !VERTEBRAE.contains(&vertebra.as_str()) {
             return Err(format!("unknown vertebra: {vertebra}"));
         }
+        self.check_locate_provenance(&vertebra, "从头拟合")?;
         let candidate_owned = match args.get("candidate").filter(|value| value.is_object()) {
             Some(value) => Some(value.clone()),
             None => self.candidate_cache.get(&vertebra).cloned(),
@@ -1216,6 +1321,21 @@ impl AgentToolbox {
 
     // -- write tools ---------------------------------------------------------
 
+    fn check_locate_provenance(&self, vertebra: &str, action: &str) -> Result<(), String> {
+        if !matches!(self.job.task.as_str(), "annotate_frame" | "track_frames") {
+            return Ok(());
+        }
+        let Some(levels) = &self.locate_full_levels else {
+            return Ok(());
+        };
+        if levels.contains(vertebra) || self.candidate_cache.contains_key(vertebra) {
+            return Ok(());
+        }
+        Err(format!(
+            "locate_vertebrae 未在当前帧定位到 {vertebra}（可能视野外或证据不足）；不要{action}该层，请直接 mark_missing 或留待人工处理。"
+        ))
+    }
+
     fn clean_candidate(&self, raw: &Value) -> Result<Value, String> {
         let map = raw
             .as_object()
@@ -1306,6 +1426,13 @@ impl AgentToolbox {
             candidates.push(self.clean_candidate(raw)?);
         }
         for candidate in &candidates {
+            let level = candidate
+                .get("vertebra")
+                .map(py_str)
+                .unwrap_or_default();
+            self.check_locate_provenance(&level, "保存凭空候选：")?;
+        }
+        for candidate in &candidates {
             let vertebra = candidate
                 .get("vertebra")
                 .map(py_str)
@@ -1387,7 +1514,7 @@ impl AgentToolbox {
                 .map(py_str)
                 .unwrap_or_else(|| self.series_name.clone());
             entry.insert("series".to_string(), Value::String(series_value));
-            for key in ["angle_deg", "lam", "cx", "cy"] {
+            for key in ["angle_deg", "lam", "cx", "cy", "phi_deg"] {
                 entry.insert(
                     key.to_string(),
                     row.get(key).cloned().unwrap_or(Value::Null),
@@ -1555,6 +1682,22 @@ impl AgentToolbox {
                 String::new()
             };
             match name {
+                "locate_vertebrae" => {
+                    if self.call_guard.locate_vertebrae >= budget.locate_vertebrae {
+                        return Err(observation_limit_error(&format!(
+                            "locate_vertebrae 最多 {} 次",
+                            budget.locate_vertebrae
+                        )));
+                    }
+                }
+                "render_bone_enhanced" => {
+                    if self.call_guard.render_bone_enhanced >= budget.render_bone_enhanced {
+                        return Err(observation_limit_error(&format!(
+                            "render_bone_enhanced 最多 {} 次",
+                            budget.render_bone_enhanced
+                        )));
+                    }
+                }
                 "render_frame" => {
                     if self.call_guard.render_frame >= budget.render_frame {
                         return Err(observation_limit_error(&format!(
@@ -1622,6 +1765,8 @@ impl AgentToolbox {
                 _ => {}
             }
             match name {
+                "locate_vertebrae" => self.call_guard.locate_vertebrae += 1,
+                "render_bone_enhanced" => self.call_guard.render_bone_enhanced += 1,
                 "render_frame" => self.call_guard.render_frame += 1,
                 "render_template" => self.call_guard.render_template += 1,
                 "render_vertebra" => self.call_guard.render_vertebra += 1,
@@ -1668,8 +1813,10 @@ impl AgentToolbox {
             "get_frame_context" => self.tool_get_frame_context(args),
             "list_templates" => self.tool_list_templates(args),
             "get_qc_issues" => self.tool_get_qc_issues(args),
+            "locate_vertebrae" => self.tool_locate_vertebrae(args),
             "render_template" => self.tool_render_template(args),
             "render_frame" => self.tool_render_frame(args),
+            "render_bone_enhanced" => self.tool_render_bone_enhanced(args),
             "render_vertebra" => self.tool_render_vertebra(args),
             "render_grid" => self.tool_render_grid(args),
             "render_landmarks" => self.tool_render_landmarks(args),
@@ -1854,7 +2001,15 @@ mod tests {
             make_job(&fixture, "annotate_vertebra", Some("L1"), None),
             None,
         );
-        assert_eq!(annotate.tool_schemas().len(), 14);
+        assert_eq!(annotate.tool_schemas().len(), 16);
+        let annotate_names: Vec<String> = annotate
+            .tool_schemas()
+            .iter()
+            .map(|schema| schema["function"]["name"].as_str().unwrap().to_string())
+            .collect();
+        for name in ["locate_vertebrae", "render_bone_enhanced"] {
+            assert!(annotate_names.contains(&name.to_string()), "missing {name}");
+        }
         let repeat_annotate = make_toolbox(
             &fixture,
             make_job(&fixture, "annotate_vertebra", Some("L1"), Some("R2")),
@@ -2110,6 +2265,12 @@ mod tests {
                 .execute("mark_missing", &json!({"vertebra": "L1", "reason": "weird"}))
                 .unwrap_err(),
             "unknown missing reason: weird"
+        );
+        assert_eq!(
+            toolbox
+                .execute("locate_vertebrae", &json!({"vertebrae": ["XX"]}))
+                .unwrap_err(),
+            "vertebrae must be a list of L1..S1"
         );
     }
 
@@ -3004,5 +3165,267 @@ mod tests {
             err.contains("render_grid 与 render_landmarks 合计最多 1 次"),
             "{err}"
         );
+    }
+
+    fn octagon_contour(cx: f64, cy: f64, hw: f64, hh: f64) -> Vec<[f64; 2]> {
+        let chamfer = 0.35;
+        vec![
+            [cx - hw * (1.0 - chamfer), cy - hh],
+            [cx + hw * (1.0 - chamfer), cy - hh],
+            [cx + hw, cy - hh * (1.0 - chamfer)],
+            [cx + hw, cy + hh * (1.0 - chamfer)],
+            [cx + hw * (1.0 - chamfer), cy + hh],
+            [cx - hw * (1.0 - chamfer), cy + hh],
+            [cx - hw, cy + hh * (1.0 - chamfer)],
+            [cx - hw, cy - hh * (1.0 - chamfer)],
+        ]
+    }
+
+    fn point_in_poly(x: f64, y: f64, points: &[[f64; 2]]) -> bool {
+        let mut inside = false;
+        let n = points.len();
+        let mut j = n - 1;
+        for i in 0..n {
+            let pi = points[i];
+            let pj = points[j];
+            let intersect = ((pi[1] > y) != (pj[1] > y))
+                && (x < (pj[0] - pi[0]) * (y - pi[1]) / (pj[1] - pi[1]) + pi[0]);
+            if intersect {
+                inside = !inside;
+            }
+            j = i;
+        }
+        inside
+    }
+
+    fn make_locate_fixture() -> Fixture {
+        let temp = tempdir().unwrap();
+        let data_root = temp.path().join("data");
+        let subject_root = data_root.join("S01");
+        let series_dir = subject_root.join("高剂量X线");
+        fs::create_dir_all(&series_dir).unwrap();
+        let contours: Vec<(String, Vec<[f64; 2]>)> = [("L1", 150.0), ("L2", 300.0), ("L3", 450.0)]
+            .into_iter()
+            .map(|(level, cy)| {
+                (level.to_string(), octagon_contour(200.0, cy, 28.0, 18.0))
+            })
+            .collect();
+        let mut img = image::GrayImage::new(400, 600);
+        for y in 0..600u32 {
+            for x in 0..400u32 {
+                let dx = (x as f64 + 0.5 - 200.0) / 130.0;
+                let dy = (y as f64 + 0.5 - 300.0) / 250.0;
+                let mut value = if dx * dx + dy * dy <= 1.0 { 100u8 } else { 0u8 };
+                for (_, contour) in &contours {
+                    if point_in_poly(x as f64 + 0.5, y as f64 + 0.5, contour) {
+                        value = 230;
+                    }
+                }
+                img.put_pixel(x, y, image::Luma([value]));
+            }
+        }
+        let image_path = series_dir.join("R01.png");
+        img.save(&image_path).unwrap();
+        let store = SubjectStore::new(&subject_root).unwrap();
+        let mut templates = std::collections::BTreeMap::new();
+        for (level, contour) in &contours {
+            let template = Template::build(
+                level,
+                contour,
+                &[0, 1],
+                "高剂量X线/R01.png",
+                -1,
+                2.0,
+            )
+            .unwrap();
+            templates.insert(level.clone(), template);
+        }
+        store.save_templates(&templates, None).unwrap();
+        Fixture {
+            _temp: temp,
+            data_root,
+            subject_root,
+            image_path,
+        }
+    }
+
+    #[test]
+    fn locate_vertebrae_caches_candidates_and_saves_returned_results() {
+        let fixture = make_locate_fixture();
+        // make_job uses R01.jpg; the locate fixture stores R01.png, so build
+        // the job explicitly for this frame.
+        let job = Arc::new(
+            AgentJob::new(
+                "agent_locate",
+                "S01",
+                "高剂量X线",
+                "R01.png",
+                None,
+                "annotate_frame",
+                None,
+                1000.0,
+                12,
+            )
+            .with_subject_root(Some(fixture.subject_root.clone()))
+            .with_frame_count(1),
+        );
+        let workdir = fixture.data_root.join("work").join("locate");
+        let mut toolbox = AgentToolbox::new(
+            &fixture.data_root,
+            job,
+            AgentConfig::default(),
+            workdir,
+            None,
+            None,
+        )
+        .unwrap();
+        let (result, images) = toolbox
+            .execute(
+                "locate_vertebrae",
+                &json!({"include_alternatives": true}),
+            )
+            .unwrap();
+        assert_eq!(images.len(), 1);
+        assert!(images[0].starts_with(b"\x89PNG"));
+        assert_eq!(result["ok"], true);
+        assert!(result.get("path").is_none());
+        let candidates = result["candidates"].as_array().unwrap().clone();
+        assert_eq!(candidates.len(), 3, "result: {result}");
+        for level in ["L1", "L2", "L3"] {
+            assert!(toolbox.candidate_cache.contains_key(level), "cache {level}");
+        }
+        assert!(result["candidates"][0].get("score").is_some());
+        assert!(result["candidates"][0].get("confidence").is_some());
+        assert!(result["candidates"][0].get("source").is_some());
+        assert_eq!(toolbox.take_latest_preview().unwrap(), images[0]);
+
+        // Second locate in the same task is rejected by the observation budget.
+        let err = toolbox
+            .execute("locate_vertebrae", &json!({"vertebrae": ["L1"]}))
+            .unwrap_err();
+        assert!(
+            err.contains("已达到观察上限（locate_vertebrae 最多 1 次）"),
+            "{err}"
+        );
+
+        // Cached locate candidates can be rendered by vertebra without resending.
+        let (rendered, _) = toolbox
+            .execute(
+                "render_vertebra",
+                &json!({"vertebra": "L1", "show_existing": false}),
+            )
+            .unwrap();
+        let locate_cx = candidates[0]["cx"].as_f64().unwrap();
+        let rendered_cx = rendered["candidate"]["cx"].as_f64().unwrap();
+        assert!(
+            (rendered_cx - locate_cx).abs() < 1e-3,
+            "cached locate candidate should be used: locate={locate_cx} rendered={rendered_cx}"
+        );
+
+        // Returned candidates (with extra score/confidence/source metadata) can
+        // be saved directly via both save_draft and save_drafts.
+        let (single, _) = toolbox
+            .execute("save_draft", &candidates[0])
+            .unwrap();
+        assert_eq!(single["ok"], true);
+        assert_eq!(single["result"]["review_state"], "draft");
+        assert_eq!(single["result"]["source"], "llm");
+        let (batch, _) = toolbox
+            .execute(
+                "save_drafts",
+                &json!({"candidates": [candidates[1], candidates[2]]}),
+            )
+            .unwrap();
+        assert_eq!(batch["ok"], true);
+        assert_eq!(batch["saved"], 2);
+        for row in batch["results"].as_array().unwrap() {
+            assert_eq!(row["review_state"], "draft");
+            assert_eq!(row["source"], "llm");
+            assert!((row["cx"].as_f64().unwrap() - 200.0).abs() < 15.0);
+            assert!(row.get("phi_deg").is_some(), "saved draft row should keep phi_deg: {row}");
+        }
+        let saved = SubjectStore::new(&fixture.subject_root)
+            .unwrap()
+            .load_frame(&fixture.image_path, 400, 600);
+        for level in ["L1", "L2", "L3"] {
+            assert_eq!(saved.vertebrae[level].review_state, "draft");
+            assert_eq!(saved.vertebrae[level].source, "llm");
+        }
+        assert!(toolbox.write_complete());
+    }
+
+    #[test]
+    fn levels_missing_from_full_frame_locate_cannot_be_fitted_or_saved_from_scratch() {
+        let fixture = make_fixture();
+        let mut toolbox = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_frame", None, None),
+            None,
+        );
+        toolbox
+            .locate_full_levels
+            .get_or_insert_with(HashSet::new)
+            .insert("L1".to_string());
+        // L2 was not returned by the full-frame locate and has no cached
+        // candidate, so inventing a rough placement via fit is blocked.
+        let err = toolbox
+            .execute("fit_template", &quick_fit_args("L2", 70.0))
+            .unwrap_err();
+        assert!(err.contains("locate_vertebrae 未在当前帧定位到 L2"), "{err}");
+        // Directly saving an invented L2 candidate is blocked as well.
+        let draft = json!({
+            "vertebra": "L2", "cx": 70, "cy": 50, "lam": 0.8,
+            "phi_deg": 0, "template_version": 1
+        });
+        let err = toolbox.execute("save_draft", &draft).unwrap_err();
+        assert!(err.contains("locate_vertebrae 未在当前帧定位到 L2"), "{err}");
+    }
+
+    #[test]
+    fn render_bone_enhanced_returns_preview_and_enforces_budget() {
+        let fixture = make_fixture();
+        let mut toolbox = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_frame", None, None),
+            None,
+        );
+        let (result, images) = toolbox
+            .execute("render_bone_enhanced", &json!({}))
+            .unwrap();
+        assert_eq!(images.len(), 1);
+        assert!(images[0].starts_with(b"\x89PNG"));
+        assert_eq!(result["ok"], true);
+        assert_eq!(result["width"], 160);
+        assert_eq!(result["height"], 120);
+        assert_eq!(result["options"]["spine_mask"], true);
+        assert_eq!(result["options"]["grid"], false);
+        assert!(result["options"]["max_size"].is_null());
+        assert!(result.get("path").is_none());
+        assert_eq!(toolbox.take_latest_preview().unwrap(), images[0]);
+        assert_eq!(toolbox.render_counter, 1);
+
+        let err = toolbox
+            .execute("render_bone_enhanced", &json!({"grid": true}))
+            .unwrap_err();
+        assert!(
+            err.contains("已达到观察上限（render_bone_enhanced 最多 1 次）"),
+            "{err}"
+        );
+
+        // Optional max_size is clamped to the schema range and passed through.
+        let mut second = make_toolbox(
+            &fixture,
+            make_job(&fixture, "annotate_vertebra", Some("L1"), None),
+            None,
+        );
+        let (clamped, _) = second
+            .execute(
+                "render_bone_enhanced",
+                &json!({"spine_mask": false, "grid": true, "max_size": 50}),
+            )
+            .unwrap();
+        assert_eq!(clamped["options"]["spine_mask"], false);
+        assert_eq!(clamped["options"]["grid"], true);
+        assert_eq!(clamped["options"]["max_size"], 300);
     }
 }

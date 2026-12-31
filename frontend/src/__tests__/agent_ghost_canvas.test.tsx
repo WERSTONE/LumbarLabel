@@ -120,6 +120,24 @@ describe('drawAgentGhost', () => {
     expect(label).not.toContain('score 0.42');
   });
 
+  it('labels locate ghost candidates with the locate verb', () => {
+    const { ctx, texts } = createRecordingContext();
+    drawAgentGhost(
+      ctx,
+      makeGhost({ action: 'locate', score: 0.35 }),
+      template,
+      view,
+      project,
+      { anchor: null },
+    );
+    const label = texts.join(' ');
+    expect(label).toContain('AI L3');
+    expect(label).toContain('×0.31');
+    expect(label).toContain('12°');
+    expect(label).toContain('定位');
+    expect(label).not.toContain('score');
+  });
+
   it('draws before-transform path when the candidate moved', () => {
     const { ctx, texts } = createRecordingContext();
     drawAgentGhost(
