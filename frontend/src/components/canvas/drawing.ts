@@ -947,6 +947,8 @@ export interface AgentGhostDrawOptions {
   bounds?: LabelBounds | null;
   /** Rects already occupied by manual labels / earlier ghost labels. */
   occupied?: LabelRect[];
+  /** Shorten locate chips when several candidates share the frame. */
+  compactLabel?: boolean;
 }
 
 const C_GHOST_CANDIDATE = '#bf5af2';
@@ -1003,6 +1005,7 @@ export function drawAgentGhost(
 ): void {
   const bounds = options.bounds ?? canvasLabelBounds(ctx);
   const occupied = options.occupied;
+  const compactLabel = options.compactLabel === true;
   const transform = ghost.transform;
   const geom =
     transform && template
@@ -1163,12 +1166,14 @@ export function drawAgentGhost(
     } else {
       const angle = transform?.angle_deg ?? transform?.phi_deg ?? 0;
       const lam = transform?.lam ?? 1;
-      const parts = [
-        `AI ${ghost.vertebra}`,
-        `×${lam.toFixed(2)}`,
-        ghostAngleText(angle),
-        `· ${ghostActionVerb(ghost.action)}`,
-      ];
+      const parts = compactLabel
+        ? [`AI ${ghost.vertebra}`, `· ${ghostActionVerb(ghost.action)}`]
+        : [
+            `AI ${ghost.vertebra}`,
+            `×${lam.toFixed(2)}`,
+            ghostAngleText(angle),
+            `· ${ghostActionVerb(ghost.action)}`,
+          ];
       label = parts.join(' ');
     }
     drawPlacedGhostChip(
@@ -1208,7 +1213,9 @@ export function drawAgentGhost(
   } else {
     const angle = transform?.angle_deg ?? transform?.phi_deg ?? 0;
     const lam = transform?.lam ?? 1;
-    fallbackLabel = `AI ${ghost.vertebra} ×${lam.toFixed(2)} ${ghostAngleText(angle)} · ${ghostActionVerb(ghost.action)}`;
+    fallbackLabel = compactLabel
+      ? `AI ${ghost.vertebra} · ${ghostActionVerb(ghost.action)}`
+      : `AI ${ghost.vertebra} ×${lam.toFixed(2)} ${ghostAngleText(angle)} · ${ghostActionVerb(ghost.action)}`;
   }
   drawPlacedGhostChip(
     ctx,

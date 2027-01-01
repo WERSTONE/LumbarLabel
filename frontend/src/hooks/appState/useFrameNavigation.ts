@@ -678,15 +678,15 @@ export function useFrameNavigation(core: AppCore) {
   );
 
   const historyStep = useCallback(
-    async (direction: 'undo' | 'redo'): Promise<void> => {
-      if (busyRef.current) return;
+    async (direction: 'undo' | 'redo'): Promise<boolean> => {
+      if (busyRef.current) return false;
       if (candidateRef.current || templateDraftRef.current) {
         showToast('请先完成或取消当前操作，再撤销/重做', 'error');
-        return;
+        return false;
       }
       const subjectName = subjectRef.current;
-      if (!subjectName) return;
-      if (!beginBusy(direction)) return;
+      if (!subjectName) return false;
+      if (!beginBusy(direction)) return false;
       try {
         const response =
           direction === 'undo'
@@ -722,12 +722,14 @@ export function useFrameNavigation(core: AppCore) {
           `${direction === 'undo' ? '已撤销' : '已重做'}：${response.action}`,
           'success',
         );
+        return true;
       } catch (error) {
         const message = errorMessage(error);
         showToast(
           `${direction === 'undo' ? '撤销' : '重做'}失败：${message}`,
           'error',
         );
+        return false;
       } finally {
         endBusy();
       }

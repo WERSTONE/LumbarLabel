@@ -770,7 +770,7 @@ describe('AgentPanel observability and readable process rows', () => {
               source: 'global_localizer',
             },
           ],
-          warnings: [locateWarning],
+          warnings: [locateWarning, locateWarning],
         },
       },
       {
@@ -797,19 +797,29 @@ describe('AgentPanel observability and readable process rows', () => {
     const rows = document.querySelectorAll('.agent-process-step');
     expect(rows).toHaveLength(2);
     expect(rows[0].className).toContain('is-kind-locate');
-    expect(rows[0].querySelectorAll('.agent-locate-item').length).toBeGreaterThan(0);
+    const locateItems = rows[0].querySelectorAll('.agent-locate-item');
+    expect(locateItems).toHaveLength(2);
+    expect(locateItems[0].classList.contains('is-top')).toBe(true);
+    expect(locateItems[1].classList.contains('is-low')).toBe(true);
+    const bars = rows[0].querySelectorAll<HTMLElement>('.agent-locate-bar > span');
+    expect(bars).toHaveLength(2);
+    expect(bars[0].style.width).toBe('92%');
+    expect(bars[1].style.width).toBe('40%');
+    const warningStrip = rows[0].querySelector('.agent-locate-warnings');
+    expect(warningStrip?.textContent).toContain(locateWarning);
     expect(
-      rows[0].querySelector('.agent-locate-warnings')?.textContent,
-    ).toContain(locateWarning);
+      (warningStrip?.textContent ?? '').split(locateWarning).length - 1,
+    ).toBe(1);
     expect(rows[0].querySelector('.agent-step-title')?.textContent).toBe(
       '定位 2 个候选（L1、L2）',
     );
     expect(rows[0].querySelector('.agent-step-kind')?.textContent).toBe('定位');
     const detail = rows[0].querySelector('.agent-step-detail');
-    expect(detail?.textContent).toContain(locateWarning);
-    expect(detail?.getAttribute('title')).toContain(locateWarning);
-    expect(detail?.textContent).toContain('最高 score 0.61');
-    expect(detail?.textContent).toContain('平均置信 0.66');
+    expect(detail?.textContent ?? '').not.toContain(locateWarning);
+    expect(detail?.textContent ?? '').not.toContain('最高 score');
+    expect(detail?.textContent ?? '').not.toContain('平均置信');
+    const rowText = rows[0].textContent ?? '';
+    expect(rowText.split(locateWarning).length - 1).toBe(1);
     expect(
       rows[0]
         .querySelector('.agent-process-step-btn')

@@ -115,6 +115,7 @@ export default function App() {
   const [zoom, setZoom] = useState(1);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [reviewTotal, setReviewTotal] = useState(0);
+  const [undoneAgentJobId, setUndoneAgentJobId] = useState<string | null>(null);
   const [agentShowProcess, setAgentShowProcess] = useState(() =>
     readStoredFlag(AGENT_SHOW_PROCESS_KEY, true),
   );
@@ -190,6 +191,21 @@ export default function App() {
   });
   const agentRef = useRef(agent);
   agentRef.current = agent;
+
+  useEffect(() => {
+    setUndoneAgentJobId((currentJobId) =>
+      currentJobId && agent.job?.id !== currentJobId ? null : currentJobId,
+    );
+  }, [agent.job?.id]);
+
+  const redoCount = state.history.redo_count ?? 0;
+  const prevRedoCountRef = useRef(redoCount);
+  useEffect(() => {
+    if (redoCount > prevRedoCountRef.current) {
+      setUndoneAgentJobId(null);
+    }
+    prevRedoCountRef.current = redoCount;
+  }, [redoCount]);
   const followJumpRef = useRef<string | null>(null);
 
   const agentRunning = Boolean(
@@ -497,7 +513,10 @@ export default function App() {
   const handleAgentUndo = useCallback(() => {
     const current = stateRef.current;
     if (current.busy) return;
-    void current.undo();
+    const jobId = agentRef.current.job?.id ?? null;
+    void current.undo().then((ok) => {
+      if (ok && jobId) setUndoneAgentJobId(jobId);
+    });
   }, []);
 
   const refreshReviewTotal = useCallback(() => {
@@ -1341,6 +1360,7 @@ export default function App() {
                 frames={state.frames}
                 repeat={state.activeRepeat}
                 vertebra={state.vertebra}
+                context={state.context}
                 config={agent.config}
                 configLoading={agent.configLoading}
                 configError={agent.configError}
@@ -1356,6 +1376,7 @@ export default function App() {
                 onCancel={() => void agent.cancelJob()}
                 onJump={handleAgentJump}
                 onUndoJob={handleAgentUndo}
+                undoneJobId={undoneAgentJobId}
                 canUndoJob={canUndoAgent}
                 recentJobs={agent.recentJobs}
                 onSelectJob={agent.selectJob}

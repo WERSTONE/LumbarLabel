@@ -13,6 +13,7 @@ import { Icon, type IconName } from './Icons';
 export interface DropdownOption {
   value: string;
   label: string;
+  hint?: string;
   disabled?: boolean;
   dotColor?: string;
 }
@@ -79,9 +80,10 @@ export function Dropdown({
     const trigger = triggerRef.current;
     if (!trigger) return;
     const rect = trigger.getBoundingClientRect();
+    const hasHints = options.some((option) => Boolean(option.hint));
     const listHeight = Math.min(
-      Math.max(options.length * 30 + 10, 40),
-      Math.min(260, window.innerHeight - 24),
+      Math.max(options.length * (hasHints ? 43 : 30) + 10, 40),
+      Math.min(280, window.innerHeight - 24),
     );
     const spaceBelow = window.innerHeight - rect.bottom - 10;
     const above = spaceBelow < listHeight && rect.top > listHeight + 10;
@@ -92,7 +94,7 @@ export function Dropdown({
       left,
       top,
       width,
-      maxHeight: Math.min(260, above ? rect.top - 12 : window.innerHeight - top - 8),
+      maxHeight: Math.min(280, above ? rect.top - 12 : window.innerHeight - top - 8),
       above,
     });
   }, [options.length]);
@@ -290,9 +292,11 @@ export function Dropdown({
                   aria-selected={option.value === value}
                   aria-disabled={option.disabled || undefined}
                   data-index={index}
-                  className={`dropdown-option ${index === activeIndex ? 'is-active' : ''} ${
-                    option.value === value ? 'is-selected' : ''
-                  } ${option.disabled ? 'is-disabled' : ''}`}
+                  className={`dropdown-option ${option.hint ? 'has-hint' : ''} ${
+                    index === activeIndex ? 'is-active' : ''
+                  } ${option.value === value ? 'is-selected' : ''} ${
+                    option.disabled ? 'is-disabled' : ''
+                  }`}
                   onPointerDown={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
@@ -312,7 +316,12 @@ export function Dropdown({
                       aria-hidden="true"
                     />
                   ) : null}
-                  <span className="dropdown-option-label">{option.label}</span>
+                  <span className="dropdown-option-text">
+                    <span className="dropdown-option-label">{option.label}</span>
+                    {option.hint ? (
+                      <span className="dropdown-option-hint">{option.hint}</span>
+                    ) : null}
+                  </span>
                 </li>
               ))}
             </ul>,

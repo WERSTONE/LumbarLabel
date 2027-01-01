@@ -645,6 +645,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
           anchor,
           bounds: { width: w, height: h },
           occupied: manualLabelRects,
+          compactLabel:
+            frameGhosts.length >= 4 && ghost.state === 'candidate',
         });
       }
     }

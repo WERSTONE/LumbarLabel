@@ -1,17 +1,19 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { buildAgentPreviewUrl, fetchTrackPreflight, safeErrorMessage } from '../api/client';
-import type {
-  AgentConfig,
-  AgentDraft,
-  AgentFrameSummary,
-  AgentJobRequest,
-  AgentJobSnapshot,
-  AgentMissing,
-  AgentTask,
-  AgentToolEvent,
-  AgentTrackPreflight,
-  FrameInfo,
-  Vertebra,
+import {
+  VERTEBRAE,
+  type AgentConfig,
+  type AgentDraft,
+  type AgentFrameSummary,
+  type AgentJobRequest,
+  type AgentJobSnapshot,
+  type AgentMissing,
+  type AgentTask,
+  type AgentToolEvent,
+  type AgentTrackPreflight,
+  type ContextResponse,
+  type FrameInfo,
+  type Vertebra,
 } from '../api/types';
 import { fmtSigned } from '../geometry';
 import {
@@ -29,6 +31,7 @@ import {
   formatAgentMs,
   formatAgentTokens,
   formatMissingReason,
+  isLlmSource,
   readableAgentError,
   type AgentActionKind,
 } from '../lib/agentProcess';
@@ -43,6 +46,7 @@ interface AgentPanelProps {
   frames: FrameInfo[];
   repeat: string | null;
   vertebra: Vertebra;
+  context?: ContextResponse | null;
   config: AgentConfig | null;
   configLoading: boolean;
   configError: string | null;
@@ -58,6 +62,7 @@ interface AgentPanelProps {
   onCancel: () => void;
   onJump: (job: AgentJobSnapshot, vertebra: Vertebra, frame?: string) => void;
   onUndoJob: () => void;
+  undoneJobId?: string | null;
   canUndoJob: boolean;
   recentJobs: AgentJobSnapshot[];
   onSelectJob: (job: AgentJobSnapshot) => void;
@@ -112,6 +117,23 @@ const ACTION_KIND_META: Record<
 
 function readableAgentWarning(warning: string): string {
   const trimmed = warning.trim();
+  const exactWarningLabels: Record<string, string> = {
+    low_confidence: '整链层级置信度偏低，请人工复核层级',
+    rib_cue_unavailable: '肋骨/T12 锚点不可用，层级置信度降低',
+    missing_L1: '未定位到 L1（可能视野外或证据不足）',
+    missing_L2: '未定位到 L2（可能视野外或证据不足）',
+    missing_L5: '未定位到 L5（可能视野外或证据不足）',
+  };
+  if (exactWarningLabels[trimmed]) return exactWarningLabels[trimmed];
+  if (trimmed.startsWith('S1: 未补出')) {
+    const tierMatch = trimmed.match(/tier=([^,，)]+)/);
+    const tier = tierMatch?.[1]?.trim() ?? '';
+    if (tier === 'out_of_fov') return 'S1: 疑似视野外，未补出（请人工核对）';
+    if (tier === 'low') return 'S1: 低置信，未补出（建议人工复核）';
+    if (tier === 'very_low') return 'S1: 证据不足（低置信），未补出';
+    if (tier === 'medium') return 'S1: 中置信，未补出（请复核）';
+    return 'S1: 未补出（请人工复核）';
+  }
   const confirmedPrefix = '已确认记录未覆盖：';
   if (trimmed.startsWith(confirmedPrefix)) {
     const rest = trimmed
@@ -651,6 +673,10 @@ function AgentProcessTimeline({
                     )
                     .filter(Boolean)
                 : [];
+              const isLocate = kind === 'locate';
+              const locateWarnings = isLocate
+                ? Array.from(new Set(warningsRaw))
+                : [];
               const detailParts: string[] = [];
               // Conflict rows show a concise Chinese label; errors/detail are
               // translated so raw English API wording stays out of the UI.
@@ -676,36 +702,8 @@ function AgentProcessTimeline({
                   if (!title.includes(reason)) candidates.push(reason);
                 }
                 for (const warning of warningsRaw) {
-                  if (!title.includes(warning)) candidates.push(warning);
-                }
-                if (kind === 'locate' && Array.isArray(data?.candidates)) {
-                  const scores: number[] = [];
-                  const confidences: number[] = [];
-                  for (const candidate of data.candidates) {
-                    if (!candidate || typeof candidate !== 'object') continue;
-                    if (
-                      typeof candidate.score === 'number' &&
-                      Number.isFinite(candidate.score)
-                    ) {
-                      scores.push(candidate.score);
-                    }
-                    if (
-                      typeof candidate.confidence === 'number' &&
-                      Number.isFinite(candidate.confidence)
-                    ) {
-                      confidences.push(candidate.confidence);
-                    }
-                  }
-                  if (scores.length > 0) {
-                    candidates.push(
-                      `最高 score ${Math.max(...scores).toFixed(2)}`,
-                    );
-                  }
-                  if (confidences.length > 0) {
-                    const avg =
-                      confidences.reduce((sum, value) => sum + value, 0) /
-                      confidences.length;
-                    candidates.push(`平均置信 ${avg.toFixed(2)}`);
+                  if (!isLocate && !title.includes(warning)) {
+                    candidates.push(warning);
                   }
                 }
                 for (const rawPart of candidates) {
@@ -725,7 +723,11 @@ function AgentProcessTimeline({
               if (skippedCount > 0) detailParts.push(`跳过 ${skippedCount} 项`);
               const detail = detailParts.join(' · ');
               const timing = agentStepTiming(data);
-              const tooltipDetail = conflict ? conflictLabel(conflict) : detail;
+              const tooltipDetail = conflict
+                ? conflictLabel(conflict)
+                : [detail, ...(isLocate ? locateWarnings : [])]
+                    .filter(Boolean)
+                    .join(' · ');
               const rawTitle = [
                 title,
                 toolLabelFor(event, title),
@@ -757,8 +759,6 @@ function AgentProcessTimeline({
                         Boolean(candidate) && typeof candidate === 'object',
                     )
                   : [];
-              const locateWarnings =
-                kind === 'locate' ? warningsRaw : [];
               return (
                 <Fragment key={`${event.seq}-${index}`}>
                   {roundStarts.has(index) && round !== null ? (
@@ -873,11 +873,39 @@ function AgentProcessTimeline({
                         className="agent-locate-list"
                         aria-label="定位候选置信度"
                       >
-                        {locateCandidates.map((candidate) => {
+                        {locateCandidates.map((candidate, candidateIndex) => {
                           const confidence =
                             typeof candidate.confidence === 'number' &&
                             Number.isFinite(candidate.confidence)
                               ? candidate.confidence
+                              : null;
+                          const scoreValue =
+                            typeof candidate.score === 'number' &&
+                            Number.isFinite(candidate.score)
+                              ? candidate.score
+                              : null;
+                          let topIndex = -1;
+                          let topValue = -Infinity;
+                          locateCandidates.forEach((item, itemIndex) => {
+                            const value =
+                              typeof item.confidence === 'number' &&
+                              Number.isFinite(item.confidence)
+                                ? item.confidence
+                                : typeof item.score === 'number' &&
+                                    Number.isFinite(item.score)
+                                  ? item.score
+                                  : -Infinity;
+                            if (value > topValue) {
+                              topValue = value;
+                              topIndex = itemIndex;
+                            }
+                          });
+                          const isTop = candidateIndex === topIndex && topValue > 0;
+                          const isLow =
+                            confidence !== null && confidence < 0.5;
+                          const confidencePct =
+                            confidence !== null
+                              ? Math.max(0, Math.min(1, confidence)) * 100
                               : null;
                           const titleParts = [
                             candidate.vertebra,
@@ -898,26 +926,50 @@ function AgentProcessTimeline({
                           return (
                             <span
                               key={`${candidate.vertebra}-${candidate.cx}-${candidate.cy}`}
-                              className="agent-locate-item"
+                              className={`agent-locate-item${
+                                isTop ? ' is-top' : ''
+                              }${isLow ? ' is-low' : ''}`}
                               title={titleParts.join(' · ')}
                             >
                               <b>{candidate.vertebra}</b>
                               <em>
                                 {confidence !== null
                                   ? `${Math.round(confidence * 100)}%`
-                                  : typeof candidate.score === 'number'
-                                    ? candidate.score.toFixed(2)
+                                  : scoreValue !== null
+                                    ? scoreValue.toFixed(2)
                                     : '—'}
                               </em>
+                              {confidencePct !== null ? (
+                                <span
+                                  className="agent-locate-bar"
+                                  aria-hidden="true"
+                                >
+                                  <span
+                                    style={{
+                                      width: `${Math.round(confidencePct)}%`,
+                                    }}
+                                  />
+                                </span>
+                              ) : null}
                             </span>
                           );
                         })}
                       </div>
                     ) : null}
                     {locateWarnings.length > 0 ? (
-                      <div className="agent-locate-warnings" role="status">
+                      <div
+                        className="agent-locate-warnings"
+                        role="status"
+                        title={locateWarnings.join('\n')}
+                      >
                         {locateWarnings.map((warning, index) => (
-                          <span key={index}>{warning}</span>
+                          <span
+                            key={index}
+                            className="agent-locate-warning"
+                          >
+                            <Icon name="alert" size={10} />
+                            <span>{warning}</span>
+                          </span>
                         ))}
                       </div>
                     ) : null}
@@ -1009,6 +1061,7 @@ function JobView({
   onUndoJob,
   onRetryJob,
   onOpenReviewQueue,
+  undone = false,
   showProcess,
   onToggleShowProcess,
   followAgent,
@@ -1028,6 +1081,7 @@ function JobView({
   onUndoJob: () => void;
   onRetryJob?: (job: AgentJobSnapshot) => void;
   onOpenReviewQueue?: () => void;
+  undone?: boolean;
   showProcess?: boolean;
   onToggleShowProcess?: (next: boolean) => void;
   followAgent?: boolean;
@@ -1047,23 +1101,25 @@ function JobView({
   const stepSeq = selectedStepSeq ?? null;
   const result = job.result;
   const warnings = dedupeAgentWarnings(result.warnings);
-  const counts = result.drafts.length + result.missing.length;
+  const counts = undone ? 0 : result.drafts.length + result.missing.length;
   const isTrack = job.task === 'track_frames';
   const trackGroups = isTrack ? groupTrackResults(job) : [];
   const terminal = !running;
   const statusLabel = agentStatusLabel(job, status);
   const showMessage =
-    job.task === 'review' ||
-    (!counts &&
-      Boolean(result.message) &&
-      !(terminal && result.message.trim() === statusLabel));
+    !undone &&
+    (job.task === 'review' ||
+      (!counts &&
+        Boolean(result.message) &&
+        !(terminal && result.message.trim() === statusLabel)));
   const retryable =
     terminal &&
     (status === 'failed' || status === 'cancelled' || status === 'partial');
-  const showRetry = retryable && Boolean(onRetryJob);
+  const showRetry = !undone && retryable && Boolean(onRetryJob);
   const showReviewQueue =
-    terminal && counts > 0 && Boolean(onOpenReviewQueue);
-  const showUndo = terminal && result.history_recorded && canUndoJob;
+    !undone && terminal && counts > 0 && Boolean(onOpenReviewQueue);
+  const showUndo =
+    !undone && terminal && result.history_recorded && canUndoJob;
   const showActions = showRetry || showReviewQueue || showUndo;
   const metricsText = formatJobMetrics(job);
 
@@ -1174,6 +1230,12 @@ function JobView({
         </span>
       </div>
 
+      {undone ? (
+        <div className="agent-undone-note" role="status">
+          本次运行已撤销；可通过顶部“重做”恢复，或重新运行任务。
+        </div>
+      ) : null}
+
       {job.error &&
       terminal &&
       job.error.trim() !== statusLabel ? (
@@ -1272,7 +1334,7 @@ function JobView({
 
       {job.has_preview ? <AgentPreviewPanel job={job} /> : null}
 
-      {terminal && isTrack && trackGroups.length > 0 ? (
+      {!undone && terminal && isTrack && trackGroups.length > 0 ? (
         <div className="agent-frames">
           {trackGroups.map((group) => {
             const draftCount = group.summary ? group.summary.drafts : group.drafts.length;
@@ -1299,7 +1361,7 @@ function JobView({
             );
           })}
         </div>
-      ) : terminal && !isTrack && counts > 0 ? (
+      ) : !undone && terminal && !isTrack && counts > 0 ? (
         <div className="agent-results">
           {result.drafts.map((draft) =>
             renderDraftRow(draft, draft.frame !== job.frame),
@@ -1310,7 +1372,7 @@ function JobView({
         </div>
       ) : null}
 
-      {terminal && warnings.length > 0 ? (
+      {!undone && terminal && warnings.length > 0 ? (
         <div className="agent-warnings">
           {warnings.map((warning, index) => {
             const readable = readableAgentWarning(warning);
@@ -1332,6 +1394,134 @@ function JobView({
   );
 }
 
+type TargetTone =
+  | 'ai'
+  | 'manual'
+  | 'confirmed'
+  | 'missing'
+  | 'empty'
+  | 'unknown'
+  | 'repeat';
+
+interface TargetVertebraInfo {
+  level: Vertebra;
+  statusLabel: string;
+  tone: TargetTone;
+  hasTemplate: boolean | null;
+  templateLabel: string;
+  blockedReason: string | null;
+  note: string;
+  tooltip: string;
+}
+
+function buildTargetVertebraInfo(
+  level: Vertebra,
+  context: ContextResponse | null,
+  repeat: string | null,
+): TargetVertebraInfo {
+  const hasTemplate = context
+    ? (context.templates?.[level]?.length ?? 0) > 0
+    : null;
+  const templateLabel =
+    hasTemplate === true ? '有模板' : hasTemplate === false ? '无模板' : '模板未知';
+  const templateBlock = hasTemplate === false ? '无模板，无法定位/拟合' : null;
+
+  if (repeat) {
+    const blockedReason = templateBlock;
+    const note = blockedReason
+      ? `${blockedReason}，请改选其他椎体`
+      : '仅作用于当前盲标副本，不读取主标注状态';
+    return {
+      level,
+      statusLabel: '盲标副本',
+      tone: 'repeat',
+      hasTemplate,
+      templateLabel,
+      blockedReason,
+      note,
+      tooltip: [level, '盲标副本', templateLabel, blockedReason ?? note].join(' · '),
+    };
+  }
+
+  if (!context) {
+    return {
+      level,
+      statusLabel: '未知',
+      tone: 'unknown',
+      hasTemplate,
+      templateLabel,
+      blockedReason: null,
+      note: '当前帧状态未知（上下文未载入），仍可运行',
+      tooltip: [level, '未知', templateLabel, '上下文未载入'].join(' · '),
+    };
+  }
+
+  const detail = context.frame_detail;
+  const measurement = detail?.vertebrae?.[level];
+  const missing = detail?.missing?.[level];
+  let statusLabel = '未标注';
+  let tone: TargetTone = 'empty';
+  let blockedReason: string | null = null;
+
+  if (measurement) {
+    const isDraft = measurement.review_state === 'draft';
+    if (!isDraft) {
+      statusLabel = '已确认';
+      tone = 'confirmed';
+      blockedReason = '已确认记录不会被 AI 覆盖';
+    } else if (isLlmSource(measurement.source)) {
+      statusLabel = 'AI 草稿';
+      tone = 'ai';
+    } else {
+      statusLabel = '人工草稿';
+      tone = 'manual';
+      blockedReason = '人工草稿不会被 AI 覆盖';
+    }
+  } else if (missing) {
+    const isDraft = missing.review_state === 'draft';
+    if (!isDraft) {
+      statusLabel = '缺失 · 已确认';
+      tone = 'confirmed';
+      blockedReason = '已确认缺失记录不会被 AI 覆盖';
+    } else if (isLlmSource(missing.source)) {
+      statusLabel = '缺失 · AI 草稿';
+      tone = 'missing';
+    } else {
+      statusLabel = '缺失 · 人工草稿';
+      tone = 'manual';
+      blockedReason = '人工缺失草稿不会被 AI 覆盖';
+    }
+  }
+
+  if (templateBlock) {
+    blockedReason = blockedReason
+      ? `${blockedReason}；${templateBlock}`
+      : templateBlock;
+    if (tone === 'empty') tone = 'unknown';
+  }
+
+  const note = blockedReason
+    ? `${blockedReason}，请改选其他椎体`
+    : tone === 'ai'
+      ? 'AI 可替换自己生成的草稿'
+      : 'AI 仅生成草稿，不会自动确认';
+  return {
+    level,
+    statusLabel,
+    tone,
+    hasTemplate,
+    templateLabel,
+    blockedReason,
+    note,
+    tooltip: [
+      level,
+      statusLabel,
+      templateLabel,
+      blockedReason ?? note,
+    ].join(' · '),
+  };
+}
+
 export function AgentPanel({
   subject,
   series,
@@ -1339,6 +1529,7 @@ export function AgentPanel({
   frames,
   repeat,
   vertebra,
+  context = null,
   config,
   configLoading,
   configError,
@@ -1354,6 +1545,7 @@ export function AgentPanel({
   onCancel,
   onJump,
   onUndoJob,
+  undoneJobId = null,
   canUndoJob,
   recentJobs,
   onSelectJob,
@@ -1373,6 +1565,8 @@ export function AgentPanel({
   onTakeover,
 }: AgentPanelProps) {
   const [task, setTask] = useState<AgentTask>('annotate_vertebra');
+  const [targetVertebra, setTargetVertebra] = useState<Vertebra>(vertebra);
+  const [targetEdited, setTargetEdited] = useState(false);
   const [trackCount, setTrackCount] = useState('3');
   const [preflight, setPreflight] = useState<AgentTrackPreflight | null>(null);
   const [preflightLoading, setPreflightLoading] = useState(false);
@@ -1382,6 +1576,70 @@ export function AgentPanel({
   useEffect(() => {
     if (repeat && task === 'track_frames') setTask('annotate_vertebra');
   }, [repeat, task]);
+
+  // Follow the toolbar active vertebra until the user explicitly picks one.
+  useEffect(() => {
+    if (!targetEdited) setTargetVertebra(vertebra);
+  }, [vertebra, targetEdited]);
+
+  const frameContext =
+    context &&
+    context.subject === subject &&
+    context.series === series &&
+    context.frame === frame
+      ? context
+      : null;
+  const rawTargetInfoByLevel = Object.fromEntries(
+    VERTEBRAE.map((level) => [
+      level,
+      buildTargetVertebraInfo(level, frameContext, repeat),
+    ]),
+  ) as Record<Vertebra, TargetVertebraInfo>;
+  const allTargetsBlocked = VERTEBRAE.every(
+    (level) => Boolean(rawTargetInfoByLevel[level].blockedReason),
+  );
+  const targetInfoByLevel = Object.fromEntries(
+    VERTEBRAE.map((level) => {
+      const info = rawTargetInfoByLevel[level];
+      if (allTargetsBlocked && info.blockedReason) {
+        return [
+          level,
+          {
+            ...info,
+            note: '本帧全部椎体已有记录或不可用，无可标注目标',
+          },
+        ];
+      }
+      return [level, info];
+    }),
+  ) as Record<Vertebra, TargetVertebraInfo>;
+  const selectedTargetInfo = targetInfoByLevel[targetVertebra];
+  const targetBlocked =
+    task === 'annotate_vertebra' ? selectedTargetInfo.blockedReason : null;
+  const frameRecordedCount =
+    frameContext && !repeat
+      ? VERTEBRAE.filter((level) => {
+          const detail = frameContext.frame_detail;
+          return Boolean(
+            detail?.vertebrae?.[level] || detail?.missing?.[level],
+          );
+        }).length
+      : null;
+  const frameAllRecorded =
+    task === 'annotate_frame' &&
+    !repeat &&
+    frameRecordedCount !== null &&
+    frameRecordedCount === VERTEBRAE.length;
+  const taskBlockedReason =
+    task === 'annotate_vertebra'
+      ? targetBlocked
+        ? allTargetsBlocked
+          ? '本帧全部椎体已有记录或不可用，无可标注目标'
+          : targetBlocked
+        : null
+      : frameAllRecorded
+        ? '本帧全部椎体已有记录，无待标注节段'
+        : null;
 
   const configured = Boolean(config?.configured);
   const activeRunning =
@@ -1482,15 +1740,63 @@ export function AgentPanel({
     !subject ||
     !series ||
     !frame ||
+    Boolean(taskBlockedReason) ||
     noTrackTargets ||
     preflightNoPending ||
     preflightUnavailable;
+  const runDisabledReason = starting
+    ? '正在启动 AI 任务'
+    : running
+      ? 'AI 任务运行中'
+      : foreignActive
+        ? `其他范围任务运行中：${foreignActive.subject} · ${foreignActive.frame}`
+        : !configured
+          ? '请先配置并启用 AI 助手'
+          : !subject || !series || !frame
+            ? '请先选择对象、序列和帧'
+            : taskBlockedReason
+              ? `${taskBlockedReason}${
+                  task === 'annotate_vertebra' && !allTargetsBlocked
+                    ? '，请改选其他椎体'
+                    : ''
+                }`
+              : noTrackTargets
+                ? '后续没有可跟踪帧'
+                : preflightError
+                  ? `预检失败：${preflightError}`
+                  : preflightLoading || preflightUnavailable
+                    ? '正在预检后续帧'
+                    : preflightNoPending
+                      ? '目标帧没有待标注椎体'
+                      : null;
   const taskOptions = [
-    { value: 'annotate_vertebra', label: `标注 ${vertebra}` },
-    { value: 'annotate_frame', label: '标注当前帧' },
-    ...(repeat ? [] : [{ value: 'track_frames', label: '批量跟踪后续帧' }]),
-    { value: 'review', label: '复核当前帧' },
+    {
+      value: 'annotate_vertebra',
+      label: '标注单椎体',
+      hint: '为指定椎体生成草稿',
+    },
+    {
+      value: 'annotate_frame',
+      label: '标注当前帧',
+      hint: '定位整条腰椎并保存草稿',
+    },
+    ...(repeat
+      ? []
+      : [
+          {
+            value: 'track_frames',
+            label: '批量跟踪后续帧',
+            hint: '沿序列连续跟踪后续帧',
+          },
+        ]),
+    {
+      value: 'review',
+      label: '复核当前帧',
+      hint: '只读检查定位，不保存草稿',
+    },
   ];
+  const selectedTaskHint =
+    taskOptions.find((option) => option.value === task)?.hint ?? '';
 
   const preflightTitle = validPreflight
     ? validPreflight.frames
@@ -1545,7 +1851,7 @@ export function AgentPanel({
       series,
       frame,
       task,
-      vertebra: task === 'annotate_vertebra' ? vertebra : undefined,
+      vertebra: task === 'annotate_vertebra' ? targetVertebra : undefined,
       repeat: repeat ?? undefined,
       frame_count: task === 'track_frames' ? Number(trackCount) : undefined,
     });
@@ -1634,6 +1940,7 @@ export function AgentPanel({
               currentSubject={subject}
               currentFrame={frame}
               onViewFrame={onViewFrame}
+              undone={Boolean(undoneJobId && job.id === undoneJobId)}
               canUndoJob={canUndoJob}
               starting={starting}
               busy={running || Boolean(foreignActive)}
@@ -1681,6 +1988,7 @@ export function AgentPanel({
               if (!running) onClearJob();
             }}
             ariaLabel="AI 助手任务"
+            title={selectedTaskHint}
             className="agent-task-dropdown"
             size="sm"
             disabled={running || starting}
@@ -1702,12 +2010,18 @@ export function AgentPanel({
               type="button"
               className="btn btn-primary agent-run-btn"
               disabled={disabledRun}
+              aria-describedby={
+                taskBlockedReason
+                  ? task === 'annotate_vertebra'
+                    ? 'agent-target-status-card'
+                    : 'agent-task-block-note'
+                  : undefined
+              }
               title={
-                noTrackTargets
-                  ? '后续没有可跟踪帧'
-                  : preflightNoPending
-                    ? '目标帧没有待标注椎体'
-                    : undefined
+                runDisabledReason ??
+                (task === 'review'
+                  ? '开始 AI 复核（只读，不保存草稿）'
+                  : '开始 AI 任务（仅生成草稿）')
               }
               onClick={handleRun}
             >
@@ -1716,6 +2030,95 @@ export function AgentPanel({
             </button>
           )}
         </div>
+
+        {task === 'annotate_frame' && frameAllRecorded ? (
+          <div
+            id="agent-task-block-note"
+            className="agent-task-block-note"
+            role="status"
+          >
+            {runDisabledReason ?? '本帧全部椎体已有记录，无待标注节段'}
+          </div>
+        ) : null}
+
+        {task === 'annotate_vertebra' ? (
+          <div className="agent-target">
+            <div className="agent-target-head">
+              <span className="field-label">目标椎体</span>
+              <span
+                className="agent-target-follow"
+                title={
+                  targetEdited
+                    ? '已手动选择目标椎体；开始任务将使用所选目标'
+                    : '当前跟随工具栏活动椎体；点击任意椎体可固定目标'
+                }
+              >
+                {targetEdited ? '手动选择' : '跟随工具栏'}
+              </span>
+            </div>
+            <div className="agent-target-grid" role="group" aria-label="目标椎体">
+              {VERTEBRAE.map((level) => {
+                const info = targetInfoByLevel[level];
+                const active = level === targetVertebra;
+                const blocked = Boolean(info.blockedReason);
+                return (
+                  <button
+                    key={level}
+                    type="button"
+                    className={`agent-target-btn${active ? ' is-active' : ''}${
+                      blocked ? ' is-blocked' : ''
+                    }`}
+                    aria-label={`目标椎体 ${level}：${info.statusLabel}，${info.templateLabel}${
+                      info.blockedReason ? `，${info.blockedReason}` : ''
+                    }`}
+                    aria-disabled={blocked || undefined}
+                    aria-pressed={active}
+                    title={info.tooltip}
+                    disabled={running || starting}
+                    onClick={() => {
+                      setTargetEdited(true);
+                      setTargetVertebra(level);
+                    }}
+                  >
+                    <span>{level}</span>
+                    <span
+                      className={`agent-target-dot is-${info.tone}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                );
+              })}
+            </div>
+            <div
+              id="agent-target-status-card"
+              className={`agent-target-status is-${selectedTargetInfo.tone}${
+                selectedTargetInfo.blockedReason ? ' is-blocked' : ''
+              }`}
+              role="status"
+            >
+              <div className="agent-target-status-line">
+                <span
+                  className={`agent-target-dot is-${selectedTargetInfo.tone}`}
+                  aria-hidden="true"
+                />
+                <span className="agent-target-selected">{targetVertebra}</span>
+                <span className="agent-target-state">
+                  {selectedTargetInfo.statusLabel}
+                </span>
+                <span
+                  className={`agent-target-template${
+                    selectedTargetInfo.hasTemplate === false ? ' is-missing' : ''
+                  }`}
+                >
+                  {selectedTargetInfo.templateLabel}
+                </span>
+              </div>
+              <span className="agent-target-note" title={selectedTargetInfo.note}>
+                {selectedTargetInfo.note}
+              </span>
+            </div>
+          </div>
+        ) : null}
 
         {task === 'track_frames' && !repeat ? (
           <>
@@ -1779,6 +2182,7 @@ export function AgentPanel({
             currentSubject={subject}
             currentFrame={frame}
             onViewFrame={onViewFrame}
+            undone={Boolean(undoneJobId && job.id === undoneJobId)}
             canUndoJob={canUndoJob}
             starting={starting}
             busy={running || Boolean(foreignActive)}
