@@ -22,8 +22,9 @@ AI 助手是可选的、任务型、**只生成草稿**的视觉标注助手。�
 | `annotate_frame` | 标注当前帧 | 可保存/标记当前帧各椎体草稿；所需目标仅包含当前帧（盲标 repeat 下仅检查该 repeat 记录）尚未记录且有模板的椎体，全部已记录时直接跳过模型请求并完成 |
 | `review` | 复核当前帧 | 只读检查当前帧标注、缺失与 QC（repeat 下不调用主标注 QC），返回简短中文要点 |
 | `track_frames` | 批量跟踪后续帧 | 对当前帧之后的 1–10 帧逐帧生成初值草稿；只写各帧尚未记录的椎体，每帧需要视觉核对；可选 `frame_count`（默认 3，盲标 repeat 内禁用） |
+| `adjust_annotation` | 微调选中的 AI 草稿 | 只对当前范围中已选中的 AI 草稿做局部平移/旋转/缩放/拟合；`instruction` 为自然语言描述；不改变层级、不触碰其他椎体，最多 8 步 |
 
-标注任务优先使用确定性定位与只读验证工具：`locate_vertebrae`（确定性全局模板定位 + 链式约束，返回高精度候选链、置信度/分数与叠加预览 PNG；只读，每任务至多 1 次）和 `render_bone_enhanced`（骨增强 + 脊柱带遮罩视图，压制软组织/背景、突出椎体与终板；坐标与原图 1:1；只读，每任务至多 1 次）。返回候选可直接传给 `render_vertebra(candidate=...)`、`save_draft`、`save_drafts`（额外的 `score/confidence/source/angle_deg` 等元数据会安全保留于预览/事件或被保存清理剥离，不会导致校验失败）。
+标注任务优先使用确定性定位与只读验证工具：`locate_vertebrae`（确定性全局模板定位 + 整链偏移多假设锚定 + 链式约束；返回高精度候选链、置信度/分数、叠加预览 PNG，以及可选的 `level_anchor` / `offset_confidence` / `s1_classification` 元数据；只读，每任务至多 1 次）和 `render_bone_enhanced`（骨增强 + 脊柱带遮罩视图，压制软组织/背景、突出椎体与终板；坐标与原图 1:1；只读，每任务至多 1 次）。返回候选可直接传给 `render_vertebra(candidate=...)`、`save_draft`、`save_drafts`（额外的 `score/confidence/source/angle_deg` 等元数据会安全保留于预览/事件或被保存清理剥离，不会导致校验失败）。
 
 仍保留只读备选/微调工具：`fit_template`（仅在预览明显偏差时在候选附近按轮廓/终板边缘自动拟合 `cx/cy/lam/phi_deg`，返回分数与 top 备选，不写盘）、`adjust_candidate`（小幅平移/缩放/旋转）、`track_from_previous`（仅主标注/非盲标可用，repeat 作用域自动隐藏；locate 缺失某层或失败时才作为备选补充）、`propose_chain_from_seed(s)`；`render_frame` 降级为仅需要全帧概览时的 fallback。`edge_score`、拟合分数与定位/跟踪置信度均不作为自动验收门槛，仍需渲染看图并人工复核。
 
@@ -43,6 +44,7 @@ System/Task Prompt 要求模型采用**精度优先、使用确定性定位**的
 | `annotate_frame` | ≤1 | ≤1 | ≤2 | ≤1 | ≤4 | ≤1 | ≤8（同椎体≤2） | ≤6 |
 | `review` | ≤1 | ≤1（若暴露） | ≤1 | ≤1 | ≤2 | ≤1 | — | — |
 | `track_frames`（每帧） | ≤1 | ≤1 | ≤1 | ≤1 | ≤2 | ≤1 | ≤4 | — |
+| `adjust_annotation` | — | ≤1 | — | ≤1 | ≤2 | — | ≤2 | ≤2 |
 
 - 单节段任务应在约 6–10 步内收敛；两次局部观察无改善必须决策（保存最佳候选或标记缺失），不能耗尽步数或只观察不写入。
 - 候选质量：尊重 `locate_vertebrae` / `track_from_previous` / `propose_chain` 返回的 `trusted`、`low_confidence`、`untracked`、`conflict`、`conflict_vertebra`、`warnings`、`confidence`。若候选与当前帧已有测量（例如其他已确认椎体）显著重叠，会返回 `trusted=false`、`low_confidence=true`、`conflict="existing_measurement_overlap"`、`conflict_vertebra` 及 warnings；此类冲突候选**不可直接保存**，必须改为独立放置 + 拟合，或 `mark_missing` 并说明原因。`fit_template` 低分或备选冲突不是自动失败，但需要局部核对或标记缺失。
@@ -58,6 +60,15 @@ System/Task Prompt 要求模型采用**精度优先、使用确定性定位**的
 5. 立即 `save_draft(<候选含 vertebra/cx/cy/lam/phi_deg>)` 或批量 `save_drafts({"candidates":[...]})`；不可标注的层用 `mark_missing`。
 
 工具事件 `data` 会携带 `action`（`locate_vertebrae` → `locate`、`render_bone_enhanced` → `observe_bone`）、`candidates`（含 `angle_deg/sign/score/confidence/source` 等紧凑字段）、`preview_version`、`round`、`model_ms`、`tool_ms`、`status` 等字段，供时间线与幽灵图层使用。
+
+## 选中标注微调（adjust_annotation）
+
+- 入口：在画布/检查器选中一个 **AI 草稿** 标注后，标注旁出现浮动输入胶囊（不是侧边聊天栏）。输入自然语言描述（例如“往左偏了一些”“有点偏大”“再贴近终板一点”）并发送，Enter 提交、Esc 清空；confirmed / 人工草稿显示锁定提示，不可由 AI 覆盖。
+- 描述通常是定性/相对判断，不要求用户输入像素或角度；Prompt 明确要求模型先看 `render_vertebra` 局部图，再选择小幅 `adjust_candidate(dx/dy/scale_factor/rotate_deg)` 或 `fit_template`，复核一次后 `save_draft` 写回该层 AI 草稿；不能改变层级标签、拓扑或其他椎体，最多 8 步。
+- 允许工具仅限：`get_annotation_guide`、`get_frame_context`、`list_templates`、`render_template`、`render_bone_enhanced`、`render_vertebra`、`fit_template`、`adjust_candidate`、`save_draft`；仅允许写目标层，且启动与写入前都会再次校验目标仍是 AI 草稿。盲标 repeat 只读写 repeat 标注。
+- 手动运行时写入合并为一条撤销历史（`Agent：调整 L3 草稿`），支持撤销恢复原几何；`adjust_candidate` / `fit_template` 事件保留 `before/transform/delta`。
+- 画布反馈：活动 adjust 任务期间目标标注显示呼吸高亮/状态标签（`AI 调整中 · L3` / 暂停琥珀态 / 完成绿色闪示），并根据事件实时绘制调整后轮廓、before 轨迹与 200ms 平滑过渡；活动任务轮询间隔 350ms。`prefers-reduced-motion` 下关闭脉冲与过渡。
+- 说明：S1 定位采用 L5 先验 + 组合轮廓/终板/前缘评分 + 几何先验分级（`high/auto_fill`、`medium/fill_with_review`、`low/default_missing_review`、`very_low/do_not_fill_missing`、`out_of_fov`）。低置信 S1 不自动补；`locate_vertebrae` 的 `warnings` 会包含层级/S1 风险，Prompt 禁止模型把 S1 放到最后一个可见腰椎或手工改层号。
 
 ## 配置
 
@@ -91,7 +102,7 @@ System/Task Prompt 要求模型采用**精度优先、使用确定性定位**的
 | POST | `/api/agent/test_capabilities` | 用合成图 + tool calling 检查视觉/工具能力；Key/服务地址规则同上且错误脱敏 |
 | GET | `/api/agent/track_preflight?subject=&series=&frame=&frame_count=` | 批量跟踪目标预检（目标帧/待标注/跳过原因）；`repeat` 非空返回 400 |
 | GET | `/api/agent/jobs?subject=&limit=` | 某对象最近任务（内存中保留最近 24 个） |
-| POST | `/api/agent/jobs` | 创建任务：`subject/series/frame/task/vertebra?/repeat?/frame_count?` |
+| POST | `/api/agent/jobs` | 创建任务：`subject/series/frame/task/vertebra?/instruction?/repeat?/frame_count?`；`adjust_annotation` 需 `vertebra` 与 `instruction`（≤500 字符） |
 | GET | `/api/agent/jobs/<id>?after=` | 轮询任务状态、事件序、结果、预览版本；含 `step_limit_reached`、`paused`、`pause_pending`；工具事件含结构化 `data`（动作、几何变换、预览版本、冲突、1-based 模型轮次 `round`）与 `updated_seq`；状态事件不带 `data` |
 | POST | `/api/agent/jobs/<id>/cancel` | 请求取消，关闭进行中的 provider HTTP 连接；已完成写入仍可撤销 |
 | POST | `/api/agent/jobs/<id>/pause` | 请求在下一个模型/工具边界暂停（当前步骤结束后停住），返回含 `paused=true` 的快照；尚未停稳时 `pause_pending=true`（queued 任务在 worker 实际进入暂停边界前同样为 true），worker 进入等待后变 false；人工操作不受阻塞 |
@@ -109,3 +120,6 @@ System/Task Prompt 要求模型采用**精度优先、使用确定性定位**的
 - 结果按草稿/缺失/提示计数；定位会跳到对应帧、盲标作用域和椎体并切回标注页。终态结果卡片提供“重试任务/继续剩余帧”和“前往待复核队列（N）”。
 - 任务下拉含“批量跟踪后续帧”与帧数选择（1/3/5/10 帧）；盲标副本内该任务自动隐藏。开始前调用 `/api/agent/track_preflight` 显示目标帧数、待标注数、跳过数（悬停查看每帧待标注/跳过原因）；全部目标无待标注时禁用开始；批量结果按帧分组（帧头显示草稿/缺失计数或跳过），时间线事件带帧名标注；若查看的是其他对象任务会显示对象与帧标识。
 - 真实模型验证：使用桌面端 AI 助手页的“测试连接 / 测试图像与工具”（`/api/agent/test`、`/api/agent/test_capabilities`，使用合成图且不接触真实对象）。
+- 任务/目标选择：任务下拉带简短说明（单椎体/当前帧/批量跟踪/只读复核）；单椎体任务提供 L1–S1 目标选择器（跟随工具栏或手动固定、状态点与状态卡、confirmed/人工草稿/无模板/全部已记录禁用原因、盲标隔离）；`标注当前帧` 在全部已记录时禁用并提示无待标注节段；只读复核按钮明确标注“只读，不保存草稿”。
+- 任务卡/结果：撤销本次运行后隐藏过期计数与结果并显示“已撤销”，重做/新任务恢复同步；警告中文化（`low_confidence`、缺层、S1 未补出等）；locate 时间线展示各候选置信度条，多候选时画布定位标签精简；支持 ARIA 说明、键盘操作与 reduced-motion。
+- 选中标注浮动胶囊与 adjust 高亮见上文“选中标注微调”；活动任务状态可在画布、胶囊与 LiveBar 同时看到。

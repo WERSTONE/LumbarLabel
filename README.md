@@ -31,7 +31,7 @@ LumbarLabel 把模板化椎体标注、人工确认与复核、盲标重复性�
 <td width="50%" valign="top"><b>结果导出</b><br>CSV、LabelMe JSON、动作分支、质控报告 HTML 与全部结果 ZIP；支持导出范围预设、仅导出已确认记录与导出历史。</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><b>AI 助手</b><br>连接 OpenAI 兼容视觉模型，支持当前椎体、当前帧标注、只读复核与批量跟踪；仅生成草稿。</td>
+<td width="50%" valign="top"><b>AI 助手</b><br>连接 OpenAI 兼容视觉模型，支持确定性整链定位、单椎体/当前帧/批量跟踪/只读复核，以及选中 AI 草稿的自然语言局部微调；仅生成草稿。</td>
 <td width="50%" valign="top"><b>MCP</b><br>提供 22 个视觉标注工具（含模板边缘自动拟合），支持候选与盲标作用域；应用内配置向导可生成 Claude Desktop / Cursor / VS Code 配置；独立 MCP server 为 Rust 二进制并随桌面安装包分发。</td>
 </tr>
 </table>
@@ -42,7 +42,7 @@ LumbarLabel 把模板化椎体标注、人工确认与复核、盲标重复性�
 
 | 平台 | 文件 | 使用方式 |
 | --- | --- | --- |
-| Windows x64 | `LumbarLabel_0.2.0_x64-setup.exe` | 运行安装程序 |
+| Windows x64 | `LumbarLabel_0.3.0_x64-setup.exe` | 运行安装程序 |
 | Linux x64 | `.deb` / `.AppImage` | `sudo apt install ./<下载的 .deb 文件>`，或为 AppImage 添加执行权限后运行 |
 
 每个 Release 同时提供 `SHA256SUMS.txt` 用于校验下载文件。
