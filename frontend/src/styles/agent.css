@@ -1883,3 +1883,47 @@
   letter-spacing: 0.04em;
   color: var(--faint);
 }
+
+/* Locate step: per-level candidate confidence strip and warnings */
+.agent-locate-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 4px;
+  padding: 0 6px 5px 31px;
+  min-width: 0;
+}
+
+.agent-locate-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(191, 90, 242, 0.22);
+  background: rgba(191, 90, 242, 0.09);
+  color: #e2c4ff;
+  font-size: 9.5px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-locate-item b {
+  font-weight: 700;
+  color: #f0d9ff;
+}
+
+.agent-locate-item em {
+  font-style: normal;
+  color: #bfa3d9;
+}
+
+.agent-locate-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 6px 5px 31px;
+  color: #ffd08a;
+  font-size: 9.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}

@@ -797,6 +797,10 @@ describe('AgentPanel observability and readable process rows', () => {
     const rows = document.querySelectorAll('.agent-process-step');
     expect(rows).toHaveLength(2);
     expect(rows[0].className).toContain('is-kind-locate');
+    expect(rows[0].querySelectorAll('.agent-locate-item').length).toBeGreaterThan(0);
+    expect(
+      rows[0].querySelector('.agent-locate-warnings')?.textContent,
+    ).toContain(locateWarning);
     expect(rows[0].querySelector('.agent-step-title')?.textContent).toBe(
       '定位 2 个候选（L1、L2）',
     );

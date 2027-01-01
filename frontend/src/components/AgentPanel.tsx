@@ -750,6 +750,15 @@ function AgentProcessTimeline({
               const singleRound =
                 round !== null && (roundCounts.get(round) ?? 0) <= 1;
               const kindMeta = ACTION_KIND_META[kind];
+              const locateCandidates =
+                kind === 'locate' && Array.isArray(data?.candidates)
+                  ? data.candidates.filter(
+                      (candidate): candidate is NonNullable<typeof candidate> =>
+                        Boolean(candidate) && typeof candidate === 'object',
+                    )
+                  : [];
+              const locateWarnings =
+                kind === 'locate' ? warningsRaw : [];
               return (
                 <Fragment key={`${event.seq}-${index}`}>
                   {roundStarts.has(index) && round !== null ? (
@@ -859,6 +868,59 @@ function AgentProcessTimeline({
                         />
                       ) : null}
                     </button>
+                    {locateCandidates.length > 0 ? (
+                      <div
+                        className="agent-locate-list"
+                        aria-label="定位候选置信度"
+                      >
+                        {locateCandidates.map((candidate) => {
+                          const confidence =
+                            typeof candidate.confidence === 'number' &&
+                            Number.isFinite(candidate.confidence)
+                              ? candidate.confidence
+                              : null;
+                          const titleParts = [
+                            candidate.vertebra,
+                            confidence !== null
+                              ? `置信 ${(confidence * 100).toFixed(0)}%`
+                              : '',
+                            typeof candidate.angle_deg === 'number'
+                              ? `角度 ${candidate.angle_deg.toFixed(1)}°`
+                              : '',
+                            typeof candidate.lam === 'number'
+                              ? `λ ${candidate.lam.toFixed(2)}`
+                              : '',
+                            typeof candidate.score === 'number'
+                              ? `score ${candidate.score.toFixed(2)}`
+                              : '',
+                            candidate.template_source ?? '',
+                          ].filter(Boolean);
+                          return (
+                            <span
+                              key={`${candidate.vertebra}-${candidate.cx}-${candidate.cy}`}
+                              className="agent-locate-item"
+                              title={titleParts.join(' · ')}
+                            >
+                              <b>{candidate.vertebra}</b>
+                              <em>
+                                {confidence !== null
+                                  ? `${Math.round(confidence * 100)}%`
+                                  : typeof candidate.score === 'number'
+                                    ? candidate.score.toFixed(2)
+                                    : '—'}
+                              </em>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                    {locateWarnings.length > 0 ? (
+                      <div className="agent-locate-warnings" role="status">
+                        {locateWarnings.map((warning, index) => (
+                          <span key={index}>{warning}</span>
+                        ))}
+                      </div>
+                    ) : null}
                   </li>
                 </Fragment>
               );

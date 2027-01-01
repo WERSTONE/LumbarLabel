@@ -344,6 +344,18 @@ pub fn build_action_data(
                 }
             }
         }
+        "locate_vertebrae" => {
+            if let Some(warnings) = result
+                .get("warnings")
+                .and_then(Value::as_array)
+                .filter(|items| !items.is_empty())
+            {
+                map.insert("warnings".to_string(), Value::Array(warnings.clone()));
+            }
+            if let Some(elapsed) = result.get("elapsed_ms").filter(|v| !v.is_null()) {
+                map.insert("elapsed_ms".to_string(), elapsed.clone());
+            }
+        }
         "mark_missing" => {
             map.insert(
                 "reason".to_string(),
@@ -570,7 +582,7 @@ mod tests {
                 "score": 0.65, "confidence": 0.8, "source": "global_localizer"
             }],
             "alternatives": {},
-            "warnings": []
+            "warnings": ["S1: 存在候选但链式约束未选中该层（可能视野外或证据不足）"]
         });
         let data = attach_action_timing(
             build_action_data(
@@ -592,6 +604,10 @@ mod tests {
         assert_eq!(data["model_ms"], 120);
         assert_eq!(data["tool_ms"], 340);
         assert_eq!(data["status"], "done");
+        assert_eq!(
+            data["warnings"][0],
+            "S1: 存在候选但链式约束未选中该层（可能视野外或证据不足）"
+        );
         let candidates = data["candidates"].as_array().unwrap();
         assert_eq!(candidates.len(), 2);
         assert_eq!(candidates[0]["vertebra"], "L1");

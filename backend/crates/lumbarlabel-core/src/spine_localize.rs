@@ -2204,6 +2204,99 @@ fn refine_selected(
     cur
 }
 
+/// Focused S1 rescue after the chain has been refined (L1-L5).
+///
+/// S1 (sacrum) is often low-contrast or outside the low-dose field of view,
+/// so the global DP tends to skip it even when it is visible. Predict its
+/// center from the L4/L5 geometry and search locally with a strict score
+/// threshold; low-evidence frames (e.g. true missing S1) stay omitted.
+fn focused_s1_search(
+    gx: &[f32],
+    gy: &[f32],
+    w: usize,
+    h: usize,
+    geoms: &BTreeMap<String, LevelGeom>,
+    refined: &BTreeMap<String, RefinedPlacement>,
+    body_dt: &[f32],
+    polarity: f64,
+) -> Option<RefinedPlacement> {
+    let s1 = geoms.get("S1")?;
+    let l5_geom = geoms.get("L5")?;
+    let l5 = refined.get("L5")?;
+    let l4 = refined.get("L4");
+    let lam_avg = l4
+        .map(|p| (p.lam + l5.lam) / 2.0)
+        .unwrap_or(l5.lam);
+    let phi_avg = l4
+        .map(|p| (p.phi_deg + l5.phi_deg) / 2.0)
+        .unwrap_or(l5.phi_deg);
+    let dx = (s1.centroid[0] - l5_geom.centroid[0]) * lam_avg;
+    let dy = (s1.centroid[1] - l5_geom.centroid[1]) * lam_avg;
+    let th = phi_avg.to_radians();
+    let pred_cx = l5.cx + dx * th.cos() - dy * th.sin();
+    let pred_cy = l5.cy + dx * th.sin() + dy * th.cos();
+    let min_dt = s1.full.rmax * lam_avg * 1.1;
+
+    let mut best: Option<(f64, f64, f64, f64, f64, f64)> = None;
+    let mut dy_off = -40.0f64;
+    while dy_off <= 40.0 {
+        let mut dx_off = -45.0f64;
+        while dx_off <= 45.0 {
+            let cx = pred_cx + dx_off;
+            let cy = pred_cy + dy_off;
+            if cx >= 0.0 && cx < w as f64 && cy >= 0.0 && cy < h as f64 {
+                let ix = cx as usize;
+                let iy = cy as usize;
+                let dt_idx = iy * w + ix;
+                let deep_enough = body_dt
+                    .get(dt_idx)
+                    .map(|&value| value as f64 >= min_dt)
+                    .unwrap_or(false);
+                if deep_enough {
+                    for factor in [0.85f64, 0.95, 1.05, 1.15] {
+                        let lam = lam_avg * factor;
+                        for phi in [-20.0f64, -10.0, 0.0, 10.0, 20.0] {
+                            let score = unary_score_full(
+                                gx,
+                                gy,
+                                w,
+                                h,
+                                &s1.full,
+                                cx,
+                                cy,
+                                lam,
+                                phi,
+                                polarity,
+                            );
+                            let dist = (((cx - pred_cx) / 30.0).powi(2)
+                                + ((cy - pred_cy) / 30.0).powi(2))
+                            .sqrt();
+                            let adjusted = score - 0.02 * dist * dist;
+                            if best.map(|b| adjusted > b.0).unwrap_or(true) {
+                                best = Some((adjusted, score, cx, cy, lam, phi));
+                            }
+                        }
+                    }
+                }
+            }
+            dx_off += 6.0;
+        }
+        dy_off += 6.0;
+    }
+    if let Some((_, score, cx, cy, lam, phi)) = best {
+        if score >= 0.29 {
+            return Some(RefinedPlacement {
+                cx,
+                cy,
+                lam,
+                phi_deg: phi,
+                score,
+            });
+        }
+    }
+    None
+}
+
 // ---------------------------------------------------------------------------
 // Core pipeline
 // ---------------------------------------------------------------------------
@@ -2327,7 +2420,15 @@ fn run_core(
         }
     }
 
-    let refined = refine_selected(&gx, &gy, w, h, geoms, &selected, lam0, ds, pol_f64, &params);
+    let mut refined = refine_selected(&gx, &gy, w, h, geoms, &selected, lam0, ds, pol_f64, &params);
+    if !refined.contains_key("S1") && geoms.contains_key("S1") {
+        if let Some(s1) = focused_s1_search(
+            &gx, &gy, w, h, geoms, &refined, &body.dt, pol_f64,
+        ) {
+            refined.insert("S1".to_string(), s1);
+            warnings.retain(|w| !w.starts_with("S1: 存在候选但链式约束未选中"));
+        }
+    }
 
     for level in VERTEBRAE {
         if let Some(p) = refined.get(level) {
@@ -3026,4 +3127,73 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn focused_s1_fallback_recovers_visible_s1_and_skips_blank_evidence() {
+        let w = 400usize;
+        let h = 600usize;
+        let mut img = vec![0.0f32; w * h];
+        let (ex, ey, rx, ry) = (200.0f64, 300.0f64, 150.0, 280.0);
+        for y in 0..h {
+            for x in 0..w {
+                let dx = (x as f64 + 0.5 - ex) / rx;
+                let dy = (y as f64 + 0.5 - ey) / ry;
+                if dx * dx + dy * dy <= 1.0 {
+                    img[y * w + x] = 100.0;
+                }
+            }
+        }
+        // Only a visible S1 body exists (no other bones to create false edges).
+        let s1_poly = octagon(256.0, 495.0, 28.0, 18.0);
+        fill_polygon(&mut img, w, h, &s1_poly, 230.0);
+
+        let mut templates = BTreeMap::new();
+        for (level, cx, cy) in [("L5", 600.0, 1350.0), ("S1", 768.0, 1575.0)] {
+            let contour = octagon(cx, cy, 84.0, 54.0);
+            let template = Template::build(
+                level,
+                &contour,
+                &[0, 1],
+                "高剂量X线/R01.png",
+                -1,
+                2.0,
+            )
+            .unwrap();
+            templates.insert(level.to_string(), template);
+        }
+        let mut warnings = Vec::new();
+        let geoms = build_level_geoms(&templates, 1800.0, &mut warnings);
+        let params = Params::default();
+        let lam0 = h as f64 / 1800.0;
+        let scale = lam0 / (958.0 / 2874.0);
+        let sigma = params.sigma0 * scale;
+        let (gx, gy) = sobel_normalized_preprocess(&img, w, h, sigma, &params);
+        let body = body_region(&img, w, h);
+        let mut refined = BTreeMap::new();
+        refined.insert(
+            "L5".to_string(),
+            RefinedPlacement {
+                cx: 200.0,
+                cy: 420.0,
+                lam: 1.0 / 3.0,
+                phi_deg: 0.0,
+                score: 0.5,
+            },
+        );
+        let found = focused_s1_search(
+            &gx, &gy, w, h, &geoms, &refined, &body.dt, -1.0,
+        )
+        .expect("focused S1 should be recovered");
+        assert!((found.cx - 256.0).abs() < 12.0, "cx={}", found.cx);
+        assert!((found.cy - 495.0).abs() < 12.0, "cy={}", found.cy);
+        assert!(found.score >= 0.29, "score={}", found.score);
+
+        // No gradient evidence -> strict threshold keeps S1 omitted.
+        let zeros = vec![0.0f32; w * h];
+        assert!(focused_s1_search(
+            &zeros, &zeros, w, h, &geoms, &refined, &body.dt, -1.0
+        )
+        .is_none());
+    }
+
 }
