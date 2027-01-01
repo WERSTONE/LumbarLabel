@@ -113,6 +113,8 @@ pub struct AgentJob {
     pub repeat: Option<String>,
     pub task: String,
     pub vertebra: Option<String>,
+    /// Optional user instruction for local annotation adjustment tasks.
+    pub instruction: Option<String>,
     pub created_at: f64,
     pub max_steps: i32,
     pub frame_count: usize,
@@ -148,6 +150,7 @@ impl AgentJob {
             repeat: repeat.map(str::to_string),
             task: task.into(),
             vertebra: vertebra.map(str::to_string),
+            instruction: None,
             created_at,
             max_steps,
             frame_count: 1,
@@ -198,6 +201,11 @@ impl AgentJob {
 
     pub fn with_retry_of(mut self, retry_of: Option<String>) -> Self {
         self.retry_of = retry_of;
+        self
+    }
+
+    pub fn with_instruction(mut self, instruction: Option<String>) -> Self {
+        self.instruction = instruction;
         self
     }
 
@@ -754,6 +762,13 @@ impl AgentJob {
                 .unwrap_or(Value::Null),
         );
         payload.insert(
+            "instruction".to_string(),
+            self.instruction
+                .as_ref()
+                .map(|value| Value::String(value.clone()))
+                .unwrap_or(Value::Null),
+        );
+        payload.insert(
             "frame_count".to_string(),
             Value::Number(Number::from(self.frame_count as u64)),
         );
@@ -932,6 +947,7 @@ mod tests {
             "repeat",
             "task",
             "vertebra",
+            "instruction",
             "frame_count",
             "retry_of",
             "target_frames",
@@ -958,6 +974,9 @@ mod tests {
         assert_eq!(snapshot["id"], "agent_1");
         assert_eq!(snapshot["repeat"], Value::Null);
         assert_eq!(snapshot["vertebra"], "L1");
+        assert_eq!(snapshot["instruction"], Value::Null);
+        let with_instruction = job.with_instruction(Some("向右移动".to_string()));
+        assert_eq!(with_instruction.to_value()["instruction"], "向右移动");
         assert_eq!(snapshot["status"], "queued");
         assert_eq!(snapshot["frame_count"], 2);
         assert_eq!(snapshot["target_frames"], json!(["R02.jpg", "R03.jpg"]));

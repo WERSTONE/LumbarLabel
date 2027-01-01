@@ -31,7 +31,7 @@ use crate::mcp_render::{
     TemplateRenderOptions,
 };
 use crate::mcp_tracking::track_from_previous;
-use crate::models::{frame_status, FrameAnnotation, VERTEBRAE};
+use crate::models::{frame_status, FrameAnnotation, Measurement, VERTEBRAE};
 use crate::paths::resolve_path;
 use crate::series::{self, Series};
 use crate::session::Session;
@@ -160,6 +160,165 @@ fn observation_limit_error(limit_label: &str) -> String {
     )
 }
 
+fn is_llm_source(source: &str) -> bool {
+    source.to_lowercase().starts_with("llm")
+}
+
+pub(crate) fn validate_adjust_measurement(
+    annotation: &FrameAnnotation,
+    vertebra: &str,
+) -> Result<Measurement, String> {
+    if !VERTEBRAE.contains(&vertebra) {
+        return Err(format!(
+            "adjust_annotation 需要合法的 vertebra（L1..S1），收到 '{}'",
+            vertebra
+        ));
+    }
+    if let Some(record) = annotation.missing.get(vertebra) {
+        if record.review_state == "confirmed" {
+            return Err(format!(
+                "{vertebra}: 已确认为缺失记录，不能由 AI 微调或覆盖；仅支持微调已有的 AI 草稿标注"
+            ));
+        }
+        if record.review_state == "draft" && !is_llm_source(&record.source) {
+            let source = if record.source.is_empty() {
+                "unknown".to_string()
+            } else {
+                record.source.clone()
+            };
+            return Err(format!(
+                "{vertebra}: 已有人工缺失草稿（source={source}），人工草稿不能由 AI 覆盖；仅支持微调已有的 AI 草稿标注"
+            ));
+        }
+        return Err(format!(
+            "{vertebra}: 当前是缺失记录，仅支持微调已有的 AI 草稿标注"
+        ));
+    }
+    let Some(measurement) = annotation.vertebrae.get(vertebra) else {
+        return Err(format!(
+            "{vertebra}: 没有已有的 AI 草稿标注；仅支持微调已有的 AI 草稿标注"
+        ));
+    };
+    if measurement.review_state == "confirmed" {
+        return Err(format!(
+            "{vertebra}: 已确认记录不能由 AI 微调或覆盖"
+        ));
+    }
+    if measurement.review_state != "draft" {
+        return Err(format!(
+            "{vertebra}: 当前标注状态为 {}，仅支持微调已有的 AI 草稿标注",
+            measurement.review_state
+        ));
+    }
+    if !is_llm_source(&measurement.source) {
+        let source = if measurement.source.is_empty() {
+            "unknown".to_string()
+        } else {
+            measurement.source.clone()
+        };
+        return Err(format!(
+            "{vertebra}: 已有人工草稿（source={source}），人工草稿不能由 AI 覆盖；仅支持微调已有的 AI 草稿标注"
+        ));
+    }
+    Ok(measurement.clone())
+}
+
+fn measurement_to_candidate(
+    session: &Session,
+    measurement: &Measurement,
+) -> Result<Value, String> {
+    let vertebra = measurement.vertebra.as_str();
+    if !VERTEBRAE.contains(&vertebra) {
+        return Err(format!("unknown vertebra: {vertebra}"));
+    }
+    let source = measurement.template_source.trim();
+    let template = mcp_data::pick_template(
+        session,
+        vertebra,
+        Some(measurement.template_version),
+        if source.is_empty() { None } else { Some(source) },
+    )
+    .or_else(|_| {
+        mcp_data::pick_template(
+            session,
+            vertebra,
+            Some(measurement.template_version),
+            None,
+        )
+    })
+    .or_else(|_| mcp_data::pick_template(session, vertebra, None, None))?;
+    let (cx, cy, lam, phi) = match &measurement.transform {
+        Some(transform) => (
+            transform.cx,
+            transform.cy,
+            transform.lam,
+            transform.phi_deg,
+        ),
+        None => {
+            let cx = measurement.centroid[0];
+            let cy = measurement.centroid[1];
+            let phi = crate::geometry::wrap_deg(
+                measurement.angle_deg - template.endplate.angle_deg,
+            );
+            let area_lam = if measurement.area_px2 > 0.0 && template.area_px2 > 0.0 {
+                Some((measurement.area_px2 / template.area_px2).sqrt())
+            } else {
+                None
+            };
+            let lam = area_lam
+                .or_else(|| {
+                    let measured = measurement.linear_size_px();
+                    if measured > 0.0 && template.linear_size_px > 0.0 {
+                        Some(measured / template.linear_size_px)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(1.0);
+            (cx, cy, lam, phi)
+        }
+    };
+    let (cx, cy, lam, phi) = crate::mcp_candidates::normalize_transform(
+        cx,
+        cy,
+        lam,
+        phi,
+        "adjust candidate",
+    )?;
+    Ok(json!({
+        "vertebra": vertebra,
+        "cx": cx,
+        "cy": cy,
+        "lam": lam,
+        "phi_deg": phi,
+        "sign": measurement.sign,
+        "template_version": template.version,
+        "template_source": template.source_image,
+    }))
+}
+
+/// Validate an adjust target and build its seeded standard candidate from the
+/// active scope (primary frame or repeat annotations only).
+pub fn adjust_annotation_seed_candidate(
+    root: &Path,
+    image_path: &Path,
+    repeat: Option<&str>,
+    vertebra: &str,
+) -> Result<Value, String> {
+    let (width, height) = image::image_dimensions(image_path)
+        .map_err(|err| format!("cannot open image {}: {err}", image_path.display()))?;
+    let mut session = Session::new(root).map_err(|err| err.to_string())?;
+    let annotation = match repeat {
+        Some(repeat_id) => session
+            .open_repeat(image_path, repeat_id, width as i32, height as i32)
+            .map_err(|err| err.to_string())?,
+        None => session.open_image(image_path, width as i32, height as i32),
+    };
+    let measurement = validate_adjust_measurement(&annotation, vertebra)?;
+    measurement_to_candidate(&session, &measurement)
+        .map_err(|err| format!("无法生成 {vertebra} 的起始候选：{err}"))
+}
+
 #[derive(Debug, Clone, Copy)]
 struct ObservationBudget {
     locate_vertebrae: usize,
@@ -196,6 +355,17 @@ fn observation_budget(task: &str) -> Option<ObservationBudget> {
             fit_template: 8,
             fit_template_per_vertebra: Some(2),
             adjust_candidate: Some(6),
+        }),
+        "adjust_annotation" => Some(ObservationBudget {
+            locate_vertebrae: 0,
+            render_bone_enhanced: 1,
+            render_frame: 0,
+            render_template: 1,
+            render_vertebra: 2,
+            grid_landmarks: 0,
+            fit_template: 2,
+            fit_template_per_vertebra: None,
+            adjust_candidate: Some(2),
         }),
         "review" => Some(ObservationBudget {
             locate_vertebrae: 1,
@@ -337,7 +507,21 @@ impl AgentToolbox {
             None
         };
         let mut allowed: HashSet<String> = HashSet::new();
-        if task == "review" {
+        if task == "adjust_annotation" {
+            for name in [
+                "get_annotation_guide",
+                "get_frame_context",
+                "list_templates",
+                "render_template",
+                "render_bone_enhanced",
+                "render_vertebra",
+                "fit_template",
+                "adjust_candidate",
+                "save_draft",
+            ] {
+                allowed.insert(name.to_string());
+            }
+        } else if task == "review" {
             for name in super::tools::tool_names() {
                 if is_review_tool(name) {
                     allowed.insert(name.to_string());
@@ -361,7 +545,20 @@ impl AgentToolbox {
             allowed.remove("track_from_previous");
             allowed.remove("get_qc_issues");
         }
-        let target_levels: Vec<String> = if task == "review" {
+        let allowed_write_vertebrae = if task == "adjust_annotation" {
+            target_vertebra
+                .as_ref()
+                .map(|level| HashSet::from([level.clone()]))
+                .or_else(|| allowed_vertebrae.clone())
+        } else {
+            allowed_vertebrae.clone()
+        };
+        let target_levels: Vec<String> = if task == "adjust_annotation" {
+            target_vertebra
+                .as_ref()
+                .map(|level| vec![level.clone()])
+                .unwrap_or_default()
+        } else if task == "review" {
             Vec::new()
         } else if let Some(allowed) = &allowed_vertebrae {
             VERTEBRAE
@@ -408,6 +605,19 @@ impl AgentToolbox {
         } else {
             Vec::new()
         };
+        let mut candidate_cache: HashMap<String, Value> = HashMap::new();
+        if task == "adjust_annotation" {
+            let target = target_vertebra.clone().ok_or_else(|| {
+                "adjust_annotation requires a valid target vertebra".to_string()
+            })?;
+            let candidate = adjust_annotation_seed_candidate(
+                &root,
+                &image_path,
+                repeat.as_deref(),
+                &target,
+            )?;
+            candidate_cache.insert(target, candidate);
+        }
         Ok(Self {
             job,
             config,
@@ -424,7 +634,7 @@ impl AgentToolbox {
             height,
             task,
             target_vertebra,
-            allowed_write_vertebrae: allowed_vertebrae,
+            allowed_write_vertebrae,
             allowed,
             drafts: Vec::new(),
             missing: Vec::new(),
@@ -434,7 +644,7 @@ impl AgentToolbox {
             last_write_summary: String::new(),
             render_counter: 0,
             written_vertebrae: HashSet::new(),
-            candidate_cache: HashMap::new(),
+            candidate_cache,
             locate_full_levels: None,
             target_levels,
             call_guard: ToolCallGuard::default(),
@@ -474,6 +684,16 @@ impl AgentToolbox {
         }
         if !VERTEBRAE.contains(&vertebra) {
             return Err(format!("unknown vertebra: {vertebra}"));
+        }
+        if self.task == "adjust_annotation" {
+            let Some(target) = self.target_vertebra.as_deref() else {
+                return Err("adjust_annotation 缺少目标椎体".to_string());
+            };
+            if vertebra != target {
+                return Err(format!(
+                    "adjust_annotation 仅允许调整当前选中的 AI 草稿 {target}，拒绝写入 {vertebra}"
+                ));
+            }
         }
         if self.task == "annotate_vertebra" {
             if let Some(target) = self.target_vertebra.as_deref() {
@@ -1018,6 +1238,15 @@ impl AgentToolbox {
                 py_repr_string(&vertebra)
             ));
         }
+        if self.task == "adjust_annotation" {
+            if let Some(target) = self.target_vertebra.as_deref() {
+                if vertebra != target {
+                    return Err(format!(
+                        "adjust_annotation 仅允许查看并调整当前目标层 {target}，拒绝查看 {vertebra}"
+                    ));
+                }
+            }
+        }
         let mut candidate_owned = candidate_arg;
         if candidate_owned.is_none() {
             if let Some(cached) = self.candidate_cache.get(&vertebra) {
@@ -1141,18 +1370,76 @@ impl AgentToolbox {
         let candidate = get_arg(args, "candidate")
             .filter(|value| value.is_object())
             .ok_or_else(|| "candidate must be an object".to_string())?;
-        if let Some(vertebra) = candidate
+        let mut candidate_owned = candidate.clone();
+        let vertebra = candidate
             .get("vertebra")
             .filter(|value| py_truthy(value))
-            .map(py_str)
-        {
-            self.check_locate_provenance(&vertebra, "调整未定位层")?;
+            .map(py_str);
+        if let Some(vertebra) = vertebra.as_deref() {
+            self.check_locate_provenance(vertebra, "调整未定位层")?;
+        }
+        if self.task == "adjust_annotation" {
+            if let Some(level) = vertebra.as_deref() {
+                if let Some(cached) = self.candidate_cache.get(level).cloned() {
+                    if let (Some(map), Some(cached_map)) = (
+                        candidate_owned.as_object_mut(),
+                        cached.as_object(),
+                    ) {
+                        for key in ["sign", "template_version", "template_source"] {
+                            let missing = map
+                                .get(key)
+                                .map(|value| value.is_null())
+                                .unwrap_or(true);
+                            if missing {
+                                if let Some(value) = cached_map.get(key) {
+                                    map.insert(key.to_string(), value.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         let dx = arg_float_truthy(args, "dx", 0.0)?;
         let dy = arg_float_truthy(args, "dy", 0.0)?;
         let scale_factor = arg_float_truthy(args, "scale_factor", 1.0)?;
         let rotate_deg = arg_float_truthy(args, "rotate_deg", 0.0)?;
-        let result = adjust_candidate(candidate, dx, dy, scale_factor, rotate_deg)?;
+        let result =
+            adjust_candidate(&candidate_owned, dx, dy, scale_factor, rotate_deg)?;
+        if self.task == "adjust_annotation" {
+            if let Some(level) = vertebra.as_deref() {
+                let complete = ["cx", "cy", "lam", "phi_deg"].iter().all(|key| {
+                    result
+                        .get(*key)
+                        .map(|value| !value.is_null())
+                        .unwrap_or(false)
+                });
+                if complete {
+                    let mut cached = Map::new();
+                    cached.insert(
+                        "vertebra".to_string(),
+                        Value::String(level.to_string()),
+                    );
+                    for key in [
+                        "cx",
+                        "cy",
+                        "lam",
+                        "phi_deg",
+                        "sign",
+                        "template_version",
+                        "template_source",
+                    ] {
+                        if let Some(value) =
+                            result.get(key).filter(|value| !value.is_null())
+                        {
+                            cached.insert(key.to_string(), value.clone());
+                        }
+                    }
+                    self.candidate_cache
+                        .insert(level.to_string(), Value::Object(cached));
+                }
+            }
+        }
         Ok((result, Vec::new()))
     }
 
@@ -1322,6 +1609,15 @@ impl AgentToolbox {
     // -- write tools ---------------------------------------------------------
 
     fn check_locate_provenance(&self, vertebra: &str, action: &str) -> Result<(), String> {
+        if self.job.task == "adjust_annotation" {
+            let target = self.target_vertebra.as_deref().unwrap_or("");
+            if vertebra == target && self.candidate_cache.contains_key(vertebra) {
+                return Ok(());
+            }
+            return Err(format!(
+                "adjust_annotation 仅允许调整当前选中的 AI 草稿 {target}，拒绝处理未授权层 {vertebra}（{action}）"
+            ));
+        }
         if !matches!(self.job.task.as_str(), "annotate_frame" | "track_frames") {
             return Ok(());
         }
@@ -1444,6 +1740,15 @@ impl AgentToolbox {
             }
         }
         let annotation = self.load_annotation_for_write()?;
+        if self.task == "adjust_annotation" {
+            for candidate in &candidates {
+                let level = candidate
+                    .get("vertebra")
+                    .map(py_str)
+                    .unwrap_or_default();
+                validate_adjust_measurement(&annotation, &level)?;
+            }
+        }
         let mut kept: Vec<Value> = Vec::new();
         let mut skipped: Vec<Value> = Vec::new();
         let mut manual_messages: Vec<String> = Vec::new();
@@ -3428,4 +3733,234 @@ mod tests {
         assert_eq!(clamped["options"]["grid"], true);
         assert_eq!(clamped["options"]["max_size"], 300);
     }
+
+    fn seed_adjust_measurement(
+        fixture: &Fixture,
+        level: &str,
+        cx: f64,
+        cy: f64,
+        lam: f64,
+        phi_deg: f64,
+        review_state: &str,
+        source: &str,
+    ) {
+        let mut session = Session::new(&fixture.subject_root).unwrap();
+        let template = session.template(level).unwrap().clone();
+        let mut measurement = Measurement::from_template(
+            &template,
+            &Transform {
+                cx,
+                cy,
+                lam,
+                phi_deg,
+            },
+        );
+        measurement.vertebra = level.to_string();
+        measurement.review_state = review_state.to_string();
+        measurement.source = source.to_string();
+        session.open_image(&fixture.image_path, 160, 120);
+        session.add_measurement(measurement).unwrap();
+    }
+
+    fn make_adjust_job(fixture: &Fixture, vertebra: &str, repeat: Option<&str>) -> Arc<AgentJob> {
+        Arc::new(
+            AgentJob::new(
+                "agent_adjust",
+                "0001",
+                "高剂量X线",
+                "R01.jpg",
+                repeat,
+                "adjust_annotation",
+                Some(vertebra),
+                1000.0,
+                8,
+            )
+            .with_subject_root(Some(fixture.subject_root.clone()))
+            .with_frame_count(1)
+            .with_instruction(Some("稍微向右下移动".to_string())),
+        )
+    }
+
+    #[test]
+    fn adjust_toolbox_exposes_only_local_tools_and_enforces_target_scope() {
+        let fixture = make_fixture();
+        seed_adjust_measurement(&fixture, "L1", 70.0, 50.0, 0.8, 0.0, "draft", "llm");
+        seed_adjust_measurement(&fixture, "L2", 60.0, 90.0, 0.8, 0.0, "draft", "llm");
+        let job = make_adjust_job(&fixture, "L1", None);
+        let mut toolbox = make_toolbox(&fixture, job, None);
+        let names: Vec<String> = toolbox
+            .tool_schemas()
+            .iter()
+            .map(|schema| schema["function"]["name"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "get_annotation_guide",
+                "get_frame_context",
+                "list_templates",
+                "render_template",
+                "render_bone_enhanced",
+                "render_vertebra",
+                "adjust_candidate",
+                "fit_template",
+                "save_draft",
+            ]
+        );
+        for forbidden in [
+            "locate_vertebrae",
+            "render_frame",
+            "render_grid",
+            "render_landmarks",
+            "propose_chain_from_seed",
+            "propose_chain_from_seeds",
+            "track_from_previous",
+            "get_qc_issues",
+            "save_drafts",
+            "mark_missing",
+        ] {
+            assert!(!names.contains(&forbidden.to_string()), "leaked {forbidden}");
+            assert!(
+                toolbox.execute(forbidden, &json!({})).is_err(),
+                "{forbidden} must be rejected"
+            );
+        }
+        let cached = toolbox.candidate_cache.get("L1").cloned().unwrap();
+        assert_eq!(cached["cx"], 70.0);
+        assert_eq!(cached["cy"], 50.0);
+        assert_eq!(cached["template_version"], 1);
+        assert_eq!(cached["template_source"], "高剂量X线/R01.jpg");
+        assert_eq!(toolbox.required_levels(), ["L1"]);
+
+        // render_vertebra without candidate uses the seeded selected candidate.
+        let (rendered, images) = toolbox
+            .execute("render_vertebra", &json!({"vertebra": "L1"}))
+            .unwrap();
+        assert_eq!(images.len(), 1);
+        assert_eq!(rendered["candidate"]["cx"], 70.0);
+        let err = toolbox
+            .execute("render_vertebra", &json!({"vertebra": "L2"}))
+            .unwrap_err();
+        assert!(err.contains("adjust_annotation 仅允许查看并调整当前目标层 L1"), "{err}");
+
+        // fit_template works on the target without locate_vertebrae.
+        let (fitted, fit_images) = toolbox
+            .execute("fit_template", &json!({"vertebra": "L1", "max_candidates": 2}))
+            .unwrap();
+        assert!(fit_images.is_empty());
+        assert_eq!(fitted["vertebra"], "L1");
+        assert_eq!(fitted["candidate"]["vertebra"], "L1");
+        assert_eq!(fitted["candidate"]["template_version"], 1);
+        assert!(toolbox.candidate_cache.contains_key("L1"));
+
+        // adjust_candidate merges template fields from the seeded candidate.
+        let (adjusted, _) = toolbox
+            .execute(
+                "adjust_candidate",
+                &json!({
+                    "candidate": {"vertebra": "L1", "cx": 70, "cy": 50, "lam": 0.8, "phi_deg": 0},
+                    "dx": 5,
+                    "dy": 3,
+                    "rotate_deg": 2,
+                }),
+            )
+            .unwrap();
+        assert_eq!(adjusted["cx"], 75.0);
+        assert_eq!(adjusted["cy"], 53.0);
+        assert_eq!(adjusted["phi_deg"], 2.0);
+        assert_eq!(adjusted["template_version"], 1);
+        assert_eq!(adjusted["template_source"], "高剂量X线/R01.jpg");
+        assert_eq!(toolbox.candidate_cache.get("L1").unwrap()["cx"], 75.0);
+
+        let err = toolbox
+            .execute(
+                "adjust_candidate",
+                &json!({"candidate": {"vertebra": "L2", "cx": 60, "cy": 90, "lam": 0.8, "phi_deg": 0}, "dx": 1}),
+            )
+            .unwrap_err();
+        assert!(err.contains("adjust_annotation 仅允许调整当前选中的 AI 草稿 L1"), "{err}");
+        let err = toolbox
+            .execute("fit_template", &json!({"vertebra": "L2"}))
+            .unwrap_err();
+        assert!(err.contains("adjust_annotation 仅允许调整当前选中的 AI 草稿 L1"), "{err}");
+        let err = toolbox
+            .execute(
+                "save_draft",
+                &json!({"vertebra": "L2", "cx": 60, "cy": 90, "lam": 0.8, "phi_deg": 0, "template_version": 1}),
+            )
+            .unwrap_err();
+        assert!(err.contains("adjust_annotation 仅允许调整当前选中的 AI 草稿 L1"), "{err}");
+
+        let saved_candidate = json!({
+            "vertebra": "L1", "cx": 75, "cy": 53, "lam": 0.8, "phi_deg": 2,
+            "sign": 1, "template_version": 1, "template_source": "高剂量X线/R01.jpg"
+        });
+        let (saved, _) = toolbox.execute("save_draft", &saved_candidate).unwrap();
+        assert_eq!(saved["saved"], true);
+        assert_eq!(saved["result"]["vertebra"], "L1");
+        assert_eq!(saved["result"]["review_state"], "draft");
+        assert_eq!(saved["result"]["source"], "llm");
+        assert_eq!(saved["result"]["cx"], 75.0);
+        assert_eq!(toolbox.required_levels(), ["L1"]);
+        assert!(toolbox.pending_remaining().is_empty());
+        assert!(toolbox.write_complete());
+        // Duplicate write of the same level is rejected.
+        let mut again = saved_candidate.clone();
+        again["cx"] = json!(76);
+        let err = toolbox.execute("save_draft", &again).unwrap_err();
+        assert!(err.contains("already saved or marked missing"), "{err}");
+
+        // Other levels were never modified.
+        let saved_frame = SubjectStore::new(&fixture.subject_root)
+            .unwrap()
+            .load_frame(&fixture.image_path, 160, 120);
+        assert_eq!(saved_frame.vertebrae["L2"].centroid[0], 60.0);
+        assert_eq!(saved_frame.vertebrae["L2"].centroid[1], 90.0);
+    }
+
+    #[test]
+    fn adjust_seed_candidate_converts_measurement_without_transform() {
+        let fixture = make_fixture();
+        let mut session = Session::new(&fixture.subject_root).unwrap();
+        let template = session.template("L1").unwrap().clone();
+        let mut measurement = Measurement::from_template(
+            &template,
+            &Transform {
+                cx: 82.0,
+                cy: 44.0,
+                lam: 0.75,
+                phi_deg: 12.0,
+            },
+        );
+        measurement.vertebra = "L1".to_string();
+        measurement.review_state = "draft".to_string();
+        measurement.source = "llm".to_string();
+        let expected_phi = 12.0;
+        let expected_lam = measurement.transform.as_ref().unwrap().lam;
+        measurement.transform = None;
+        measurement.angle_deg = crate::geometry::wrap_deg(
+            template.endplate.angle_deg + expected_phi,
+        );
+        measurement.area_px2 = template.area_px2 * expected_lam * expected_lam;
+        measurement.centroid = [82.0, 44.0];
+        session.open_image(&fixture.image_path, 160, 120);
+        session.add_measurement(measurement).unwrap();
+
+        let candidate = adjust_annotation_seed_candidate(
+            &fixture.subject_root,
+            &fixture.image_path,
+            None,
+            "L1",
+        )
+        .unwrap();
+        assert_eq!(candidate["vertebra"], "L1");
+        assert!((candidate["cx"].as_f64().unwrap() - 82.0).abs() < 1e-6);
+        assert!((candidate["cy"].as_f64().unwrap() - 44.0).abs() < 1e-6);
+        assert!((candidate["lam"].as_f64().unwrap() - expected_lam).abs() < 1e-6);
+        assert!((candidate["phi_deg"].as_f64().unwrap() - expected_phi).abs() < 1e-6);
+        assert_eq!(candidate["sign"], template.endplate.sign);
+        assert_eq!(candidate["template_version"], template.version);
+        assert_eq!(candidate["template_source"], template.source_image);
+    }
+
 }

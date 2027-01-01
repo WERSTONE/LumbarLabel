@@ -31,7 +31,7 @@ use super::provider::{
     test_provider_connection, test_vision_tool_calling, AgentProvider,
     OpenAICompatibleProvider,
 };
-use super::toolbox::AgentToolbox;
+use super::toolbox::{adjust_annotation_seed_candidate, AgentToolbox};
 use super::tools::{
     is_write_tool, tool_event_detail, tool_title,
 };
@@ -41,11 +41,12 @@ use crate::paths::{expand_user, resolve_path};
 use crate::series;
 use crate::store::normalize_repeat_id_json;
 
-const TASKS: [&str; 4] = [
+const TASKS: [&str; 5] = [
     "annotate_vertebra",
     "annotate_frame",
     "review",
     "track_frames",
+    "adjust_annotation",
 ];
 
 const MAX_CONTEXT_RENDER_MESSAGES: usize = 2;
@@ -685,18 +686,48 @@ impl AgentManager {
                 task
             )));
         }
-        let vertebra = if task == "annotate_vertebra" {
+        let vertebra = if task == "annotate_vertebra" || task == "adjust_annotation" {
             let raw = payload.get("vertebra");
             let level = match raw {
                 Some(value) if py_truthy(value) => py_str(value),
                 _ => String::new(),
             };
             if !crate::models::VERTEBRAE.contains(&level.as_str()) {
-                return Err(AgentManagerError::InvalidInput(
-                    "annotate_vertebra requires a valid vertebra".to_string(),
-                ));
+                let message = if task == "adjust_annotation" {
+                    "adjust_annotation 需要合法的 vertebra（L1..S1）".to_string()
+                } else {
+                    "annotate_vertebra requires a valid vertebra".to_string()
+                };
+                return Err(AgentManagerError::InvalidInput(message));
             }
             Some(level)
+        } else {
+            None
+        };
+        let instruction = if task == "adjust_annotation" {
+            let raw = match payload.get("instruction") {
+                Some(Value::String(text)) => text.clone(),
+                Some(Value::Null) | None => String::new(),
+                Some(_) => {
+                    return Err(AgentManagerError::InvalidInput(
+                        "instruction 必须是字符串".to_string(),
+                    ))
+                }
+            };
+            let trimmed = raw.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(AgentManagerError::InvalidInput(
+                    "adjust_annotation 需要非空的 instruction（请描述如何局部微调该标注）"
+                        .to_string(),
+                ));
+            }
+            let count = trimmed.chars().count();
+            if count > 500 {
+                return Err(AgentManagerError::InvalidInput(format!(
+                    "instruction 过长（{count} 字符），最多 500 字符"
+                )));
+            }
+            Some(trimmed)
         } else {
             None
         };
@@ -710,12 +741,25 @@ impl AgentManager {
             .map_err(AgentManagerError::InvalidInput)?;
         let repeat_id = normalize_repeat_id_json(payload.get("repeat"), "repeat")
             .map_err(|err| AgentManagerError::InvalidInput(err.to_string()))?;
+        if task == "adjust_annotation" {
+            let target = vertebra.as_deref().unwrap_or_default();
+            adjust_annotation_seed_candidate(
+                &root,
+                &image_path,
+                repeat_id.as_deref(),
+                target,
+            )
+            .map_err(AgentManagerError::InvalidInput)?;
+        }
         let mut target_frames: Vec<String> = Vec::new();
         let mut frame_count: usize = 1;
         let mut max_steps = config.max_steps;
         let mut stored_frame_count = payload.get("frame_count").cloned().unwrap_or(Value::Null);
         if task == "review" {
             max_steps = config.max_steps.min(4);
+        }
+        if task == "adjust_annotation" {
+            max_steps = config.max_steps.min(8);
         }
         if task == "track_frames" {
             if repeat_id.is_some() {
@@ -780,6 +824,7 @@ impl AgentManager {
             "frame": frame_name,
             "task": task,
             "vertebra": vertebra,
+            "instruction": instruction,
             "repeat": repeat_id,
             "frame_count": stored_frame_count,
         });
@@ -799,6 +844,7 @@ impl AgentManager {
             .with_target_frames(target_frames)
             .with_subject_root(Some(root.clone()))
             .with_request_payload(request_payload)
+            .with_instruction(instruction)
             .with_retry_of(retry_of.map(str::to_string)),
         );
         let manager = self.clone();
@@ -874,6 +920,7 @@ impl AgentManager {
                     "frame": job.frame,
                     "task": job.task,
                     "vertebra": vertebra,
+                    "instruction": job.instruction,
                     "repeat": repeat,
                     "frame_count": job.frame_count,
                 })
@@ -1020,7 +1067,9 @@ impl AgentManager {
         let steps = max_steps.max(2);
         let mut loop_exhausted = true;
         let mut no_write_rounds = 0usize;
-        let max_no_write_rounds = if job.task == "annotate_vertebra" {
+        let max_no_write_rounds = if job.task == "annotate_vertebra"
+            || job.task == "adjust_annotation"
+        {
             MAX_NO_WRITE_ROUNDS_ANNOTATE
         } else {
             MAX_NO_WRITE_ROUNDS_GENERAL
@@ -1883,6 +1932,11 @@ impl AgentManager {
                     match job.vertebra.as_deref().filter(|value| !value.is_empty()) {
                         Some(vertebra) => format!("Agent：{vertebra} 草稿"),
                         None => "Agent：草稿".to_string(),
+                    }
+                } else if job.task == "adjust_annotation" {
+                    match job.vertebra.as_deref().filter(|value| !value.is_empty()) {
+                        Some(vertebra) => format!("Agent：调整 {vertebra} 草稿"),
+                        None => "Agent：调整草稿".to_string(),
                     }
                 } else {
                     "Agent：草稿".to_string()
@@ -3932,6 +3986,415 @@ mod tests {
             done["result"]["model_rounds"].as_array().unwrap().len(),
             13
         );
+    }
+
+
+    fn seed_measurement_for(
+        env: &Env,
+        level: &str,
+        transform: &Transform,
+        review_state: &str,
+        source: &str,
+        repeat: Option<&str>,
+    ) {
+        let mut session = Session::new(&env.subject_root).unwrap();
+        let template = session.template(level).unwrap().clone();
+        let mut measurement = Measurement::from_template(&template, transform);
+        measurement.vertebra = level.to_string();
+        measurement.review_state = review_state.to_string();
+        measurement.source = source.to_string();
+        match repeat {
+            Some(repeat_id) => {
+                session
+                    .open_repeat(&env.image_path, repeat_id, 160, 120)
+                    .unwrap();
+            }
+            None => {
+                session.open_image(&env.image_path, 160, 120);
+            }
+        }
+        session.add_measurement(measurement).unwrap();
+    }
+
+    fn adjust_payload(vertebra: &str, instruction: &str) -> Value {
+        json!({
+            "subject": "0001",
+            "series": "高剂量X线",
+            "frame": "R01.jpg",
+            "task": "adjust_annotation",
+            "vertebra": vertebra,
+            "instruction": instruction,
+        })
+    }
+
+    #[tokio::test]
+    async fn adjust_annotation_updates_only_target_draft_and_records_history() {
+        let provider = make_job(vec![
+            tool_call("r1", "render_vertebra", json!({"vertebra": "L1"})),
+            tool_call(
+                "a1",
+                "adjust_candidate",
+                json!({
+                    "candidate": {
+                        "vertebra": "L1", "cx": 70, "cy": 50, "lam": 0.8, "phi_deg": 0,
+                        "sign": 1, "template_version": 1,
+                        "template_source": "高剂量X线/R01.jpg"
+                    },
+                    "dx": 6, "dy": 4, "scale_factor": 1.0, "rotate_deg": 2.0
+                }),
+            ),
+            tool_call(
+                "s1",
+                "save_draft",
+                json!({
+                    "vertebra": "L1", "cx": 76, "cy": 54, "lam": 0.8, "phi_deg": 2,
+                    "sign": 1, "template_version": 1,
+                    "template_source": "高剂量X线/R01.jpg"
+                }),
+            ),
+        ]);
+        let env = fixture(provider.clone());
+        seed_measurement_for(
+            &env,
+            "L1",
+            &Transform { cx: 70.0, cy: 50.0, lam: 0.8, phi_deg: 0.0 },
+            "draft",
+            "llm",
+            None,
+        );
+        seed_measurement_for(
+            &env,
+            "L2",
+            &Transform { cx: 60.0, cy: 90.0, lam: 0.8, phi_deg: 0.0 },
+            "draft",
+            "llm",
+            None,
+        );
+        let instruction = "稍微向右下移动，贴合终板";
+        let job = start(&env.manager, adjust_payload("L1", instruction));
+        assert_eq!(job["task"], "adjust_annotation");
+        assert_eq!(job["vertebra"], "L1");
+        assert_eq!(job["instruction"], instruction);
+        assert_eq!(job["max_steps"], 6);
+        let done = wait_job(&env.manager, job["id"].as_str().unwrap()).await;
+        assert_eq!(done["status"], "completed", "{done}");
+        assert_eq!(done["instruction"], instruction);
+        assert_eq!(done["result"]["drafts"].as_array().unwrap().len(), 1);
+        let draft = &done["result"]["drafts"][0];
+        assert_eq!(draft["vertebra"], "L1");
+        assert_eq!(draft["review_state"], "draft");
+        assert_eq!(draft["source"], "llm");
+        assert_eq!(draft["cx"], 76.0);
+        assert_eq!(draft["cy"], 54.0);
+        assert_eq!(draft["phi_deg"], 2.0);
+        assert_eq!(draft["template_version"], 1);
+        assert_eq!(draft["template_source"], "高剂量X线/R01.jpg");
+        assert_eq!(done["result"]["history_recorded"], true);
+        assert_eq!(done["result"]["history_label"], "Agent：调整 L1 草稿");
+
+        // Prompt and tool schemas follow the adjust_annotation contract.
+        let calls = provider.calls.lock().unwrap();
+        assert!(!calls.is_empty());
+        let prompt = calls[0][1]["content"].as_str().unwrap();
+        assert!(
+            prompt.contains("locally adjust ONLY the existing AI draft annotation for L1"),
+            "{prompt}"
+        );
+        assert!(prompt.contains(instruction), "{prompt}");
+        assert!(prompt.contains("Keep its vertebra label L1 unchanged"), "{prompt}");
+        assert!(prompt.contains("preserve template_version/template_source"), "{prompt}");
+        assert!(prompt.contains("save_draft exactly once for L1"), "{prompt}");
+        let tools = provider.tool_names.lock().unwrap()[0].clone();
+        for expected in [
+            "get_frame_context",
+            "list_templates",
+            "render_template",
+            "render_bone_enhanced",
+            "render_vertebra",
+            "fit_template",
+            "adjust_candidate",
+            "save_draft",
+        ] {
+            assert!(tools.contains(&expected.to_string()), "missing {expected}: {tools:?}");
+        }
+        for forbidden in [
+            "locate_vertebrae",
+            "render_frame",
+            "render_grid",
+            "render_landmarks",
+            "propose_chain_from_seed",
+            "propose_chain_from_seeds",
+            "track_from_previous",
+            "get_qc_issues",
+            "save_drafts",
+            "mark_missing",
+        ] {
+            assert!(!tools.contains(&forbidden.to_string()), "leaked {forbidden}: {tools:?}");
+        }
+
+        // Saved geometry changed only for L1; L2 is untouched.
+        let saved = SubjectStore::new(&env.subject_root)
+            .unwrap()
+            .load_frame(&env.image_path, 160, 120);
+        let l1 = saved.vertebrae["L1"].transform.as_ref().unwrap();
+        assert!((l1.cx - 76.0).abs() < 1e-6);
+        assert!((l1.cy - 54.0).abs() < 1e-6);
+        assert!((l1.phi_deg - 2.0).abs() < 1e-6);
+        assert_eq!(saved.vertebrae["L1"].review_state, "draft");
+        assert_eq!(saved.vertebrae["L1"].source, "llm");
+        let l2 = saved.vertebrae["L2"].transform.as_ref().unwrap();
+        assert!((l2.cx - 60.0).abs() < 1e-6);
+        assert!((l2.cy - 90.0).abs() < 1e-6);
+        assert!((l2.phi_deg - 0.0).abs() < 1e-6);
+
+        // History captured the pre-write geometry so undo can restore it.
+        let history = env.history_calls.lock().unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].1, "Agent：调整 L1 草稿");
+        assert_eq!(history[0].2.len(), 1);
+        let before_bytes = history[0].2[0].1.as_ref().expect("before snapshot");
+        let before_value: Value = serde_json::from_slice(before_bytes).unwrap();
+        let before_frame = crate::models::FrameAnnotation::from_value(&before_value).unwrap();
+        let before_l1 = before_frame.vertebrae["L1"].transform.as_ref().unwrap();
+        assert!((before_l1.cx - 70.0).abs() < 1e-6);
+        assert!((before_l1.cy - 50.0).abs() < 1e-6);
+
+        // Tool events expose before/transform/delta with template provenance.
+        let tool_events: Vec<&Value> = done["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["kind"] == "tool")
+            .collect();
+        let names: Vec<&str> = tool_events
+            .iter()
+            .map(|event| event["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["render_vertebra", "adjust_candidate", "save_draft"]);
+        let render_data = &tool_events[0]["data"];
+        assert_eq!(render_data["action"], "observe_vertebra");
+        assert_eq!(render_data["transform"]["cx"], 70.0);
+        assert_eq!(render_data["transform"]["template_version"], 1);
+        assert_eq!(render_data["transform"]["template_source"], "高剂量X线/R01.jpg");
+        let adjust_data = &tool_events[1]["data"];
+        assert_eq!(adjust_data["action"], "transform");
+        assert_eq!(adjust_data["vertebra"], "L1");
+        assert_eq!(adjust_data["before"]["cx"], 70.0);
+        assert_eq!(adjust_data["transform"]["cx"], 76.0);
+        assert_eq!(adjust_data["transform"]["cy"], 54.0);
+        assert_eq!(adjust_data["transform"]["lam"], 0.8);
+        assert_eq!(adjust_data["transform"]["phi_deg"], 2.0);
+        assert_eq!(adjust_data["transform"]["template_version"], 1);
+        assert_eq!(adjust_data["transform"]["template_source"], "高剂量X线/R01.jpg");
+        assert_eq!(adjust_data["delta"]["dx"], 6.0);
+        assert_eq!(adjust_data["delta"]["dy"], 4.0);
+        assert_eq!(adjust_data["delta"]["rotate_deg"], 2.0);
+        let save_data = &tool_events[2]["data"];
+        assert_eq!(save_data["action"], "save_draft");
+        assert_eq!(save_data["transform"]["cx"], 76.0);
+        assert_eq!(save_data["transform"]["template_version"], 1);
+        assert_eq!(save_data["transform"]["template_source"], "高剂量X线/R01.jpg");
+    }
+
+    #[tokio::test]
+    async fn adjust_annotation_rejects_invalid_targets_and_inputs() {
+        let env = fixture(make_job(vec![]));
+        let manager = &env.manager;
+
+        // Invalid vertebra.
+        let err = manager
+            .start_job(&adjust_payload("L9", "向右移动"), None)
+            .unwrap_err();
+        assert_eq!(err.status_code(), 400);
+        assert!(err.message().contains("vertebra"), "{err}");
+
+        // Seed a valid AI draft, then test instruction validation.
+        seed_measurement_for(
+            &env,
+            "L1",
+            &Transform { cx: 70.0, cy: 50.0, lam: 0.8, phi_deg: 0.0 },
+            "draft",
+            "llm",
+            None,
+        );
+        let missing_instruction = json!({
+            "subject": "0001", "series": "高剂量X线", "frame": "R01.jpg",
+            "task": "adjust_annotation", "vertebra": "L1",
+        });
+        let err = manager.start_job(&missing_instruction, None).unwrap_err();
+        assert_eq!(err.status_code(), 400);
+        assert!(err.message().contains("instruction"), "{err}");
+        let blank = adjust_payload("L1", "   \n\t ");
+        let err = manager.start_job(&blank, None).unwrap_err();
+        assert_eq!(err.status_code(), 400);
+        assert!(err.message().contains("instruction"), "{err}");
+        let long = adjust_payload("L1", &"a".repeat(501));
+        let err = manager.start_job(&long, None).unwrap_err();
+        assert_eq!(err.status_code(), 400);
+        assert!(err.message().contains("instruction") && err.message().contains("500"), "{err}");
+
+        // Confirmed records cannot be adjusted.
+        seed_measurement_for(
+            &env,
+            "L1",
+            &Transform { cx: 70.0, cy: 50.0, lam: 0.8, phi_deg: 0.0 },
+            "confirmed",
+            "human",
+            None,
+        );
+        let err = manager
+            .start_job(&adjust_payload("L1", "向右移动"), None)
+            .unwrap_err();
+        assert_eq!(err.status_code(), 400);
+        assert!(err.message().contains("已确认") && err.message().contains("不能"), "{err}");
+
+        // Human drafts cannot be overwritten by AI.
+        seed_measurement_for(
+            &env,
+            "L1",
+            &Transform { cx: 70.0, cy: 50.0, lam: 0.8, phi_deg: 0.0 },
+            "draft",
+            "human",
+            None,
+        );
+        let err = manager
+            .start_job(&adjust_payload("L1", "向右移动"), None)
+            .unwrap_err();
+        assert_eq!(err.status_code(), 400);
+        assert!(err.message().contains("人工草稿"), "{err}");
+
+        // Missing records are not adjustable.
+        {
+            let mut session = Session::new(&env.subject_root).unwrap();
+            session.open_image(&env.image_path, 160, 120);
+            session.remove_measurement("L1").unwrap();
+            let mut missing = MissingRecord::new("L1");
+            missing.review_state = "draft".to_string();
+            missing.source = "llm".to_string();
+            session.mark_missing(missing).unwrap();
+        }
+        let err = manager
+            .start_job(&adjust_payload("L1", "向右移动"), None)
+            .unwrap_err();
+        assert_eq!(err.status_code(), 400);
+        assert!(err.message().contains("缺失") || err.message().contains("仅支持微调"), "{err}");
+
+        // Non-existent target.
+        let empty_env = fixture(make_job(vec![]));
+        let err = empty_env
+            .manager
+            .start_job(&adjust_payload("L1", "向右移动"), None)
+            .unwrap_err();
+        assert_eq!(err.status_code(), 400);
+        assert!(
+            err.message().contains("仅支持微调") || err.message().contains("没有已有"),
+            "{err}"
+        );
+        // Repeat scope must not read or accept a primary-only annotation.
+        let repeat_env = fixture(make_job(vec![]));
+        seed_measurement_for(
+            &repeat_env,
+            "L1",
+            &Transform { cx: 70.0, cy: 50.0, lam: 0.8, phi_deg: 0.0 },
+            "draft",
+            "llm",
+            None,
+        );
+        let mut repeat_payload = adjust_payload("L1", "向右移动");
+        repeat_payload["repeat"] = json!("R2");
+        let err = repeat_env
+            .manager
+            .start_job(&repeat_payload, None)
+            .unwrap_err();
+        assert_eq!(err.status_code(), 400);
+        assert!(err.message().contains("仅支持微调"), "{err}");
+
+        // None of the rejected starts created a job.
+        assert!(manager.list_jobs(None, 50).is_empty());
+        assert!(empty_env.manager.list_jobs(None, 50).is_empty());
+        assert!(repeat_env.manager.list_jobs(None, 50).is_empty());
+    }
+
+    #[tokio::test]
+    async fn adjust_annotation_repeat_scope_reads_and_writes_repeat_only() {
+        let provider = make_job(vec![
+            tool_call("ctx", "get_frame_context", json!({})),
+            tool_call(
+                "a1",
+                "adjust_candidate",
+                json!({
+                    "candidate": {
+                        "vertebra": "L1", "cx": 72, "cy": 52, "lam": 0.8, "phi_deg": 0,
+                        "sign": 1, "template_version": 1,
+                        "template_source": "高剂量X线/R01.jpg"
+                    },
+                    "dx": 4, "dy": 0
+                }),
+            ),
+            tool_call(
+                "s1",
+                "save_draft",
+                json!({
+                    "vertebra": "L1", "cx": 76, "cy": 52, "lam": 0.8, "phi_deg": 0,
+                    "sign": 1, "template_version": 1,
+                    "template_source": "高剂量X线/R01.jpg"
+                }),
+            ),
+        ]);
+        let env = fixture(provider.clone());
+        seed_measurement_for(
+            &env,
+            "L1",
+            &Transform { cx: 66.0, cy: 46.0, lam: 0.9, phi_deg: 0.0 },
+            "confirmed",
+            "human",
+            None,
+        );
+        seed_measurement_for(
+            &env,
+            "L1",
+            &Transform { cx: 72.0, cy: 52.0, lam: 0.8, phi_deg: 0.0 },
+            "draft",
+            "llm",
+            Some("R2"),
+        );
+        let mut payload = adjust_payload("L1", "向右移动");
+        payload["repeat"] = json!("R2");
+        let job = start(&env.manager, payload);
+        assert_eq!(job["repeat"], "R2");
+        let done = wait_job(&env.manager, job["id"].as_str().unwrap()).await;
+        assert_eq!(done["status"], "completed", "{done}");
+
+        let calls = provider.calls.lock().unwrap();
+        let prompt = calls[0][1]["content"].as_str().unwrap();
+        assert!(prompt.contains("Scope: blind repeat 'R2'"), "{prompt}");
+        // The context tool result must reflect the repeat annotation only.
+        let context_tool = calls[1]
+            .iter()
+            .rev()
+            .find(|message| message["role"] == "tool" && message["name"] == "get_frame_context")
+            .expect("context tool message");
+        let context_text = context_tool["content"].as_str().unwrap();
+        assert!(context_text.contains("\"blind_repeat\":\"R2\""), "{context_text}");
+        assert!(context_text.contains("72"), "{context_text}");
+        assert!(!context_text.contains("\"cx\":66"), "{context_text}");
+
+        let store = SubjectStore::new(&env.subject_root).unwrap();
+        let repeat_frame = store.load_repeat(&env.image_path, "R2", 160, 120).unwrap();
+        let repeat_l1 = repeat_frame.vertebrae["L1"].transform.as_ref().unwrap();
+        assert!((repeat_l1.cx - 76.0).abs() < 1e-6);
+        assert_eq!(repeat_frame.vertebrae["L1"].review_state, "draft");
+        assert_eq!(repeat_frame.vertebrae["L1"].source, "llm");
+        let primary = store.load_frame(&env.image_path, 160, 120);
+        let primary_l1 = primary.vertebrae["L1"].transform.as_ref().unwrap();
+        assert!((primary_l1.cx - 66.0).abs() < 1e-6);
+        assert_eq!(primary.vertebrae["L1"].review_state, "confirmed");
+        assert_eq!(primary.vertebrae["L1"].source, "human");
+
+        let history = env.history_calls.lock().unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].1, "Agent：调整 L1 草稿");
+        assert!(history[0].2[0].0.to_string_lossy().contains("repeats"));
     }
 
 }

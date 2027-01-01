@@ -10,8 +10,9 @@ use lumbarlabel_core::series::{resolve_frame, resolve_series};
 use serde_json::{json, Map, Value};
 
 use crate::common::{
-    body_optional_int, body_required_str, map_path_error, parse_repeat, parse_repeat_query,
-    query_int, query_value, require_vertebra, ApiError, ApiResult, BinaryResponse, Body, Query,
+    body_optional_int, body_optional_str, body_required_str, map_path_error, parse_repeat,
+    parse_repeat_query, query_int, query_value, require_vertebra, ApiError, ApiResult,
+    BinaryResponse, Body, Query,
 };
 use crate::state::ApiState;
 
@@ -186,8 +187,13 @@ pub async fn agent_job_create_payload(state: &ApiState, body: &Body) -> ApiResul
     let task = body_required_str(body, "task")?;
     let repeat = parse_repeat(body.get("repeat"), "field 'repeat'")?;
     let frame_count = body_optional_int(body, "frame_count")?;
-    let vertebra = if task == "annotate_vertebra" {
+    let vertebra = if task == "annotate_vertebra" || task == "adjust_annotation" {
         Some(require_vertebra(body, "vertebra")?)
+    } else {
+        None
+    };
+    let instruction = if task == "adjust_annotation" {
+        body_optional_str(body, "instruction", None)?
     } else {
         None
     };
@@ -227,6 +233,7 @@ pub async fn agent_job_create_payload(state: &ApiState, body: &Body) -> ApiResul
         "repeat": repeat,
         "task": task,
         "vertebra": vertebra,
+        "instruction": instruction,
         "frame_count": frame_count,
     });
     state

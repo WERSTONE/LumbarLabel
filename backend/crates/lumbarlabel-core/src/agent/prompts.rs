@@ -17,6 +17,7 @@ SAFETY (non-negotiable)
 - Review tasks are read-only. Do not attempt writes in review tasks.
 - In blind/repeat scope, do not rely on or request primary annotations.
 - Tool arguments must be valid JSON using only documented schema fields. Never invent fields or copy fields not returned by the tool. Write each vertebra at most once per run (save_draft/save_drafts or mark_missing, never both).
+- ADJUST_ANNOTATION (local edit tasks): adjust_annotation only applies a small local transform/fit to ONE selected existing AI draft (source=llm, review_state=draft). Keep the level label unchanged and preserve its template version/source; never relabel levels, change topology, relocate the whole chain, add/delete other vertebrae, or touch other layers. Do not use locate_vertebrae/render_frame/chain tools or mark_missing in this task. If the user instruction asks for relabeling, re-annotation, or anything that cannot be achieved as a local adjustment of that one level, do not invent changes or write; explain that it cannot be done.
 
 ACCURACY-FIRST / USE DETERMINISTIC LOCALIZER
 - Accuracy comes first: for every annotation task, start with the deterministic global localizer. Call locate_vertebrae typically ONCE (no arguments for all detected levels, or pass target vertebrae). It performs deterministic global template localization with chain constraints and returns a high-accuracy candidate chain plus an overlay preview.
@@ -144,6 +145,26 @@ Budgets per frame (runtime-enforced; duplicate/same-param calls rejected): locat
 When every required level is saved or marked missing, the run ends automatically and summarizes results; no separate closing sentence is required.
 \
 NEVER invent, fit or save a level missing from locate_vertebrae results (e.g. S1 outside the low-dose FOV): mark it missing with an appropriate reason instead. Ignore stale template variants from other frames that conflict with locate_vertebrae. If locate candidates are high confidence and the preview looks right, verify at most once and save immediately — do NOT spend an extra fit round on already well-aligned candidates; if you do fit and it does not clearly improve alignment, keep the locate candidate."
+        );
+    }
+    if job.task == "adjust_annotation" {
+        let target = job
+            .vertebra
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .unwrap_or("target vertebra");
+        let instruction = job
+            .instruction
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("(no instruction)");
+        return format!(
+            "Task: locally adjust ONLY the existing AI draft annotation for {target} on the current frame ({scope}).{blind}\n\
+User instruction (the only editing goal): {instruction}\n\
+Start point: the currently selected AI draft annotation for {target} is the sole starting geometry (its full standard candidate is seeded as the working candidate; you may also read it from context or pass the candidate explicitly). Only this one level may be inspected for adjustment and written. Keep its vertebra label {target} unchanged; do NOT relabel levels, change topology, relocate the whole chain, add/delete other vertebrae, or modify any other layer/annotation. If the instruction asks to change the level label, re-annotate/relocalize globally, or cannot be achieved by a local adjustment of {target}, do not invent changes and do not call save_draft; explain in one concise Chinese sentence why it cannot be handled.\n\
+Standard local workflow: (1) get_frame_context to read current geometry/context (list_templates if template info is needed); (2) call render_vertebra for {target} (candidate=the current selected candidate, or omit candidate to use the seeded/current annotation) to inspect the current outline; use render_bone_enhanced at most once if low contrast hides endplates; (3) apply the user's adjustment locally: use adjust_candidate (small dx/dy/scale_factor/rotate_deg) for translations/small scale/rotation, or fit_template (<=2) when the instruction asks to align/snap to endplates or the offset is visibly large; prefer small adjustments when the user did not ask for a major change, and always preserve template_version/template_source; (4) optionally re-check locally once with render_vertebra (or focus_endplate) after the change; (5) call save_draft exactly once for {target} with the final candidate to overwrite that level's AI draft. Do not call save_draft more than once and never overwrite other annotations/confirmed records.\n\
+Budgets (runtime-enforced; duplicate/same-param calls rejected): render_bone_enhanced<=1, render_template<=1, render_vertebra<=2, fit_template<=2, adjust_candidate<=2. Not available in this task: locate_vertebrae, render_frame, render_grid, render_landmarks, propose_chain_from_seed(s), track_from_previous, get_qc_issues, save_drafts, mark_missing. After a successful save_draft the run ends automatically; stop and do not write again. If no local adjustment is possible, do not write and explain briefly."
         );
     }
     let qc_hint = if job
@@ -450,4 +471,48 @@ mod tests {
         assert!(!text.contains("subject_path"));
         assert!(!text.contains("contour"));
     }
+
+    #[test]
+    fn task_prompt_adjust_annotation_includes_target_instruction_and_scope() {
+        let mut job = AgentJob::new(
+            "agent_1",
+            "0001",
+            "高剂量X线",
+            "R01.jpg",
+            Some("R2"),
+            "adjust_annotation",
+            Some("L3"),
+            1000.0,
+            8,
+        );
+        job.instruction = Some("稍微向右下移动，贴合终板".to_string());
+        let prompt = task_prompt(&job, None, None);
+        assert!(prompt.contains(
+            "Task: locally adjust ONLY the existing AI draft annotation for L3"
+        ));
+        assert!(prompt.contains("User instruction (the only editing goal): 稍微向右下移动，贴合终板"));
+        assert!(prompt.contains("Keep its vertebra label L3 unchanged"));
+        assert!(prompt.contains("preserve template_version/template_source"));
+        assert!(prompt.contains("render_vertebra"));
+        assert!(prompt.contains("adjust_candidate"));
+        assert!(prompt.contains("fit_template"));
+        assert!(prompt.contains("save_draft exactly once for L3"));
+        assert!(prompt.contains("Scope: blind repeat 'R2'"));
+        assert!(prompt.contains("note the task cannot be handled") || prompt.contains("cannot be handled"));
+        for forbidden in [
+            "locate_vertebrae",
+            "render_frame",
+            "render_grid",
+            "render_landmarks",
+            "propose_chain_from_seed",
+            "track_from_previous",
+            "get_qc_issues",
+            "save_drafts",
+            "mark_missing",
+        ] {
+            assert!(prompt.contains(forbidden), "prompt should mention unavailable {forbidden}");
+        }
+        assert!(SYSTEM_PROMPT.contains("adjust_annotation only applies a small local transform/fit"));
+    }
+
 }
