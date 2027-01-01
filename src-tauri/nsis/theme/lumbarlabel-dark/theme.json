@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "lumbarlabel-dark",
+  "name": "LumbarLabel Dark",
+  "minEngineVersion": "0.1.0",
+  "window": {
+    "width": 900,
+    "height": 560,
+    "radius": 16
+  },
+  "pages": {
+    "welcome": "pages/welcome.xml",
+    "installing": "pages/installing.xml",
+    "confirmExit": "pages/confirm-exit.xml",
+    "finish": "pages/finish.xml",
+    "uninstallWelcome": "pages/uninstall-welcome.xml",
+    "uninstalling": "pages/uninstalling.xml",
+    "uninstallFinish": "pages/uninstall-finish.xml",
+    "uninstallError": "pages/uninstall-error.xml",
+    "error": "pages/error.xml"
+  },
+  "tokens": "tokens.json",
+  "locales": {
+    "zh-CN": "locales/zh-CN.json",
+    "en-US": "locales/en-US.json"
+  }
+}

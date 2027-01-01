@@ -364,13 +364,46 @@ fn default_data_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("LumbarLabelData"))
 }
 
+fn default_config_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = env::var_os("APPDATA").filter(|value| !value.is_empty()) {
+            return Some(PathBuf::from(appdata).join("LumbarLabel"));
+        }
+        return home_dir().map(|home| {
+            home.join("AppData")
+                .join("Roaming")
+                .join("LumbarLabel")
+        });
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return home_dir().map(|home| {
+            home.join("Library")
+                .join("Application Support")
+                .join("LumbarLabel")
+        });
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(xdg) = env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
+            return Some(PathBuf::from(xdg).join("lumbarlabel"));
+        }
+        return home_dir().map(|home| home.join(".config").join("lumbarlabel"));
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        home_dir().map(|home| home.join(".lumbarlabel"))
+    }
+}
+
 fn settings_file_path() -> Option<PathBuf> {
     if let Some(dir) = env::var_os("LUMBARLABEL_CONFIG_DIR") {
         if !dir.is_empty() {
             return Some(PathBuf::from(dir).join("settings.json"));
         }
     }
-    home_dir().map(|home| home.join(".lumbarlabel").join("settings.json"))
+    default_config_dir().map(|dir| dir.join("settings.json"))
 }
 
 fn persisted_data_root() -> Option<PathBuf> {

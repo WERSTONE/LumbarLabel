@@ -13,11 +13,53 @@ use uuid::Uuid;
 
 static SETTINGS_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
+/// Return the platform-native default config directory:
+///
+/// - Windows: `%APPDATA%\LumbarLabel`
+/// - macOS: `~/Library/Application Support/LumbarLabel`
+/// - Linux/other Unix: `$XDG_CONFIG_HOME/lumbarlabel` or `~/.config/lumbarlabel`
+///
+pub(crate) fn default_config_dir_with_env(
+    env: Option<&HashMap<String, String>>,
+) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = env_value("APPDATA", env).filter(|v| !v.trim().is_empty()) {
+            return PathBuf::from(appdata).join("LumbarLabel");
+        }
+        return home_dir_from(env)
+            .join("AppData")
+            .join("Roaming")
+            .join("LumbarLabel");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return home_dir_from(env)
+            .join("Library")
+            .join("Application Support")
+            .join("LumbarLabel");
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(xdg) = env_value("XDG_CONFIG_HOME", env).filter(|v| !v.trim().is_empty()) {
+            return PathBuf::from(xdg).join("lumbarlabel");
+        }
+        return home_dir_from(env)
+            .join(".config")
+            .join("lumbarlabel");
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = env;
+        home_dir().join(".lumbarlabel")
+    }
+}
+
 /// Return the application configuration directory.
 ///
 /// ``LUMBARLABEL_CONFIG_DIR`` takes precedence (with ``~`` expansion) just like
-/// the Python implementation; otherwise ``<home>/.lumbarlabel`` is used.  The
-/// directory is not created here.
+/// the Python implementation; otherwise the platform-native config directory is
+/// used. The directory is not created here.
 pub fn config_dir() -> PathBuf {
     if let Some(raw) = std::env::var_os("LUMBARLABEL_CONFIG_DIR") {
         let raw = raw.to_string_lossy();
@@ -25,7 +67,7 @@ pub fn config_dir() -> PathBuf {
             return expanduser_path(Path::new(raw.as_ref()));
         }
     }
-    home_dir().join(".lumbarlabel")
+    default_config_dir_with_env(None)
 }
 
 pub fn settings_path() -> PathBuf {
@@ -340,7 +382,7 @@ mod tests {
     }
 
     #[test]
-    fn config_dir_empty_env_falls_back_to_home_dot_lumbarlabel() {
+    fn config_dir_empty_env_falls_back_to_platform_config_dir() {
         let _lock = ENV_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let temp = tempdir().unwrap();
         let home = temp.path().join("home");
@@ -349,11 +391,43 @@ mod tests {
         env.remove("LUMBARLABEL_CONFIG_DIR");
         env.remove("LUMBARLABEL_DATA_ROOT");
         if cfg!(windows) {
+            let appdata = temp.path().join("AppData").join("Roaming");
+            env.set("APPDATA", &appdata.to_string_lossy());
             env.set("USERPROFILE", &home.to_string_lossy());
+            env.set("HOME", &home.to_string_lossy());
+            assert_eq!(config_dir(), appdata.join("LumbarLabel"));
+            assert!(!appdata.join("LumbarLabel").exists());
+        } else {
+            let xdg = temp.path().join("xdg-config");
+            env.set("XDG_CONFIG_HOME", &xdg.to_string_lossy());
+            env.set("HOME", &home.to_string_lossy());
+            assert_eq!(config_dir(), xdg.join("lumbarlabel"));
+            assert!(!xdg.join("lumbarlabel").exists());
         }
-        env.set("HOME", &home.to_string_lossy());
-        assert_eq!(config_dir(), home.join(".lumbarlabel"));
-        assert!(!home.join(".lumbarlabel").exists());
+    }
+
+    #[test]
+    fn config_dir_falls_back_to_home_when_platform_env_missing() {
+        let _lock = ENV_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let temp = tempdir().unwrap();
+        let home = temp.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let mut env = EnvGuard::new();
+        env.remove("LUMBARLABEL_CONFIG_DIR");
+        env.remove("LUMBARLABEL_DATA_ROOT");
+        env.remove("APPDATA");
+        env.remove("XDG_CONFIG_HOME");
+        if cfg!(windows) {
+            env.set("USERPROFILE", &home.to_string_lossy());
+            env.set("HOME", &home.to_string_lossy());
+            assert_eq!(
+                config_dir(),
+                home.join("AppData").join("Roaming").join("LumbarLabel")
+            );
+        } else {
+            env.set("HOME", &home.to_string_lossy());
+            assert_eq!(config_dir(), home.join(".config").join("lumbarlabel"));
+        }
     }
 
     #[test]

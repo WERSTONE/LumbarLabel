@@ -7,6 +7,14 @@
     "resources": {
       "bin/lumbarlabel-api.exe": "lumbarlabel-api.exe",
       "bin/lumbarlabel-mcp.exe": "lumbarlabel-mcp.exe"
+    },
+    "windows": {
+      "nsis": {
+        "template": "nsis/installer.nsi",
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
     }
   }
 }

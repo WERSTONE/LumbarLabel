@@ -35,6 +35,7 @@ cleanup.
 - `backend/Cargo.toml`, `backend/crates/lumbarlabel-core`, `backend/crates/lumbarlabel-api`, `backend/crates/lumbarlabel-mcp` — Rust workspace (core geometry/store/agent, HTTP API, stdio MCP server)
 - `src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json`, `src-tauri/src/{main,lib}.rs`
 - `src-tauri/icons/` — application icons (32/128/256/512 PNG and multi-size ICO)
+- `src-tauri/nsis/` — custom NSIS template + MIT-licensed `nsis-duilib-ui` plugin + dark theme for the Windows installer (`installer.nsi`, `theme/lumbarlabel-dark/`, `plugins/x86-unicode/nsis-duilib-ui.dll`, `licenses/`)
 - `run-tauri.ps1` / `run-tauri.sh` — Windows/Linux dev launch wrappers (build Rust API + MCP, then start Tauri dev)
 - `run-web.ps1` / `run-web.sh` — browser mode wrappers (build and launch the Rust API)
 - `scripts/build_rust_binaries.ps1` / `.sh` — build release `lumbarlabel-api` and `lumbarlabel-mcp` and copy them to `src-tauri/bin` for bundling
@@ -77,8 +78,8 @@ shown immediately and the frontend handles API startup errors.
 | Variable | Purpose |
 | --- | --- |
 | `LUMBARLABEL_API_SIDECAR` | Explicit sidecar executable path (overrides bundled/dev resolution). |
-| `LUMBARLABEL_DATA_ROOT` | Subject data root override. Without it, the app uses the directory selected in Settings (persisted in `~/.lumbarlabel/settings.json`), otherwise `~/Documents/LumbarLabel` on both Windows and Linux. |
-| `LUMBARLABEL_CONFIG_DIR` | Config directory override (default `~/.lumbarlabel`); holds agent config and selected data directory. |
+| `LUMBARLABEL_DATA_ROOT` | Subject data root override. Without it, the app uses the directory selected in Settings (persisted in the user config directory's `settings.json`), otherwise `~/Documents/LumbarLabel` on both Windows and Linux. |
+| `LUMBARLABEL_CONFIG_DIR` | Config directory override (Windows default `%APPDATA%\LumbarLabel`; Linux default `$XDG_CONFIG_HOME/lumbarlabel` or `~/.config/lumbarlabel`); holds agent config and selected data directory. The legacy `~/.lumbarlabel` path is no longer read or migrated. |
 | `LUMBARLABEL_REPO_ROOT` | Explicit repository root containing `backend/Cargo.toml` and `src-tauri/` or `frontend/` (dev fallback). |
 | `LUMBARLABEL_API_TOKEN` | Generated per launch by Rust and passed to the sidecar (overrides any inherited value for the child). For browser/`run-web` mode, setting it enables backend token auth for direct API clients; the browser frontend has no token input, so do not set it when using `run-web` in a browser (otherwise `/api/*` returns 401), or use the desktop app for token-protected operation. |
 
@@ -139,8 +140,16 @@ Artifacts:
 | NSIS installer (Windows) | `src-tauri/target/release/bundle/nsis/LumbarLabel_0.2.1_x64-setup.exe` |
 | Linux bundle | `src-tauri/target/release/bundle/deb/*.deb` / `bundle/appimage/*.AppImage` |
 
-NSIS default is a per-user install containing `lumbarlabel.exe`, `lumbarlabel-api.exe`,
-`lumbarlabel-mcp.exe`, and `uninstall.exe`. The installer is unsigned. Build the Rust binaries
+The Windows installer is a per-user NSIS install containing `lumbarlabel.exe`, `lumbarlabel-api.exe`,
+`lumbarlabel-mcp.exe`, and `uninstall.exe`. It uses the MIT-licensed
+`nsis-duilib-ui` plugin with the dark theme in `src-tauri/nsis/theme/lumbarlabel-dark/`
+(900×560 window, dark backdrop, blue primary action, animated progress). Plugin/DuiLib/
+nlohmann-json/NSIS notices and build provenance are in `src-tauri/nsis/licenses/`.
+After uninstall confirmation, a Yes/No prompt asks whether to also remove the user
+configuration and saved API key (default: keep); accepting removes
+`%APPDATA%\LumbarLabel` without touching the selected data root. Silent install/uninstall
+is supported (`/S`, and `/DELETEAPPDATA` for silent uninstall config removal). The installer
+is unsigned. Build the Rust binaries
 first; `src-tauri/bin/` is generated and git-ignored. Build each target on its native OS; the
 release workflow produces both Windows x64 and Linux x64 assets from the same tag.
 
@@ -188,6 +197,9 @@ sidecar next to it, so it uses the debug Rust binary under `backend/target/debug
   loopback port); `devCsp` (Vite HMR) is dev-only. `freezePrototype` stays `false`.
 - Installer is unsigned (no Authenticode certificate / signing command configured); SmartScreen
   may warn. Linux builds are unsigned but provide `SHA256SUMS.txt` in each draft Release.
+- User config lives in the platform config directory (Windows `%APPDATA%\LumbarLabel`, Linux
+  `$XDG_CONFIG_HOME/lumbarlabel` or `~/.config/lumbarlabel`). The legacy `~/.lumbarlabel` directory
+  is intentionally not read or migrated.
 - Rust sidecars are native executables and start quickly; the launcher health timeout remains 25s.
 - The app never reuses an existing server: if `8765` is busy it launches on `8766+` (or an
   ephemeral port) and never stops a server it did not spawn. Stale servers from older builds must

@@ -86,9 +86,9 @@ System/Task Prompt 要求模型采用**精度优先、使用确定性定位**的
 | `LUMBARLABEL_AGENT_API_KEY` | API Key；设置后界面显示由环境变量提供，日志/接口不回显 |
 | `LUMBARLABEL_AGENT_MAX_STEPS` | 最大模型轮次（2–40，默认 24） |
 | `LUMBARLABEL_AGENT_TIMEOUT_S` | 单次模型请求超时（10–300s，默认 90） |
-| `LUMBARLABEL_CONFIG_DIR` | 配置目录（默认 `~/.lumbarlabel`） |
+| `LUMBARLABEL_CONFIG_DIR` | 配置目录（Windows 默认 `%APPDATA%\LumbarLabel`；Linux 默认 `$XDG_CONFIG_HOME/lumbarlabel` 或 `~/.config/lumbarlabel`） |
 
-界面保存的配置写入 `<配置目录>/agent.json`（尽量 `0600`）；API Key 不通过任何接口返回，只显示 `has_api_key` / `key_source`。生产环境更建议用环境变量提供 Key；后续可接入系统凭据存储。
+界面保存的配置写入 `<配置目录>/agent.json`（Unix 下尽量 `0600`）；API Key 不通过任何接口返回，只显示 `has_api_key` / `key_source`。旧版 `~/.lumbarlabel` 目录不再读取，也不做迁移；升级后需重新配置 AI 助手。生产环境更建议用环境变量提供 Key；后续可接入系统凭据存储。
 
 当前只实现 OpenAI 兼容 Chat Completions（tool calling + `image_url` data URL），支持 OpenAI 兼容网关、Ollama/vLLM/LM Studio 等本地服务；Anthropic/Responses API 等协议暂未适配。设置中的“OpenCode Go”预设使用 `https://opencode.ai/inference/go/openai/v1`，后端会在请求中自动附带 `x-opencode-session` 路由头；请选择 OpenCode Go 中标记为 OpenAI Completions 且支持图片输入的模型（如 `deepseek-v4.1-flash`、`glm-5.4`、`kimi-k3`），不要选 Anthropic/Responses 类模型。内置“测试图像与工具”可验证视觉与工具调用能力。
 

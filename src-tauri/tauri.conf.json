@@ -34,6 +34,10 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "LumbarLabel",
+    "copyright": "Copyright © 2026 LumbarLabel",
+    "shortDescription": "腰椎侧位 X 线片本地标注、复核与导出工具",
+    "longDescription": "LumbarLabel 提供模板化椎体标注、人工确认与复核、盲标重复性评估、结果导出与可选 AI 助手草稿；数据与标注文件保存在本机。",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

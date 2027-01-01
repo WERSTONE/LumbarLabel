@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### 破坏性变更
+- 配置目录迁移到平台规范路径：Windows `%APPDATA%\LumbarLabel`，Linux `$XDG_CONFIG_HOME/lumbarlabel` 或 `~/.config/lumbarlabel`。不再读取旧版 `~/.lumbarlabel`，也不自动迁移；升级后需重新配置 AI 助手（含 API Key）和数据目录，旧目录可手动删除。
+
+### Windows 安装器
+- Windows 安装器改用 MIT 许可的开源 `nsis-duilib-ui` 插件与深色 `lumbarlabel-dark` 主题（900×560、暗色渐变背景、蓝色主操作、进度动画与自定义标题栏），覆盖欢迎/安装路径选择、安装中、完成、卸载确认、卸载中与卸载完成页面；使用当前用户安装模式，默认安装路径为 `%LOCALAPPDATA%\Programs\LumbarLabel`。
+- 随仓库附带插件及 DuiLib/nlohmann-json/NSIS 头文件的许可证与来源声明（`src-tauri/nsis/licenses/`）；移除许可不明的 `nsDuiSkin`/`nsProcess` 及旧 PNG skin 资源，运行中进程检测改用标准 NSIS `nsExec`。
+- 卸载确认后提供是否同时删除用户配置与 API Key 的确认（默认保留）；确认删除后仅移除 `%APPDATA%\LumbarLabel`（含 `agent.json` 和 API Key），不触碰用户选择的数据目录与标注文件。
+- 设置发布者/版权/描述元信息。
+
 ## [0.2.1] - 2027-01-01
 
 ### Agent 定位与精度

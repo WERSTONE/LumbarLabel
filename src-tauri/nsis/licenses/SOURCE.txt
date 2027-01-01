@@ -1,0 +1,11 @@
+nsis-duilib-ui
+Source: https://github.com/huhuanming/nsis-duilib-ui
+Commit: a35a32a6c4ec1737296b9e52eca77064492ffd00
+Built from source with scripts/build.ps1 -Configuration Release -SkipTests (MSVC 14.44, Win32/x86).
+License: MIT (see nsis-duilib-ui-LICENSE.txt); bundled DuiLib, nlohmann/json and NSIS plugin headers notices in this directory.
+
+Bundled notices in this directory:
+- nsis-duilib-ui-LICENSE.txt: plugin license (MIT)
+- duilib-LICENSE.txt: DuiLib Ultimate (MIT)
+- nlohmann-json-LICENSE.MIT: nlohmann/json (MIT)
+- nsis-plugin-headers-LICENSE.txt: NSIS plug-in headers (zlib/libpng)

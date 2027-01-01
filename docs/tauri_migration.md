@@ -38,8 +38,10 @@ backend/target/release/lumbarlabel-api(.exe) --host 127.0.0.1 --port 8765 --data
 For development, build/run `backend/target/debug/lumbarlabel-api(.exe)` (or
 `cargo run --manifest-path backend/Cargo.toml -p lumbarlabel-api -- ...`). With `--static`, the server
 serves `frontend/dist` and SPA fallback at `/`. Data root lookup for the Rust API and Tauri shell is
-`LUMBARLABEL_DATA_ROOT` first; otherwise the directory selected in Settings (persisted in
-`~/.lumbarlabel/settings.json`); otherwise `~/Documents/LumbarLabel` on both Windows and Linux.
+`LUMBARLABEL_DATA_ROOT` first; otherwise the directory selected in Settings (persisted in the
+user config directory's `settings.json`, Windows `%APPDATA%\LumbarLabel`, Linux
+`$XDG_CONFIG_HOME/lumbarlabel` or `~/.config/lumbarlabel`); otherwise `~/Documents/LumbarLabel` on
+both Windows and Linux. The legacy `~/.lumbarlabel` path is no longer read or migrated.
 `run-web.ps1` / `run-web.sh` build the debug Rust API and use `LUMBARLABEL_DATA_ROOT` or the same
 documents default; the installed app can switch the root at runtime through
 `POST /api/settings/data_root` (see `/api/settings/data_root`). Subjects must reside under the
@@ -121,7 +123,7 @@ All `POST /api/*` requests must use `Content-Type: application/json`. Requests c
 | `/api/branches` | Create/update branch (`action`, `phase`, `start`, `end`, optional `index`). |
 | `/api/branches/delete` | Delete branch by `index`. |
 | `/api/repeats/delete` | Delete all files of a blind repeat ID across the subject (including `.bak`/`.lock` sidecars; undo restores from snapshot); repeat IDs validated `[A-Za-z0-9._-]{1,64}`. |
-| `/api/settings/data_root` | Switch active data root (`data_root`); creates the directory if needed, persists it to `~/.lumbarlabel/settings.json`, updates the running sidecar, and returns `{ok, data_root}`. |
+| `/api/settings/data_root` | Switch active data root (`data_root`); creates the directory if needed, persists it to the user config directory's `settings.json`, updates the running sidecar, and returns `{ok, data_root}`. |
 | `/api/backup/create` | Create a zip backup of active annotation files under the subject's `.anno/backups/` (raw images untouched) |
 | `/api/backup/restore` | Restore `{subject, name}` from a backup; requires `overwrite_confirmed: true`, creates a safety backup and undo history entry |
 | `/api/history/undo` / `/api/history/redo` | Restore previous/next file snapshot; validates current files match expected snapshot, returns 409 on external modification and keeps history. |

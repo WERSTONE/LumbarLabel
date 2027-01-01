@@ -254,7 +254,7 @@ pub fn default_config_path_with_env(env: Option<&EnvMap>) -> PathBuf {
     }
     let base = match env_lookup(env, "LUMBARLABEL_CONFIG_DIR") {
         Some(raw) if !raw.is_empty() => expand_user_with_env(Path::new(&raw), env),
-        _ => env_home(env).join(".lumbarlabel"),
+        _ => crate::app_settings::default_config_dir_with_env(env),
     };
     base.join("agent.json")
 }
@@ -1066,13 +1066,23 @@ mod tests {
 
         let mut env = EnvMap::new();
         if cfg!(windows) {
-            env.insert("USERPROFILE".to_string(), "/home/user".to_string());
+            env.insert(
+                "APPDATA".to_string(),
+                "C:/Users/user/AppData/Roaming".to_string(),
+            );
+            env.insert("USERPROFILE".to_string(), "C:/Users/user".to_string());
+            env.insert("HOME".to_string(), "C:/Users/user".to_string());
+            assert_eq!(
+                default_config_path_with_env(Some(&env)),
+                PathBuf::from("C:/Users/user/AppData/Roaming/LumbarLabel/agent.json")
+            );
+        } else {
+            env.insert("HOME".to_string(), "/home/user".to_string());
+            assert_eq!(
+                default_config_path_with_env(Some(&env)),
+                PathBuf::from("/home/user/.config/lumbarlabel/agent.json")
+            );
         }
-        env.insert("HOME".to_string(), "/home/user".to_string());
-        assert_eq!(
-            default_config_path_with_env(Some(&env)),
-            PathBuf::from("/home/user/.lumbarlabel/agent.json")
-        );
 
         let mut env = EnvMap::new();
         if cfg!(windows) {
