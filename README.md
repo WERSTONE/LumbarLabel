@@ -14,8 +14,29 @@
 </div>
 
 <p align="center">
-  <img src="docs/images/demo.gif" alt="LumbarLabel 界面演示：主标注、待复核队列、盲标对比与结果导出" width="100%">
+  <img src="docs/images/demo.gif" alt="LumbarLabel 界面演示：主标注、待复核队列、盲标与导出预检" width="100%">
 </p>
+
+<table>
+<tr>
+<td width="50%" valign="top">
+  <img src="docs/images/agent-tasks.gif" alt="AI 助手任务下拉与 L1–S1 目标选择器演示" width="100%">
+  <br><b>任务与目标选择</b>：支持标注单椎体、标注当前帧、批量跟踪后续帧与只读复核；单椎体任务提供 L1–S1 目标选择器，显示已确认、AI 草稿、人工草稿、缺失与无模板等状态及阻断原因，盲标副本与主标注隔离。</td>
+<td width="50%" valign="top">
+  <img src="docs/images/agent-locate.gif" alt="AI 助手确定性定位、候选置信度与结果跳转演示" width="100%">
+  <br><b>确定性定位与过程回看</b>：<code>locate_vertebrae</code> 结合全局模板匹配、链式约束、整链偏移锚定与 S1 分级返回候选与叠加预览；时间线展示每个候选的置信度，结果可直接跳转到对应帧和椎体。</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+  <img src="docs/images/agent-process.gif" alt="AI 助手过程时间线、步骤回放与画布幽灵轮廓演示" width="100%">
+  <br><b>过程时间线与画布联动</b>：逐步回放定位、渲染、拟合/调整与保存；画布同步显示候选轮廓、变换轨迹与临时预览，支持暂停/继续、接管、停止、重试与撤销本次运行。</td>
+<td width="50%" valign="top">
+  <img src="docs/images/agent-adjust.gif" alt="选中 AI 草稿标注后用自然语言微调并实时呼吸高亮演示" width="100%">
+  <br><b>选中标注自然语言微调</b>：选中 AI 草稿标注后，在标注旁浮动胶囊中输入“往左偏了一些”等定性描述，Agent 会局部查看、保守微调并写回草稿；目标标注呼吸高亮并实时反馈平移/旋转/缩放，可一键撤销。</td>
+</tr>
+</table>
+
+<sub>以上为 AI 助手示意动画（使用示例数据，仅生成草稿，需人工确认）。</sub>
 
 LumbarLabel 把模板化椎体标注、人工确认与复核、盲标重复性评估和结果导出放在同一个本地桌面应用里。桌面端基于 Tauri v2 + React/TypeScript，本地 Rust API 进程负责几何、存储、导出与模型调用；数据与标注文件始终保存在本机。
 
@@ -31,7 +52,7 @@ LumbarLabel 把模板化椎体标注、人工确认与复核、盲标重复性�
 <td width="50%" valign="top"><b>结果导出</b><br>CSV、LabelMe JSON、动作分支、质控报告 HTML 与全部结果 ZIP；支持导出范围预设、仅导出已确认记录与导出历史。</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><b>AI 助手</b><br>连接 OpenAI 兼容视觉模型，支持确定性整链定位、单椎体/当前帧/批量跟踪/只读复核，以及选中 AI 草稿的自然语言局部微调；仅生成草稿。</td>
+<td width="50%" valign="top"><b>AI 助手</b><br>连接 OpenAI 兼容视觉模型，支持确定性整链定位与 S1 分级、单椎体/当前帧/批量跟踪/只读复核、过程时间线与画布联动，以及选中 AI 草稿的自然语言微调；仅生成草稿，支持暂停/接管/撤销。</td>
 <td width="50%" valign="top"><b>MCP</b><br>提供 22 个视觉标注工具（含模板边缘自动拟合），支持候选与盲标作用域；应用内配置向导可生成 Claude Desktop / Cursor / VS Code 配置；独立 MCP server 为 Rust 二进制并随桌面安装包分发。</td>
 </tr>
 </table>
@@ -54,6 +75,8 @@ LumbarLabel 把模板化椎体标注、人工确认与复核、盲标重复性�
 3. 调整轮廓后保存草稿；在待复核队列接受/拒绝草稿，或确认整帧。
 4. 在标题栏导出结果或打开备份与恢复，或在设置中配置 AI 助手；需要盲评时通过“盲标”进入独立副本。
 5. 常用快捷键可在应用内按 `F1` 查看；按 `Ctrl+K` 打开命令面板快速跳转帧、椎体、对象与功能。
+
+> AI 助手配置与已选数据目录保存在用户配置目录：Windows 为 `%APPDATA%\LumbarLabel`，Linux 为 `$XDG_CONFIG_HOME/lumbarlabel` 或 `~/.config/lumbarlabel`；旧版 `~/.lumbarlabel` 不再读取，也不自动迁移。
 
 ## 开发与测试
 
