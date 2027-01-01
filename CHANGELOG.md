@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.3.0] - 2027-01-01
+## [0.2.1] - 2027-01-01
 
 ### Agent 定位与精度
 - 新增确定性全局定位 `locate_vertebrae`：多尺度/多角度模板候选、链式 DP、整链偏移多假设 + 肋骨/解剖锚定、斜位/前屈保守门控与 Powell 细化；返回 `level_anchor`、`offset_confidence`、`s1_classification` 及 warnings。
@@ -23,4 +23,4 @@
 
 ### 质量与文档
 - Rust 测试：core 310 + api 31 + 2 integration + mcp 5 全通过；前端 42 个测试文件 / 340 项测试、typecheck 与 build 通过。
-- 更新 `docs/agent.md`、`docs/tauri_setup.md`、`README.md`；版本统一提升至 `0.3.0`。
+- 更新 `docs/agent.md`、`docs/tauri_setup.md`、`README.md`；版本统一提升至 `0.2.1`。
