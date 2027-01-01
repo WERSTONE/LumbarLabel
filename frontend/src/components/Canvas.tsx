@@ -8,6 +8,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from 'react';
 import { buildImageUrl } from '../api/client';
 import type { ContextResponse, Point, TemplateVariant, Vertebra } from '../api/types';
@@ -32,9 +33,19 @@ import {
   shouldHideReplayMeasurement,
   type AgentGhost,
 } from '../lib/agentProcess';
+import {
+  adjustActivityText,
+  adjustStatusLabel,
+  interpolateAdjustTransform,
+  type ActiveAdjustHighlight,
+  type AdjustFlash,
+  type AdjustTransform,
+} from '../lib/agentAdjust';
+import { placeSelectionOverlay } from '../lib/canvasOverlay';
 import { Icon } from './Icons';
 import {
   RAD,
+  drawAdjustHighlight,
   drawAgentGhost,
   drawCandidate,
   drawMeasurement,
@@ -48,22 +59,55 @@ const MIN_SCALE = 0.02;
 const MAX_SCALE = 40;
 const EMPTY_AGENT_GHOSTS: AgentGhost[] = [];
 
+function selectTemplateVariant(
+  variants: readonly TemplateVariant[] | undefined,
+  version: number | null | undefined,
+  source: string | null | undefined,
+): TemplateVariant | null {
+  if (!variants || variants.length === 0) return null;
+  const matches = (variant: TemplateVariant) =>
+    (version == null || variant.version === version) &&
+    (source == null || variant.source_image === source);
+  let found = variants.find(matches);
+  if (!found && source != null) {
+    found = variants.find((variant) => variant.source_image === source);
+  }
+  if (!found && version != null) {
+    found = variants.find((variant) => variant.version === version);
+  }
+  return found ?? variants.find((variant) => variant.active) ?? variants[0] ?? null;
+}
+
 function selectGhostTemplate(
   variants: readonly TemplateVariant[] | undefined,
   ghost: AgentGhost,
 ): TemplateVariant | null {
-  if (!variants || variants.length === 0) return null;
-  const matches = (variant: TemplateVariant) =>
-    (ghost.templateVersion == null || variant.version === ghost.templateVersion) &&
-    (ghost.templateSource == null || variant.source_image === ghost.templateSource);
-  let found = variants.find(matches);
-  if (!found && ghost.templateSource != null) {
-    found = variants.find((variant) => variant.source_image === ghost.templateSource);
+  return selectTemplateVariant(variants, ghost.templateVersion, ghost.templateSource);
+}
+
+const ADJUST_TRANSITION_MS = 200;
+const ADJUST_PULSE_FRAME_MS = 33;
+
+function easeOutCubic(progress: number): number {
+  const clamped = Math.min(1, Math.max(0, progress));
+  return 1 - Math.pow(1 - clamped, 3);
+}
+
+function nowMs(): number {
+  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+    return performance.now();
   }
-  if (!found && ghost.templateVersion != null) {
-    found = variants.find((variant) => variant.version === ghost.templateVersion);
-  }
-  return found ?? variants.find((variant) => variant.active) ?? variants[0] ?? null;
+  return Date.now();
+}
+
+interface AdjustAnimationState {
+  key: string;
+  jobId: string;
+  vertebra: string;
+  from: AdjustTransform;
+  to: AdjustTransform;
+  start: number;
+  duration: number;
 }
 
 export interface CanvasHandle {
@@ -103,6 +147,12 @@ interface CanvasProps {
   agentGhosts?: AgentGhost[];
   /** True while replaying a selected timeline step (hides duplicate LLM measurements). */
   agentReplay?: boolean;
+  /** Floating selection composer/capsule anchored near the selected annotation. */
+  selectionComposer?: ReactNode;
+  /** Active adjust_annotation job for the current frame (breathing highlight + live preview). */
+  adjustHighlight?: ActiveAdjustHighlight | null;
+  /** Brief completion flash for a finished adjust_annotation job. */
+  adjustFlash?: AdjustFlash | null;
   activeRepeat: string | null;
   imageNonce: number;
   contextLoading: boolean;
@@ -138,6 +188,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     templateDraft,
     agentGhosts = EMPTY_AGENT_GHOSTS,
     agentReplay = false,
+    selectionComposer = null,
+    adjustHighlight = null,
+    adjustFlash = null,
     activeRepeat,
     imageNonce,
     contextLoading,
@@ -175,6 +228,12 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   const rafRef = useRef<number | null>(null);
   const drawRef = useRef<() => void>(() => undefined);
   const loadTokenRef = useRef(0);
+  const adjustHighlightRef = useRef<ActiveAdjustHighlight | null>(adjustHighlight ?? null);
+  adjustHighlightRef.current = adjustHighlight ?? null;
+  const adjustFlashRef = useRef<AdjustFlash | null>(adjustFlash ?? null);
+  adjustFlashRef.current = adjustFlash ?? null;
+  const adjustAnimRef = useRef<AdjustAnimationState | null>(null);
+  const composerNodeRef = useRef<HTMLDivElement | null>(null);
 
   const [view, setView] = useState<Viewport>({ scale: 1, tx: 0, ty: 0 });
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -184,8 +243,33 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   const [loadNonce, setLoadNonce] = useState(0);
   const [dragKind, setDragKind] = useState<DragState['kind'] | null>(null);
   const [spaceDown, setSpaceDown] = useState(false);
+  const [overlaySize, setOverlaySize] = useState({ w: 0, h: 0 });
+  const [reducedMotion, setReducedMotion] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
 
   viewportStateRef.current = view;
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setReducedMotion(Boolean(query.matches));
+    update();
+    if (typeof query.addEventListener === 'function') {
+      query.addEventListener('change', update);
+      return () => query.removeEventListener('change', update);
+    }
+    if (typeof query.addListener === 'function') {
+      query.addListener(update);
+      return () => query.removeListener(update);
+    }
+    return undefined;
+  }, []);
 
   const activeContext = useMemo(() => {
     if (!context || !subject || !series || !frame) return null;
@@ -198,6 +282,35 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     }
     return context;
   }, [context, subject, series, frame]);
+
+  // Measure the floating composer so clamping uses its real width/height.
+  const hasSelectionComposer = selectionComposer != null;
+  useEffect(() => {
+    const element = composerNodeRef.current;
+    if (!element) return;
+    const measure = () => {
+      const w = element.offsetWidth;
+      const h = element.offsetHeight;
+      if (w <= 0 || h <= 0) return;
+      setOverlaySize((previous) =>
+        previous.w === w && previous.h === h ? previous : { w, h },
+      );
+    };
+    measure();
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(measure);
+      observer.observe(element);
+    } else if (typeof window !== 'undefined') {
+      window.addEventListener('resize', measure);
+    }
+    return () => {
+      observer?.disconnect();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('resize', measure);
+      }
+    };
+  }, [selected, activeContext, size.w, size.h, hasSelectionComposer]);
 
   const activeContextRef = useRef<ContextResponse | null>(activeContext);
   activeContextRef.current = activeContext;
@@ -629,10 +742,20 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
       }
     }
 
+    const activeAdjust = adjustHighlightRef.current;
+    const activeAdjustTarget = activeAdjust?.vertebra ?? null;
     if (overlay && ctxData && frameGhosts.length > 0) {
       for (const ghost of frameGhosts) {
         if (cand && cand.vertebra === ghost.vertebra) continue;
         if (draft && draft.vertebra === ghost.vertebra) continue;
+        if (
+          activeAdjustTarget &&
+          ghost.frame === frame &&
+          ghost.vertebra === activeAdjustTarget
+        ) {
+          // Live adjust preview replaces the folded ghost for the active target.
+          continue;
+        }
         const template = selectGhostTemplate(
           ctxData.templates?.[ghost.vertebra],
           ghost,
@@ -648,6 +771,107 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
           compactLabel:
             frameGhosts.length >= 4 && ghost.state === 'candidate',
         });
+      }
+    }
+    if (overlay && ctxData) {
+      const flash = adjustFlashRef.current;
+      const adjustTarget = activeAdjust?.vertebra ?? flash?.vertebra ?? null;
+      if (adjustTarget) {
+        const measurement =
+          ctxData.frame_detail?.vertebrae?.[adjustTarget] ?? null;
+        const preview = activeAdjust?.preview ?? null;
+        let previewTransform: AdjustTransform | null = preview?.transform ?? null;
+        let beforeTransform: AdjustTransform | null = preview?.before ?? null;
+        if (activeAdjust && preview && previewTransform) {
+          const clock = nowMs();
+          const key = `${activeAdjust.jobId}:${activeAdjust.vertebra}:${preview.seq}:${previewTransform.cx.toFixed(
+            1,
+          )}:${previewTransform.cy.toFixed(1)}:${previewTransform.lam.toFixed(
+            3,
+          )}:${previewTransform.phi_deg.toFixed(1)}`;
+          const previous = adjustAnimRef.current;
+          if (!previous || previous.key !== key) {
+            let from = previewTransform;
+            if (
+              previous &&
+              previous.jobId === activeAdjust.jobId &&
+              previous.vertebra === activeAdjust.vertebra
+            ) {
+              const previousProgress =
+                reducedMotion || activeAdjust.paused
+                  ? 1
+                  : Math.min(1, Math.max(0, (clock - previous.start) / previous.duration));
+              from = interpolateAdjustTransform(
+                previous.from,
+                previous.to,
+                easeOutCubic(previousProgress),
+              );
+            } else if (preview.before) {
+              from = preview.before;
+            }
+            adjustAnimRef.current = {
+              key,
+              jobId: activeAdjust.jobId,
+              vertebra: activeAdjust.vertebra,
+              from,
+              to: previewTransform,
+              start: clock,
+              duration: ADJUST_TRANSITION_MS,
+            };
+          }
+          const animation = adjustAnimRef.current;
+          if (animation) {
+            const progress =
+              reducedMotion || activeAdjust.paused
+                ? 1
+                : Math.min(1, Math.max(0, (clock - animation.start) / animation.duration));
+            previewTransform = interpolateAdjustTransform(
+              animation.from,
+              animation.to,
+              easeOutCubic(progress),
+            );
+          }
+        } else if (!activeAdjust) {
+          adjustAnimRef.current = null;
+          previewTransform = null;
+          beforeTransform = null;
+        }
+        const template = selectTemplateVariant(
+          ctxData.templates?.[adjustTarget],
+          preview?.templateVersion ?? measurement?.template_version ?? null,
+          preview?.templateSource ?? measurement?.template_source ?? null,
+        );
+        const clock = nowMs();
+        const state = activeAdjust
+          ? activeAdjust.paused
+            ? 'paused'
+            : activeAdjust.pausing
+              ? 'pausing'
+              : 'active'
+          : 'done';
+        const phase =
+          !reducedMotion && (state === 'active' || state === 'pausing')
+            ? (clock % 1600) / 1600
+            : 0.35;
+        drawAdjustHighlight(
+          ctx,
+          {
+            vertebra: adjustTarget,
+            state,
+            phase,
+            previewTransform,
+            beforeTransform,
+            template,
+            measurement,
+            action: preview?.action ?? null,
+          },
+          currentView,
+          project,
+          {
+            bounds: { width: w, height: h },
+            occupied: manualLabelRects,
+          },
+        );
       }
     }
     if (cand && ctxData && !draft) {
@@ -671,6 +895,9 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     templateDraft,
     agentGhosts,
     agentReplay,
+    adjustHighlight,
+    adjustFlash,
+    selectionComposer,
     frame,
     series,
     view,
@@ -682,6 +909,34 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
   useEffect(() => {
     setHovered(null);
   }, [overlay, candidate, templateDraft, subject, series, frame, setHovered]);
+
+  // Breathing pulse loop only while an active adjust target is visible and
+  // motion is allowed. Paused / done states stay static.
+  useEffect(() => {
+    if (!adjustHighlight || adjustHighlight.paused) return;
+    if (reducedMotion) return;
+    if (size.w <= 0 || size.h <= 0) return;
+    let frameId = 0;
+    let lastDraw = 0;
+    const tick = (timestamp: number) => {
+      if (timestamp - lastDraw >= ADJUST_PULSE_FRAME_MS) {
+        lastDraw = timestamp;
+        scheduleDraw();
+      }
+      frameId = window.requestAnimationFrame(tick);
+    };
+    frameId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frameId);
+  }, [
+    adjustHighlight,
+    adjustHighlight?.jobId,
+    adjustHighlight?.vertebra,
+    adjustHighlight?.paused,
+    reducedMotion,
+    size.w,
+    size.h,
+    scheduleDraw,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -1071,6 +1326,41 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
           }
       : null;
 
+  const composerPosition = (() => {
+    if (!selectionComposer || !activeContext || !selected) return null;
+    const measurement = activeContext.frame_detail?.vertebrae?.[selected];
+    if (!measurement) return null;
+    const contour =
+      measurement.contour.length >= 2
+        ? measurement.contour
+        : [measurement.centroid];
+    const points = contour.map(([x, y]) => [
+      x * view.scale + view.tx,
+      y * view.scale + view.ty,
+    ] as const);
+    const xs = points.map(([x]) => x);
+    const ys = points.map(([, y]) => y);
+    const anchorBox = {
+      minX: Math.min(...xs),
+      minY: Math.min(...ys),
+      maxX: Math.max(...xs),
+      maxY: Math.max(...ys),
+    };
+    return placeSelectionOverlay({
+      anchorBox,
+      canvasWidth: size.w,
+      canvasHeight: size.h,
+      overlayWidth: overlaySize.w || 290,
+      overlayHeight: overlaySize.h || 44,
+    });
+  })();
+
+  const adjustPillText = adjustHighlight
+    ? adjustHighlight.paused
+      ? adjustStatusLabel(adjustHighlight)
+      : `${adjustStatusLabel(adjustHighlight)} · ${adjustActivityText(adjustHighlight)}`
+    : '';
+
   return (
     <div className="canvas-wrap" ref={wrapperRef}>
       <canvas
@@ -1121,6 +1411,16 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
               : '上一帧轮廓 · 首帧无上一帧'}
           </div>
         ) : null}
+        {adjustHighlight ? (
+          <div
+            className={`canvas-pill adjust-pill${adjustHighlight.paused ? ' is-paused' : ''}`}
+            role="status"
+            aria-live="polite"
+          >
+            <span className="adjust-pill-dot" aria-hidden="true" />
+            {adjustPillText}
+          </div>
+        ) : null}
         {imageLoading ? (
           <div className="canvas-pill" role="status">
             <span className="spinner spinner-sm" /> 载入图像…
@@ -1132,6 +1432,20 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
           </div>
         ) : null}
       </div>
+
+      {selectionComposer && composerPosition ? (
+        <div
+          ref={composerNodeRef}
+          className="selection-composer-anchor"
+          data-placement={composerPosition.placement}
+          style={{
+            left: `${composerPosition.left}px`,
+            top: `${composerPosition.top}px`,
+          }}
+        >
+          {selectionComposer}
+        </div>
+      ) : null}
 
       {imageError ? (
         <div className="canvas-empty" role="alert">

@@ -29,7 +29,12 @@ interface UseAgentOptions {
 }
 
 const POLL_INTERVAL_MS = 600;
+const ADJUST_POLL_INTERVAL_MS = 350;
 const POLL_ERROR_LIMIT = 4;
+
+function pollIntervalFor(job: AgentJobSnapshot | null): number {
+  return job?.task === 'adjust_annotation' ? ADJUST_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
+}
 
 function sameScope(
   job: AgentJobSnapshot,
@@ -165,7 +170,7 @@ export function useAgent({ subject, repeat = null, onJobFinished }: UseAgentOpti
               return list.map((item) => (item.id === next.id ? next : item));
             });
           }
-          timer = window.setTimeout(() => void poll(), POLL_INTERVAL_MS);
+          timer = window.setTimeout(() => void poll(), pollIntervalFor(next));
           return;
         }
         setActiveJobId(null);
@@ -189,10 +194,13 @@ export function useAgent({ subject, repeat = null, onJobFinished }: UseAgentOpti
           setPollError(`无法刷新任务状态：${errorMessage(error)}`);
           return;
         }
-        timer = window.setTimeout(() => void poll(), POLL_INTERVAL_MS * 2);
+        timer = window.setTimeout(() => void poll(), pollIntervalFor(activeJobRef.current) * 2);
       }
     };
-    timer = window.setTimeout(() => void poll(), 220);
+    timer = window.setTimeout(
+      () => void poll(),
+      activeJobRef.current?.task === 'adjust_annotation' ? 180 : 220,
+    );
     return () => {
       disposed = true;
       window.clearTimeout(timer);

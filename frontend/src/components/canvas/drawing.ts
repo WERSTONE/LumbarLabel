@@ -1,5 +1,6 @@
 import type { Measurement, Point, TemplateVariant } from '../../api/types';
 import { conciseGhostReason, type AgentGhost } from '../../lib/agentProcess';
+import type { AdjustTransform } from '../../lib/agentAdjust';
 import {
   boundingBox,
   buildTemplateDraftGeometry,
@@ -1227,6 +1228,257 @@ export function drawAgentGhost(
     occupied,
     true,
     false,
+    320,
+  );
+}
+
+export type AdjustDrawState = 'active' | 'paused' | 'pausing' | 'done';
+
+export interface AdjustDrawModel {
+  vertebra: string;
+  state: AdjustDrawState;
+  /** 0..1 animation phase for the breathing highlight (ignored when paused/done). */
+  phase?: number;
+  previewTransform?: AdjustTransform | null;
+  beforeTransform?: AdjustTransform | null;
+  template?: TemplateVariant | null;
+  measurement?: Measurement | null;
+  action?: string | null;
+}
+
+export interface AdjustDrawOptions {
+  bounds?: LabelBounds | null;
+  occupied?: LabelRect[];
+  label?: string;
+}
+
+const C_ADJUST_ACTIVE = '#38bdf8';
+const C_ADJUST_PAUSED = '#ffb020';
+const C_ADJUST_DONE = '#30d158';
+
+function adjustLabelFor(model: AdjustDrawModel): string {
+  if (model.state === 'done') return `AI 调整完成 · ${model.vertebra}`;
+  if (model.state === 'paused') return `AI 已暂停 · ${model.vertebra}`;
+  if (model.state === 'pausing') return `AI 暂停中 · ${model.vertebra}`;
+  return `AI 调整中 · ${model.vertebra}`;
+}
+
+function mapTransform(t: AdjustTransform): {
+  cx: number;
+  cy: number;
+  lam: number;
+  phi_deg: number;
+} {
+  return { cx: t.cx, cy: t.cy, lam: t.lam, phi_deg: t.phi_deg };
+}
+
+function sameAdjustTransform(a: AdjustTransform, b: AdjustTransform): boolean {
+  return (
+    Math.abs(a.cx - b.cx) < 0.25 &&
+    Math.abs(a.cy - b.cy) < 0.25 &&
+    Math.abs(a.lam - b.lam) < 0.0025 &&
+    Math.abs(a.phi_deg - b.phi_deg) < 0.15
+  );
+}
+
+/**
+ * Draw the active adjust target: a low-alpha breathing halo, a dashed live
+ * contour (preview transform when available, otherwise the original draft),
+ * and a compact status chip. Never fills enough to hide the endplate.
+ */
+export function drawAdjustHighlight(
+  ctx: CanvasRenderingContext2D,
+  model: AdjustDrawModel,
+  _view: Viewport,
+  project: (x: number, y: number) => [number, number],
+  options: AdjustDrawOptions = {},
+): LabelRect | null {
+  const bounds = options.bounds ?? canvasLabelBounds(ctx);
+  const occupied = options.occupied;
+  const state = model.state;
+  const color =
+    state === 'done'
+      ? C_ADJUST_DONE
+      : state === 'paused' || state === 'pausing'
+        ? C_ADJUST_PAUSED
+        : C_ADJUST_ACTIVE;
+  const phase = Number.isFinite(model.phase) ? model.phase ?? 0 : 0;
+  const pulse =
+    state === 'active' || state === 'pausing'
+      ? 0.5 + 0.5 * Math.sin(phase * Math.PI * 2)
+      : 0;
+
+  let contour: Point[] | null = null;
+  let centroid: Point | null = null;
+  let endplate: Point[] = [];
+  if (
+    model.previewTransform &&
+    model.template &&
+    model.template.contour.length >= 2
+  ) {
+    const geom = transformTemplateGeometry(
+      model.template,
+      mapTransform(model.previewTransform),
+    );
+    if (geom.contour.length >= 2) {
+      contour = geom.contour;
+      centroid = geom.centroid;
+      endplate = geom.endplate_points;
+    }
+  }
+  if (!contour && model.measurement && model.measurement.contour.length >= 2) {
+    contour = model.measurement.contour;
+    centroid = model.measurement.centroid;
+  }
+  if (!contour || !centroid) return null;
+
+  const points = contour.map(([x, y]) => project(x, y));
+  const [cx, cy] = project(centroid[0], centroid[1]);
+  const xs = points.map(([x]) => x);
+  const ys = points.map(([, y]) => y);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const anchorBox: LabelRect = {
+    x: minX,
+    y: minY,
+    width: Math.max(1, maxX - minX),
+    height: Math.max(1, maxY - minY),
+  };
+
+  // Optional "before" outline when an adjust/fit preview moved the contour.
+  if (
+    model.beforeTransform &&
+    model.previewTransform &&
+    model.template &&
+    model.template.contour.length >= 2 &&
+    !sameAdjustTransform(model.beforeTransform, model.previewTransform)
+  ) {
+    const beforeGeom = transformTemplateGeometry(
+      model.template,
+      mapTransform(model.beforeTransform),
+    );
+    if (beforeGeom.contour.length >= 2) {
+      const beforePoints = beforeGeom.contour.map(([x, y]) => project(x, y));
+      const [bx, by] = project(
+        beforeGeom.centroid[0],
+        beforeGeom.centroid[1],
+      );
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.setLineDash([4, 4]);
+      traceProjectedContour(ctx, beforePoints, true);
+      ctx.strokeStyle = withAlpha(color, 0.28);
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(cx, cy);
+      ctx.strokeStyle = withAlpha(color, 0.42);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(bx, by, 2.8, 0, Math.PI * 2);
+      ctx.strokeStyle = withAlpha(color, 0.55);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  if (state === 'done') {
+    ctx.beginPath();
+    points.forEach(([x, y], index) => {
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.closePath();
+    ctx.fillStyle = withAlpha(color, 0.06);
+    ctx.fill();
+    const haloWidth = 12 + Math.max(0, Math.min(1, phase)) * 6;
+    ctx.strokeStyle = withAlpha(color, 0.2);
+    ctx.lineWidth = haloWidth;
+    ctx.stroke();
+    ctx.strokeStyle = withAlpha(color, 0.9);
+    ctx.lineWidth = 2.1;
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    points.forEach(([x, y], index) => {
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.closePath();
+    ctx.fillStyle = withAlpha(color, state === 'active' ? 0.035 : 0.02);
+    ctx.fill();
+    const glowAlpha =
+      state === 'active'
+        ? 0.09 + 0.1 * pulse
+        : state === 'pausing'
+          ? 0.1
+          : 0.08;
+    const glowWidth =
+      state === 'active'
+        ? 14 + 8 * pulse
+        : state === 'pausing'
+          ? 13
+          : 11;
+    ctx.strokeStyle = withAlpha(color, glowAlpha);
+    ctx.lineWidth = glowWidth;
+    ctx.stroke();
+    ctx.strokeStyle = withAlpha(
+      color,
+      state === 'active' ? 0.32 + 0.22 * pulse : 0.3,
+    );
+    ctx.lineWidth = state === 'active' ? 5 + 1.5 * pulse : 4.5;
+    ctx.stroke();
+    ctx.setLineDash([8, 6]);
+    if (typeof ctx.lineDashOffset === 'number') {
+      ctx.lineDashOffset = state === 'active' ? -phase * 26 : 0;
+    }
+    ctx.strokeStyle = withAlpha(color, state === 'active' ? 0.96 : 0.82);
+    ctx.lineWidth = 2.1;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (typeof ctx.lineDashOffset === 'number') ctx.lineDashOffset = 0;
+  }
+  ctx.restore();
+
+  if (endplate.length >= 2) {
+    const endplateScreen = endplate.map(([x, y]) => project(x, y));
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    traceProjectedContour(ctx, endplateScreen, false);
+    ctx.strokeStyle = withAlpha(color, state === 'active' ? 0.45 + 0.25 * pulse : 0.42);
+    ctx.lineWidth = 3.4;
+    ctx.stroke();
+    traceProjectedContour(ctx, endplateScreen, false);
+    ctx.strokeStyle = withAlpha(color, 0.95);
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  drawDotCross(ctx, cx, cy, color, 5.4);
+
+  const label = options.label ?? adjustLabelFor(model);
+  return drawPlacedGhostChip(
+    ctx,
+    label,
+    color,
+    12,
+    anchorBox,
+    bounds,
+    occupied,
+    true,
+    state === 'active',
     320,
   );
 }

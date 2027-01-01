@@ -2307,3 +2307,42 @@
     transition: none;
   }
 }
+
+/* Adjust-annotation instruction summary */
+.agent-job .agent-job-target {
+  flex: none;
+}
+
+.agent-instruction {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 5px 7px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  color: #c7efff;
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.agent-instruction > svg {
+  flex: none;
+  color: #7dd3fc;
+}
+
+.agent-instruction-label {
+  flex: none;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.agent-instruction-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}

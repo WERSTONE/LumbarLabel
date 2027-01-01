@@ -782,3 +782,60 @@ describe('AgentPanel all-recorded and undo feedback', () => {
     unmount();
   });
 });
+
+describe('AgentPanel adjust_annotation job display', () => {
+  it('shows adjust target, instruction summary and result rows for adjust jobs', () => {
+    const job = makeJob({
+      id: 'job_adjust',
+      task: 'adjust_annotation',
+      vertebra: 'L3',
+      instruction: '向上移动一点并顺时针微调',
+      status: 'completed',
+      result: {
+        drafts: [
+          {
+            vertebra: 'L3',
+            frame: 'f1.jpg',
+            series: 'high',
+            angle_deg: 5,
+            lam: 0.32,
+          },
+        ],
+        missing: [],
+        warnings: [],
+        message: '',
+        usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+        history_recorded: false,
+        history_label: null,
+      },
+    });
+    const { unmount } = render(
+      <AgentPanel
+        {...panelProps({
+          job,
+          recentJobs: [job],
+        })}
+      />,
+    );
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('调整 L3');
+    expect(document.querySelector('.agent-job-target')?.textContent).toContain(
+      '调整 L3',
+    );
+    expect(document.querySelector('.agent-instruction')?.textContent).toContain(
+      '调整说明',
+    );
+    expect(document.querySelector('.agent-instruction-text')?.textContent).toBe(
+      '向上移动一点并顺时针微调',
+    );
+    expect(document.querySelector('.agent-instruction')?.getAttribute('title')).toBe(
+      '向上移动一点并顺时针微调',
+    );
+    expect(text).toContain('AI 草稿');
+    expect(document.querySelector('.agent-results')).not.toBeNull();
+    expect(document.querySelector('.agent-recent-title')?.textContent).toContain(
+      '调整 L3',
+    );
+    unmount();
+  });
+});

@@ -16,6 +16,7 @@ import {
 } from './api/client';
 import {
   VERTEBRAE,
+  type AgentJobRequest,
   type AgentJobSnapshot,
   type FrameStatus,
   type ReviewQueueItem,
@@ -29,6 +30,7 @@ import { EmptyCard } from './components/EmptyState';
 import { Filmstrip } from './components/Filmstrip';
 import { Icon } from './components/Icons';
 import { Inspector } from './components/Inspector';
+import { SelectionComposer } from './components/SelectionComposer';
 import { Sidebar, type SidebarHandle } from './components/Sidebar';
 import { Titlebar } from './components/Titlebar';
 import { Toast } from './components/Toast';
@@ -36,6 +38,11 @@ import { Toolbar } from './components/Toolbar';
 import { WorkbenchEdgeHandle } from './components/WorkbenchEdgeHandle';
 import { frameDraftEntries, type DialogState } from './dialogs';
 import { dedupeAgentWarnings, effectiveAgentStatus } from './lib/agentRun';
+import {
+  flashFromFinishedJob,
+  resolveActiveAdjust,
+  type AdjustFlash,
+} from './lib/agentAdjust';
 import {
   describeAgentAction,
   foldAgentGhosts,
@@ -123,6 +130,7 @@ export default function App() {
   const [agentStepSeq, setAgentStepSeq] = useState<number | null>(null);
   const [agentPauseBusy, setAgentPauseBusy] = useState(false);
   const [agentResumeBusy, setAgentResumeBusy] = useState(false);
+  const [adjustFlash, setAdjustFlash] = useState<AdjustFlash | null>(null);
 
   useEffect(() => {
     try {
@@ -131,6 +139,16 @@ export default function App() {
       // Storage may be unavailable in private mode / tests.
     }
   }, [agentShowProcess]);
+
+  useEffect(() => {
+    if (!adjustFlash) return;
+    const timer = window.setTimeout(() => setAdjustFlash(null), 1500);
+    return () => window.clearTimeout(timer);
+  }, [adjustFlash]);
+
+  useEffect(() => {
+    setAdjustFlash(null);
+  }, [state.subject, state.series, state.frame, state.activeRepeat]);
 
   useEffect(() => {
     if (state.phase !== 'ready') return;
@@ -174,6 +192,8 @@ export default function App() {
     } else {
       current.showToast(`AI 助手失败：${finished.error ?? '未知错误'}`, 'error');
     }
+    const flash = flashFromFinishedJob(finished);
+    if (flash) setAdjustFlash(flash);
     const sameTarget =
       current.subject === finished.subject &&
       current.series === finished.series &&
@@ -349,6 +369,36 @@ export default function App() {
     }
     return null;
   })();
+  const runningAgentJob = (() => {
+    const active = agent.activeJob;
+    if (
+      active &&
+      (active.status === 'queued' || active.status === 'running')
+    ) {
+      return active;
+    }
+    const job = agent.job;
+    if (job && (job.status === 'queued' || job.status === 'running')) {
+      return job;
+    }
+    return null;
+  })();
+  const resolvedActiveAdjust = resolveActiveAdjust(runningAgentJob, {
+    subject: state.subject,
+    series: state.series,
+    frame: state.frame,
+    repeat: state.activeRepeat ?? null,
+  });
+  const activeAdjust = agentStepSeq === null ? resolvedActiveAdjust : null;
+  const visibleAdjustFlash =
+    adjustFlash &&
+    adjustFlash.subject === state.subject &&
+    adjustFlash.series === state.series &&
+    adjustFlash.frame === state.frame &&
+    adjustFlash.repeat === (state.activeRepeat ?? null)
+      ? adjustFlash
+      : null;
+
   const liveAgentLatest = liveAgentJob
     ? latestActionEvent(liveAgentJob.events)
     : null;
@@ -518,6 +568,42 @@ export default function App() {
       if (ok && jobId) setUndoneAgentJobId(jobId);
     });
   }, []);
+
+  const handleAdjustAnnotation = useCallback(
+    async (request: AgentJobRequest): Promise<string | null> => {
+      const current = stateRef.current;
+      if (!current.subject || !current.series || !current.frame) {
+        return '请先选择对象、序列和帧';
+      }
+      const vertebra = request.vertebra;
+      if (!vertebra || !VERTEBRAE.includes(vertebra)) {
+        return '无效的调整目标';
+      }
+      if (current.candidate || current.templateDraft) {
+        return '请先完成或取消当前操作';
+      }
+      const measurement =
+        current.context?.frame_detail?.vertebrae?.[vertebra] ?? null;
+      if (
+        current.selected !== vertebra ||
+        !measurement ||
+        measurement.review_state !== 'draft' ||
+        !isLlmSource(measurement.source)
+      ) {
+        return '仅可调整当前选中的 AI 草稿';
+      }
+      return agentRef.current.startJob({
+        subject: current.subject,
+        series: current.series,
+        frame: current.frame,
+        task: 'adjust_annotation',
+        vertebra,
+        instruction: request.instruction,
+        repeat: current.activeRepeat ?? undefined,
+      });
+    },
+    [],
+  );
 
   const refreshReviewTotal = useCallback(() => {
     const current = stateRef.current;
@@ -1180,6 +1266,32 @@ export default function App() {
             templateDraft={templateDraft}
             agentGhosts={agentGhosts}
             agentReplay={agentStepSeq !== null}
+            selectionComposer={
+              state.selected &&
+              state.selectedMeasurement &&
+              !candidateActive &&
+              !templateActive &&
+              state.subject &&
+              state.series &&
+              state.frame ? (
+                <SelectionComposer
+                  key={`${state.subject}:${state.series}:${state.frame}:${
+                    state.activeRepeat ?? ''
+                  }:${state.selected}`}
+                  subject={state.subject}
+                  series={state.series}
+                  frame={state.frame}
+                  activeRepeat={state.activeRepeat}
+                  vertebra={state.selected}
+                  measurement={state.selectedMeasurement}
+                  runningJob={runningAgentJob}
+                  starting={agent.starting}
+                  onSend={handleAdjustAnnotation}
+                />
+              ) : null
+            }
+            adjustHighlight={activeAdjust}
+            adjustFlash={visibleAdjustFlash}
             activeRepeat={state.activeRepeat}
             imageNonce={state.imageNonce}
             contextLoading={state.contextLoading}

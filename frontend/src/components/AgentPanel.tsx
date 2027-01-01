@@ -995,6 +995,7 @@ function AgentProcessTimeline({
 function taskShortLabel(job: AgentJobSnapshot): string {
   if (job.task === 'annotate_vertebra') return `标注 ${job.vertebra ?? ''}`.trim();
   if (job.task === 'annotate_frame') return '标注当前帧';
+  if (job.task === 'adjust_annotation') return `调整 ${job.vertebra ?? ''}`.trim();
   if (job.task === 'track_frames') {
     const count = job.frame_count ?? job.target_frames?.length ?? 0;
     return count ? `批量跟踪 ${count} 帧` : '批量跟踪';
@@ -1103,6 +1104,7 @@ function JobView({
   const warnings = dedupeAgentWarnings(result.warnings);
   const counts = undone ? 0 : result.drafts.length + result.missing.length;
   const isTrack = job.task === 'track_frames';
+  const isAdjust = job.task === 'adjust_annotation';
   const trackGroups = isTrack ? groupTrackResults(job) : [];
   const terminal = !running;
   const statusLabel = agentStatusLabel(job, status);
@@ -1199,6 +1201,11 @@ function JobView({
                 : statusLabel}
         </span>
         <span className="agent-job-head-right">
+          {isAdjust && job.vertebra ? (
+            <span className="chip chip-accent agent-job-target">
+              调整 {job.vertebra}
+            </span>
+          ) : null}
           {job.repeat ? (
             <span className="chip chip-repeat">盲标 {job.repeat}</span>
           ) : null}
@@ -1233,6 +1240,14 @@ function JobView({
       {undone ? (
         <div className="agent-undone-note" role="status">
           本次运行已撤销；可通过顶部“重做”恢复，或重新运行任务。
+        </div>
+      ) : null}
+
+      {isAdjust && job.instruction ? (
+        <div className="agent-instruction" title={job.instruction}>
+          <Icon name="edit" size={11} />
+          <span className="agent-instruction-label">调整说明</span>
+          <span className="agent-instruction-text">{job.instruction}</span>
         </div>
       ) : null}
 

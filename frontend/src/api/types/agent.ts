@@ -3,7 +3,12 @@ import type { Vertebra } from './core';
 // ---------------------------------------------------------------------------
 // Built-in agent assistant
 // ---------------------------------------------------------------------------
-export type AgentTask = 'annotate_vertebra' | 'annotate_frame' | 'review' | 'track_frames';
+export type AgentTask =
+  | 'annotate_vertebra'
+  | 'annotate_frame'
+  | 'review'
+  | 'track_frames'
+  | 'adjust_annotation';
 export type AgentJobStatus = 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
 
 export interface AgentConfig {
@@ -178,6 +183,7 @@ export interface AgentJobSnapshot {
   repeat: string | null;
   task: AgentTask;
   vertebra: string | null;
+  instruction?: string | null;
   frame_count?: number;
   target_frames?: string[];
   status: AgentJobStatus;
@@ -237,6 +243,7 @@ export interface AgentJobRequest {
   frame: string;
   task: AgentTask;
   vertebra?: Vertebra;
+  instruction?: string;
   repeat?: string;
   frame_count?: number;
 }
