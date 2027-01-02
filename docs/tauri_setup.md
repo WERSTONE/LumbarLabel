@@ -35,7 +35,7 @@ cleanup.
 - `backend/Cargo.toml`, `backend/crates/lumbarlabel-core`, `backend/crates/lumbarlabel-api`, `backend/crates/lumbarlabel-mcp` — Rust workspace (core geometry/store/agent, HTTP API, stdio MCP server)
 - `src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json`, `src-tauri/src/{main,lib}.rs`
 - `src-tauri/icons/` — application icons (32/128/256/512 PNG and multi-size ICO)
-- `src-tauri/nsis/` — custom NSIS template + MIT-licensed `nsis-duilib-ui` plugin + original 960×680 dark X-ray theme for the Windows installer (`installer.nsi`, `theme/lumbarlabel-dark/` with `assets/` and `pages/`, `plugins/x86-unicode/nsis-duilib-ui.dll`, `licenses/`); regenerate theme images with `python scripts/build_installer_skin.py`
+- `src-tauri/nsis/` — custom NSIS template + MIT-licensed `nsis-duilib-ui` plugin + original 960×680 dark X-ray theme for the Windows installer (`installer.nsi`, `theme/lumbarlabel-dark/` with `assets/` and `pages/`, `plugins/x86-unicode/nsis-duilib-ui.dll`, `patches/nsis-duilib-ui-lumbarlabel.patch`, `licenses/`); regenerate theme images with `python scripts/build_installer_skin.py`
 - `run-tauri.ps1` / `run-tauri.sh` — Windows/Linux dev launch wrappers (build Rust API + MCP, then start Tauri dev)
 - `run-web.ps1` / `run-web.sh` — browser mode wrappers (build and launch the Rust API)
 - `scripts/build_rust_binaries.ps1` / `.sh` — build release `lumbarlabel-api` and `lumbarlabel-mcp` and copy them to `src-tauri/bin` for bundling
@@ -142,17 +142,27 @@ Artifacts:
 
 The Windows installer is a per-user NSIS install containing `lumbarlabel.exe`, `lumbarlabel-api.exe`,
 `lumbarlabel-mcp.exe`, and `uninstall.exe`. It uses the MIT-licensed
-`nsis-duilib-ui` plugin with a compatibility layer and the original LumbarLabel
-960×680 dark X-ray theme in `src-tauri/nsis/theme/lumbarlabel-dark/` (glowing spine
-hero, card layout, original buttons/checkboxes/progress markers and pages). Plugin/DuiLib/
-nlohmann-json/NSIS notices, build provenance and local modification notes are in
-`src-tauri/nsis/licenses/`. The finish page keeps “运行 LumbarLabel” / “创建桌面快捷方式”
-checkboxes; the uninstall page keeps “同时删除用户配置和 API Key” (default unchecked, removes
-only `%APPDATA%\LumbarLabel` without touching the selected data root). Silent install/uninstall
-is supported (`/S`, and `/DELETEAPPDATA` for silent uninstall config removal). The installer
-is unsigned. Build the Rust binaries
-first; `src-tauri/bin/` is generated and git-ignored. Build each target on its native OS; the
-release workflow produces both Windows x64 and Linux x64 assets from the same tag.
+`nsis-duilib-ui` plugin and the original LumbarLabel 960×680 dark X-ray theme in
+`src-tauri/nsis/theme/lumbarlabel-dark/` (glowing spine hero, card layout at `x 376..856`,
+dark title-bar scrim for readable title/icon, read-only install-path display, whole-row
+checkbox hit targets, progress fill synchronized with the percentage and `m1..m6` markers,
+and the welcome/installing/finish/confirm-exit/error/uninstall pages). Plugin/DuiLib/
+nlohmann-json/NSIS notices, build provenance, the local patch
+(`src-tauri/nsis/patches/nsis-duilib-ui-lumbarlabel.patch`), DLL SHA-256 and modification
+notes are in `src-tauri/nsis/` and `src-tauri/nsis/licenses/`. Interactive and silent install
+default to creating the Start Menu and desktop shortcut (`%USERPROFILE%\Desktop\LumbarLabel.lnk`);
+the finish page keeps “运行 LumbarLabel” / “创建桌面快捷方式” checkboxes, and closing the finish
+page with the shortcut unchecked removes it. The uninstall page keeps “同时删除用户配置和 API Key”
+(default unchecked); when checked it removes `%APPDATA%\LumbarLabel` plus the WebView/cache
+directories `%APPDATA%\com.lumbarlabel.desktop` and `%LOCALAPPDATA%\com.lumbarlabel.desktop`,
+without touching the selected data root or annotations. Uninstall deletes program files first
+and only removes shortcuts/registry/config on success; failures keep the registry entry and show
+a retryable error page. Silent install/uninstall is supported (`/S`) without blocking message
+boxes and returns non-zero on failure; `/DELETEAPPDATA` forces config removal and overrides the
+interactive checkbox (e.g. `uninstall.exe /S /DELETEAPPDATA`). The installer is unsigned.
+Build the Rust binaries first; `src-tauri/bin/` is generated and git-ignored. Build each target
+on its native OS; the release workflow produces both Windows x64 and Linux x64 assets from the
+same tag.
 
 ## Running
 

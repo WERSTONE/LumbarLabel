@@ -9,21 +9,20 @@
   <Font id="6" name="Microsoft YaHei UI" size="10" bold="false"/>
   <Font id="7" name="Microsoft YaHei UI" size="10" bold="true"/>
 <VerticalLayout width="960" height="680" bkimage="bg_uninstall.png">
-    <Label float="true" pos="368,186,378,196" bkimage="pulse.png" />
-    <Label float="true" pos="384,183,848,199" text="卸载程序 · 卸载确认" font="2" textcolor="0xFF9AA4B2" valign="center" />
-    <Label float="true" pos="368,207,848,241" text="卸载 LumbarLabel" font="3" textcolor="0xFFF5F7FA" valign="center" />
-    <Text float="true" pos="368,249,848,269" text="确认要卸载 LumbarLabel 吗？应用会被移除，但你的数据会保留。" font="1" textcolor="0xFF9AA4B2" valign="center" />
-    <Label float="true" pos="368,285,848,349" bkimage="keep_bg.png" />
-    <Label float="true" pos="382,297,398,313" bkimage="shield_green.png" />
-    <Text float="true" pos="408,296,834,314" text="数据目录与标注文件不会被删除" font="7" textcolor="0xFFDDF1E5" valign="center" />
-    <Text float="true" pos="408,315,834,333" text="你的数据目录与标注文件将完整保留，可随时重新安装并继续使用。" font="2" textcolor="0xFF9BB5A6" valign="center" />
-    <Text float="true" pos="368,361,848,381" text="将移除程序文件、开始菜单与桌面快捷方式，以及卸载入口。" font="2" textcolor="0xFF9AA4B2" valign="center" />
-    <Label float="true" pos="368,393,848,445" bkimage="chkrow_tall.png" />
-    <CheckBox name="chkDeleteConfig" float="true" pos="380,404,398,422" text="" selected="false" normalimage="file='checkbox.png' source='0,0,18,18' dest='0,0,18,18'" hotimage="file='checkbox.png' source='0,18,18,36' dest='0,0,18,18'" selectedimage="file='checkbox.png' source='0,36,18,54' dest='0,0,18,18'" selectedhotimage="file='checkbox.png' source='0,54,18,72' dest='0,0,18,18'" />
-    <Text float="true" pos="408,402,834,422" text="同时删除用户配置和 API Key" font="1" textcolor="0xFFF5F7FA" valign="center" />
-    <Text float="true" pos="408,423,834,441" text="仅移除本机保存的应用设置与 API Key，不影响数据目录与标注文件。" font="2" textcolor="0xFF9AA4B2" valign="center" />
-    <Button name="cancel" float="true" pos="728,469,784,503" text="取消" font="6" textcolor="0xFFD6DEE9" normalimage="btn_ghost_normal.png" hotimage="btn_ghost_hot.png" pushedimage="btn_ghost_pushed.png" disabledimage="btn_ghost_disabled.png" />
-    <Button name="primary" float="true" pos="792,469,848,503" text="卸载" font="5" textcolor="0xFFFFFFFF" normalimage="btn_danger_uninstall_normal.png" hotimage="btn_danger_uninstall_hot.png" pushedimage="btn_danger_uninstall_pushed.png" disabledimage="btn_danger_uninstall_disabled.png" />
+    <Label float="true" pos="376,186,386,196" bkimage="pulse.png" />
+    <Label float="true" pos="392,183,856,199" text="卸载程序 · 卸载确认" font="2" textcolor="0xFF9AA4B2" valign="center" />
+    <Label float="true" pos="376,207,856,241" text="卸载 LumbarLabel" font="3" textcolor="0xFFF5F7FA" valign="center" />
+    <Text float="true" pos="376,249,856,269" text="确认要卸载 LumbarLabel 吗？应用会被移除，但你的数据会保留。" font="1" textcolor="0xFF9AA4B2" valign="center" />
+    <Label float="true" pos="376,285,856,349" bkimage="keep_bg.png" />
+    <Label float="true" pos="390,297,406,313" bkimage="shield_green.png" />
+    <Text float="true" pos="416,296,842,314" text="数据目录与标注文件不会被删除" font="7" textcolor="0xFFDDF1E5" valign="center" />
+    <Text float="true" pos="416,315,842,333" text="你的数据目录与标注文件将完整保留，可随时重新安装并继续使用。" font="2" textcolor="0xFF9BB5A6" valign="center" />
+    <Text float="true" pos="376,361,856,381" text="将移除程序文件、开始菜单与桌面快捷方式，以及卸载入口。" font="2" textcolor="0xFF9AA4B2" valign="center" />
+    <Label float="true" pos="376,393,856,445" bkimage="chkrow_tall.png" />
+    <CheckBox name="chkDeleteConfig" float="true" pos="376,393,856,445" text="同时删除用户配置和 API Key" font="1" textcolor="0xFFF5F7FA" selected="false" align="left" valign="vcenter" textpadding="40,9,0,23" normalimage="file='checkbox.png' source='0,0,18,18' dest='12,11,30,29'" hotimage="file='checkbox.png' source='0,18,18,36' dest='12,11,30,29'" selectedimage="file='checkbox.png' source='0,36,18,54' dest='12,11,30,29'" selectedhotimage="file='checkbox.png' source='0,54,18,72' dest='12,11,30,29'" />
+    <Text float="true" pos="416,423,842,441" text="将同时删除应用设置、缓存与 API Key，不影响数据目录与标注文件。" font="2" textcolor="0xFF9AA4B2" valign="center" />
+    <Button name="cancel" float="true" pos="736,469,792,503" text="取消" font="6" textcolor="0xFFD6DEE9" normalimage="btn_ghost_normal.png" hotimage="btn_ghost_hot.png" pushedimage="btn_ghost_pushed.png" disabledimage="btn_ghost_disabled.png" />
+    <Button name="primary" float="true" pos="800,469,856,503" text="卸载" font="5" textcolor="0xFFFFFFFF" normalimage="btn_danger_uninstall_normal.png" hotimage="btn_danger_uninstall_hot.png" pushedimage="btn_danger_uninstall_pushed.png" disabledimage="btn_danger_uninstall_disabled.png" />
       <Label float="true" pos="20,13,44,37" bkimage="tb_icon.png" />
     <Label name="tbTitle" float="true" pos="53,0,560,50" text="LumbarLabel 卸载程序" font="0" textcolor="0xFFF5F7FA" valign="center" />
     <Button name="minbtn" float="true" pos="834,0,896,50" normalimage="tbtn_min_normal.png" hotimage="tbtn_min_hot.png" pushedimage="tbtn_min_pushed.png" />

@@ -9,12 +9,12 @@
   <Font id="6" name="Microsoft YaHei UI" size="10" bold="false"/>
   <Font id="7" name="Microsoft YaHei UI" size="10" bold="true"/>
   <VerticalLayout width="960" height="680" bkimage="bg_installing.png">
-    <Label float="true" pos="368,215,378,225" bkimage="pulse.png" />
-    <Label float="true" pos="384,212,848,228" text="安装向导 · 退出确认" font="2" textcolor="0xFF9AA4B2" valign="center" />
-    <Label float="true" pos="368,236,848,270" text="退出 LumbarLabel 安装程序？" font="3" textcolor="0xFFF5F7FA" valign="center" />
-    <Text float="true" pos="368,278,848,318" text="安装仍在进行。现在退出可能会导致安装不完整。" font="1" textcolor="0xFF9AA4B2" valign="center" />
-    <Button name="exit-stay" float="true" pos="690,446,756,480" text="继续安装" font="6" textcolor="0xFFD6DEE9" normalimage="btn_ghost_normal.png" hotimage="btn_ghost_hot.png" pushedimage="btn_ghost_pushed.png" disabledimage="btn_ghost_disabled.png" />
-    <Button name="exit-confirm" float="true" pos="764,446,848,480" text="退出安装" font="5" textcolor="0xFFFFFFFF" normalimage="btn_primary_start_normal.png" hotimage="btn_primary_start_hot.png" pushedimage="btn_primary_start_pushed.png" disabledimage="btn_primary_start_disabled.png" />
+    <Label float="true" pos="376,215,386,225" bkimage="pulse.png" />
+    <Label float="true" pos="392,212,856,228" text="LumbarLabel · 退出确认" font="2" textcolor="0xFF9AA4B2" valign="center" />
+    <Label float="true" pos="376,236,856,270" text="退出 LumbarLabel？" font="3" textcolor="0xFFF5F7FA" valign="center" />
+    <Text float="true" pos="376,278,856,318" text="当前操作仍在进行，退出可能导致安装或卸载不完整。" font="1" textcolor="0xFF9AA4B2" valign="center" />
+    <Button name="exit-stay" float="true" pos="698,446,764,480" text="继续" font="6" textcolor="0xFFD6DEE9" normalimage="btn_ghost_normal.png" hotimage="btn_ghost_hot.png" pushedimage="btn_ghost_pushed.png" disabledimage="btn_ghost_disabled.png" />
+    <Button name="exit-confirm" float="true" pos="772,446,856,480" text="退出" font="5" textcolor="0xFFFFFFFF" normalimage="btn_primary_start_normal.png" hotimage="btn_primary_start_hot.png" pushedimage="btn_primary_start_pushed.png" disabledimage="btn_primary_start_disabled.png" />
     <Label float="true" pos="20,13,44,37" bkimage="tb_icon.png" />
     <Label name="tbTitle" float="true" pos="53,0,560,50" text="LumbarLabel 安装程序" font="0" textcolor="0xFFF5F7FA" valign="center" />
     <Button name="minbtn" float="true" pos="834,0,896,50" normalimage="tbtn_min_normal.png" hotimage="tbtn_min_hot.png" pushedimage="tbtn_min_pushed.png" />

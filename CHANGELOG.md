@@ -6,10 +6,13 @@
 - 配置目录迁移到平台规范路径：Windows `%APPDATA%\LumbarLabel`，Linux `$XDG_CONFIG_HOME/lumbarlabel` 或 `~/.config/lumbarlabel`。不再读取旧版 `~/.lumbarlabel`，也不自动迁移；升级后需重新配置 AI 助手（含 API Key）和数据目录，旧目录可手动删除。
 
 ### Windows 安装器
-- Windows 安装器改用 MIT 许可的开源 `nsis-duilib-ui` 插件，并通过兼容层与自定义资源完整保留原 960×680 暗色影像风界面：蓝色发光椎体主视觉、卡片布局、原按钮/复选框/进度条/椎体节点标记样式，以及欢迎、安装中、完成、退出确认、卸载确认、卸载中、卸载完成与错误页面；当前用户安装模式，默认路径 `%LOCALAPPDATA%\Programs\LumbarLabel`。
-- 随仓库附带插件及 DuiLib/nlohmann-json/NSIS 头文件的许可证与来源声明（`src-tauri/nsis/licenses/`），并记录对插件的本地修改（资源路径、进度节点标记、复选框状态读取、窗口标题）；移除许可不明的 `nsDuiSkin`/`nsProcess`，进程检测改用标准 NSIS `nsExec`。
-- 完成页保留“运行 LumbarLabel”“创建桌面快捷方式”选项；卸载页保留“同时删除用户配置和 API Key”复选框（默认不勾选，仅移除 `%APPDATA%\LumbarLabel`，不触碰数据目录与标注文件）。
-- 主题图片资产由 `scripts/build_installer_skin.py` 从应用图标派生并重新生成；设置发布者/版权/描述元信息。
+- Windows 安装器继续使用 MIT 许可的开源 `nsis-duilib-ui` 插件，并保留原 960×680 暗色影像风界面（蓝色发光椎体主视觉、卡片布局、原按钮/复选框/进度条/椎体节点标记样式，以及欢迎、安装中、完成、退出确认、卸载确认、卸载中、卸载完成与错误页面）；当前用户安装模式，默认路径 `%LOCALAPPDATA%\Programs\LumbarLabel`。
+- 主题精修：左上角增加暗色标题栏渐变遮罩使标题/图标可读；9 个页面卡片内容整体居中到 `x 376..856`；欢迎页路径改为只读展示（无焦点框/光标，长路径中间省略）、统一中文省略号；完成页与卸载页复选框扩为整行热区且图标/文字保持原位；统一 `…` 文案并清理 locales 中无关旧键；`uninstall-finish`/错误页提供可靠默认状态文案，错误页标题修正为卸载程序；卸载确认说明明确配置删除范围与影响。
+- 插件本地修复（补丁保存于 `src-tauri/nsis/patches/nsis-duilib-ui-lumbarlabel.patch`，DLL SHA-256 记录于 `licenses/SOURCE.txt`）：修复高 DPI 下进度条填充比例与百分比不一致、同步 `m1..m6` 节点、资源从 `assets/` 加载、`GetCheckboxState` 读取复选框、窗口标题 `LumbarLabel Setup`、完整接线 `confirmExit` 页并在安装/卸载操作中禁用关闭。
+- 脚本流程修复：安装/卸载在 `SetPage` 后设置状态并可靠显示错误；卸载先删程序文件并校验主程序与两个 sidecar，失败保留注册表并进入可重试的卸载错误页；安装失败可重试；`/S` 静默模式无阻塞弹窗并使用非零错误码，静默前也检查运行中进程；语义化阶段进度到 100% 后再切换完成页；`EstimatedSize` 使用 Tauri 计算值。
+- 桌面快捷方式默认在安装时创建（含静默安装）；完成页取消勾选/关闭时删除；关闭完成页不启动应用。卸载清理配置范围为 `%APPDATA%\LumbarLabel`、`%APPDATA%\com.lumbarlabel.desktop` 与 `%LOCALAPPDATA%\com.lumbarlabel.desktop`，不触碰数据目录与标注文件；`/DELETEAPPDATA` 在交互与静默卸载中均强制删除配置。
+- 随仓库附带插件及 DuiLib/nlohmann-json/NSIS 头文件的许可证与来源声明（`src-tauri/nsis/licenses/`）；移除许可不明的 `nsDuiSkin`/`nsProcess`，进程检测改用标准 NSIS `nsExec`。
+- 主题图片资产由 `scripts/build_installer_skin.py` 从应用图标派生并重新生成（49 个资产，移除未使用的 `icon.png` 输出）；重新构建 `lumbarlabel-api.exe`/`lumbarlabel-mcp.exe` sidecar 以包含 `%APPDATA%\LumbarLabel` 配置目录逻辑。
 
 ## [0.2.1] - 2027-01-01
 

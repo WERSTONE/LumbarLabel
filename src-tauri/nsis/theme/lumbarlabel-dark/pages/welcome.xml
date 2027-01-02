@@ -9,17 +9,17 @@
   <Font id="6" name="Microsoft YaHei UI" size="10" bold="false"/>
   <Font id="7" name="Microsoft YaHei UI" size="10" bold="true"/>
 <VerticalLayout width="960" height="680" bkimage="bg_config.png">
-    <Label float="true" pos="368,215,378,225" bkimage="pulse.png" />
-    <Label float="true" pos="384,212,848,228" text="安装向导 · 1/3" font="2" textcolor="0xFF9AA4B2" valign="center" />
-    <Label float="true" pos="368,236,848,270" text="安装 LumbarLabel" font="3" textcolor="0xFFF5F7FA" valign="center" />
-    <Text float="true" pos="368,278,848,298" text="选择安装位置，然后将应用安装到这台电脑。" font="1" textcolor="0xFF9AA4B2" valign="center" />
-    <Label float="true" pos="368,322,848,342" text="安装位置" font="1" textcolor="0xFFD6DCE5" valign="center" />
-    <RichEdit name="install-directory" readonly="true" text="{{runtime.installDirectory}}" float="true" pos="368,350,752,384" font="1" textcolor="0xFFF5F7FA" bkcolor="0xFF0F131C" bordercolor="0x14FFFFFF" focusbordercolor="0xFF2F80FF" bordersize="1" borderround="10,10" textpadding="14,8,14,0" autohscroll="true" wantreturn="false" wantctrlreturn="false" multiline="false" />
-    <Button name="browse" float="true" pos="760,350,848,384" text="浏览..." font="1" textcolor="0xFFF5F7FA" normalimage="btn_browse_normal.png" hotimage="btn_browse_hot.png" pushedimage="btn_browse_pushed.png" disabledimage="btn_browse_disabled.png" />
-    <Label float="true" pos="368,404,384,420" bkimage="shield_blue.png" />
-    <Text float="true" pos="392,402,848,422" text="不会改动数据目录与标注文件" font="1" textcolor="0xFF8FA0B4" valign="center" />
-    <Button name="cancel" float="true" pos="700,446,756,480" text="取消" font="6" textcolor="0xFFD6DEE9" normalimage="btn_ghost_normal.png" hotimage="btn_ghost_hot.png" pushedimage="btn_ghost_pushed.png" disabledimage="btn_ghost_disabled.png" />
-    <Button name="primary" float="true" pos="764,446,848,480" text="开始安装" font="5" textcolor="0xFFFFFFFF" normalimage="btn_primary_start_normal.png" hotimage="btn_primary_start_hot.png" pushedimage="btn_primary_start_pushed.png" disabledimage="btn_primary_start_disabled.png" />
+    <Label float="true" pos="376,215,386,225" bkimage="pulse.png" />
+    <Label float="true" pos="392,212,856,228" text="安装向导 · 1/3" font="2" textcolor="0xFF9AA4B2" valign="center" />
+    <Label float="true" pos="376,236,856,270" text="安装 LumbarLabel" font="3" textcolor="0xFFF5F7FA" valign="center" />
+    <Text float="true" pos="376,278,856,298" text="选择安装位置，然后将应用安装到这台电脑。" font="1" textcolor="0xFF9AA4B2" valign="center" />
+    <Label float="true" pos="376,322,856,342" text="安装位置" font="1" textcolor="0xFFD6DCE5" valign="center" />
+    <Label name="install-directory" float="true" pos="376,350,760,384" text="{{runtime.installDirectory}}" font="1" textcolor="0xFFF5F7FA" bkcolor="0xFF0F131C" bordercolor="0x14FFFFFF" bordersize="1" borderround="10,10" textpadding="14,0,14,0" align="left" valign="vcenter" endellipsis="true" />
+    <Button name="browse" float="true" pos="768,350,856,384" text="浏览…" font="1" textcolor="0xFFF5F7FA" normalimage="btn_browse_normal.png" hotimage="btn_browse_hot.png" pushedimage="btn_browse_pushed.png" disabledimage="btn_browse_disabled.png" />
+    <Label float="true" pos="376,404,392,420" bkimage="shield_blue.png" />
+    <Text float="true" pos="400,402,856,422" text="不会改动数据目录与标注文件" font="1" textcolor="0xFF8FA0B4" valign="center" />
+    <Button name="cancel" float="true" pos="708,446,764,480" text="取消" font="6" textcolor="0xFFD6DEE9" normalimage="btn_ghost_normal.png" hotimage="btn_ghost_hot.png" pushedimage="btn_ghost_pushed.png" disabledimage="btn_ghost_disabled.png" />
+    <Button name="primary" float="true" pos="772,446,856,480" text="开始安装" font="5" textcolor="0xFFFFFFFF" normalimage="btn_primary_start_normal.png" hotimage="btn_primary_start_hot.png" pushedimage="btn_primary_start_pushed.png" disabledimage="btn_primary_start_disabled.png" />
       <Label float="true" pos="20,13,44,37" bkimage="tb_icon.png" />
     <Label name="tbTitle" float="true" pos="53,0,560,50" text="LumbarLabel 安装程序" font="0" textcolor="0xFFF5F7FA" valign="center" />
     <Button name="minbtn" float="true" pos="834,0,896,50" normalimage="tbtn_min_normal.png" hotimage="tbtn_min_hot.png" pushedimage="tbtn_min_pushed.png" />

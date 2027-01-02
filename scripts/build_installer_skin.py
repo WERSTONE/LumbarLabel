@@ -9,11 +9,10 @@ Requires Python 3 with Pillow, numpy and scipy. Run from the repository root:
 """
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage as ndi
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -179,9 +178,15 @@ def make_background(hero: Image.Image, card_top: int, card_height: int) -> Image
     hero = hero.resize((380, 665), Image.LANCZOS)
     bg.alpha_composite(hero, (-50, 8))
     arr = np.array(bg).astype(np.float32)
-    for y in range(50):
-        a = 0.78 * (1.0 - y / 50.0) ** 1.25
-        arr[y, :, :3] *= (1.0 - a)
+    # Dark scrim over the top-left title bar so the window title and icon stay
+    # readable even where the glowing spine passes underneath. Covers roughly
+    # y 0..58 and fades out horizontally by x 380, leaving the spine body intact.
+    tx = np.clip((380.0 - xx) / 240.0, 0.0, 1.0)
+    ty = np.clip((60.0 - yy) / 26.0, 0.0, 1.0)
+    tx = tx * tx * (3.0 - 2.0 * tx)
+    ty = ty * ty * (3.0 - 2.0 * ty)
+    scrim = np.clip(tx * ty * 0.92, 0.0, 0.92)
+    arr[..., :3] = arr[..., :3] * (1.0 - scrim[..., None]) + np.array(BG, np.float32) * scrim[..., None]
     bg = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
 
     # Card shadow + card surface.
@@ -356,7 +361,6 @@ def main() -> None:
     for name, (top, height) in CARDS.items():
         save(make_background(hero, top, height), f"bg_{name}.png")
     icon_im.resize((24, 24), Image.LANCZOS).save(OUT / "tb_icon.png", optimize=True)
-    icon_im.resize((28, 28), Image.LANCZOS).save(OUT / "icon.png", optimize=True)
     save(shield_icon(16, (120, 168, 235, 235)), "shield_blue.png")
     save(shield_icon(16, SUCCESS + (235,)), "shield_green.png")
     make_buttons()

@@ -3,6 +3,9 @@ Source: https://github.com/huhuanming/nsis-duilib-ui
 Commit: a35a32a6c4ec1737296b9e52eca77064492ffd00
 Built from source with scripts/build.ps1 -Configuration Release -SkipTests (MSVC 14.44, Win32/x86).
 License: MIT (see nsis-duilib-ui-LICENSE.txt); bundled DuiLib, nlohmann/json and NSIS plugin headers notices in this directory.
+Local patch: ../patches/nsis-duilib-ui-lumbarlabel.patch (against the upstream commit above).
+Bundled DLL: ../plugins/x86-unicode/nsis-duilib-ui.dll
+Bundled DLL SHA-256: 16b9841a6a112cb01b8bc487828bd64deac3bf95d943a78dc56ec79a5822efd7
 
 Bundled notices in this directory:
 - nsis-duilib-ui-LICENSE.txt: plugin license (MIT)
@@ -12,7 +15,12 @@ Bundled notices in this directory:
 
 Local modifications to nsis-duilib-ui (relative to upstream commit a35a32a6c4ec1737296b9e52eca77064492ffd00):
 - Resolve DuiLib image resources from the theme "assets" folder (falling back to theme root).
-- Update legacy progress marker controls m1..m6 when progress changes.
-- Capture selected state of chkRun/chkShortcut/chkDeleteConfig on primary click and expose GetCheckboxState.
+- Update legacy progress marker controls m1..m6 (marker_on/marker_off) when progress changes.
+- Capture selected state of chkRun/chkShortcut/chkDeleteConfig (on selectchanged and at page attach) and expose GetCheckboxState.
 - Set installer window title to "LumbarLabel Setup".
+- Wire shared confirmExit page (exit-stay restores, exit-confirm cancels); block close/cancel on
+  installing/uninstalling operation pages; update tbTitle for uninstall/confirm pages.
+- Reset per-page progress/markers when switching pages.
+- Fix DuiLib CProgressUI fill-image DPI scaling so the fill width matches the displayed percent.
+- ThemePreview helper accepts --status and --install-dir and applies --progress after creation.
 These modifications remain under the MIT license; see nsis-duilib-ui-LICENSE.txt.

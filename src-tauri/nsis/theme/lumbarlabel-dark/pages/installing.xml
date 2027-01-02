@@ -9,29 +9,29 @@
   <Font id="6" name="Microsoft YaHei UI" size="10" bold="false"/>
   <Font id="7" name="Microsoft YaHei UI" size="10" bold="true"/>
 <VerticalLayout width="960" height="680" bkimage="bg_installing.png">
-    <Label float="true" pos="368,180,378,190" bkimage="pulse.png" />
-    <Label float="true" pos="384,177,848,193" text="安装向导 · 2/3" font="2" textcolor="0xFF9AA4B2" valign="center" />
-    <Label float="true" pos="368,201,848,235" text="正在安装 LumbarLabel" font="3" textcolor="0xFFF5F7FA" valign="center" />
-    <Text float="true" pos="368,243,848,263" text="正在复制应用程序文件，请保持窗口打开。" font="1" textcolor="0xFF9AA4B2" valign="center" />
-    <Label name="status" float="true" pos="368,287,692,327" text="正在准备安装..." font="1" textcolor="0xFFC8D3E1" valign="bottom" />
-    <Label name="progress-value" float="true" pos="712,283,848,327" text="0%" font="4" textcolor="0xFFF5F7FA" align="right" valign="bottom" />
-    <Label name="m1" float="true" pos="368,339,386,357" bkimage="marker_off.png" />
-    <Label name="m2" float="true" pos="392,339,410,357" bkimage="marker_off.png" />
-    <Label name="m3" float="true" pos="416,339,434,357" bkimage="marker_off.png" />
-    <Label name="m4" float="true" pos="440,339,458,357" bkimage="marker_off.png" />
-    <Label name="m5" float="true" pos="464,339,482,357" bkimage="marker_off.png" />
-    <Label name="m6" float="true" pos="488,339,506,357" bkimage="marker_off.png" />
-    <Slider name="progress" float="true" pos="368,365,848,371" mouse="false" thumbsize="0,0" foreimage="progress_fill.png" bkimage="progress_bg.png" />
-    <Label float="true" pos="368,387,384,403" bkimage="step_done.png" />
-    <Text float="true" pos="392,385,848,405" text="准备安装" font="2" textcolor="0xFFB6C0CE" valign="center" />
-    <Label float="true" pos="368,411,384,427" bkimage="step_active.png" />
-    <Text float="true" pos="392,409,848,429" text="复制应用程序文件" font="2" textcolor="0xFFF5F7FA" valign="center" />
-    <Label float="true" pos="368,435,384,451" bkimage="step_pending.png" />
-    <Text float="true" pos="392,433,848,453" text="创建快捷方式与卸载程序" font="2" textcolor="0xFF7F8B9C" valign="center" />
-    <Button name="cancel" float="true" pos="792,475,848,509" text="取消" font="6" textcolor="0xFF687382" enabled="false" normalimage="btn_ghost_disabled.png" hotimage="btn_ghost_disabled.png" pushedimage="btn_ghost_disabled.png" disabledimage="btn_ghost_disabled.png" />
+    <Label float="true" pos="376,180,386,190" bkimage="pulse.png" />
+    <Label float="true" pos="392,177,856,193" text="安装向导 · 2/3" font="2" textcolor="0xFF9AA4B2" valign="center" />
+    <Label float="true" pos="376,201,856,235" text="正在安装 LumbarLabel" font="3" textcolor="0xFFF5F7FA" valign="center" />
+    <Text float="true" pos="376,243,856,263" text="正在复制应用程序文件，请保持窗口打开。" font="1" textcolor="0xFF9AA4B2" valign="center" />
+    <Label name="status" float="true" pos="376,287,700,327" text="正在复制应用程序文件…" font="1" textcolor="0xFFC8D3E1" valign="bottom" />
+    <Label name="progress-value" float="true" pos="720,283,856,327" text="0%" font="4" textcolor="0xFFF5F7FA" align="right" valign="bottom" />
+    <Label name="m1" float="true" pos="376,339,394,357" bkimage="marker_off.png" />
+    <Label name="m2" float="true" pos="400,339,418,357" bkimage="marker_off.png" />
+    <Label name="m3" float="true" pos="424,339,442,357" bkimage="marker_off.png" />
+    <Label name="m4" float="true" pos="448,339,466,357" bkimage="marker_off.png" />
+    <Label name="m5" float="true" pos="472,339,490,357" bkimage="marker_off.png" />
+    <Label name="m6" float="true" pos="496,339,514,357" bkimage="marker_off.png" />
+    <Slider name="progress" float="true" pos="376,365,856,371" mouse="false" thumbsize="0,0" foreimage="progress_fill.png" bkimage="progress_bg.png" />
+    <Label float="true" pos="376,387,392,403" bkimage="step_done.png" />
+    <Text float="true" pos="400,385,856,405" text="准备安装" font="2" textcolor="0xFFB6C0CE" valign="center" />
+    <Label float="true" pos="376,411,392,427" bkimage="step_active.png" />
+    <Text float="true" pos="400,409,856,429" text="复制应用程序文件" font="2" textcolor="0xFFF5F7FA" valign="center" />
+    <Label float="true" pos="376,435,392,451" bkimage="step_pending.png" />
+    <Text float="true" pos="400,433,856,453" text="创建快捷方式与卸载程序" font="2" textcolor="0xFF93A0B2" valign="center" />
+    <Button name="cancel" float="true" pos="800,475,856,509" text="取消" font="6" textcolor="0xFF687382" enabled="false" normalimage="btn_ghost_disabled.png" hotimage="btn_ghost_disabled.png" pushedimage="btn_ghost_disabled.png" disabledimage="btn_ghost_disabled.png" />
       <Label float="true" pos="20,13,44,37" bkimage="tb_icon.png" />
     <Label name="tbTitle" float="true" pos="53,0,560,50" text="LumbarLabel 安装程序" font="0" textcolor="0xFFF5F7FA" valign="center" />
     <Button name="minbtn" float="true" pos="834,0,896,50" normalimage="tbtn_min_normal.png" hotimage="tbtn_min_hot.png" pushedimage="tbtn_min_pushed.png" />
-    <Button name="closebtn" float="true" pos="896,0,960,50" normalimage="tbtn_close_normal.png" hotimage="tbtn_close_hot.png" pushedimage="tbtn_close_pushed.png" />
+    <Button name="closebtn" float="true" pos="896,0,960,50" enabled="false" normalimage="tbtn_close_normal.png" hotimage="tbtn_close_hot.png" pushedimage="tbtn_close_pushed.png" />
 </VerticalLayout>
 </Window>

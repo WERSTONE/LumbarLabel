@@ -1,0 +1,386 @@
+diff --git a/include/nsis_dui/window.hpp b/include/nsis_dui/window.hpp
+index 7e1412b..659d8f6 100644
+--- a/include/nsis_dui/window.hpp
++++ b/include/nsis_dui/window.hpp
+@@ -50,6 +50,8 @@ class InstallerWindow final {
+   void SetStatus(const std::string& status) noexcept;
+   void SetVersion(const std::string& version) noexcept;
+   void SetInstallDirectory(const std::string& install_directory) noexcept;
++  [[nodiscard]] bool GetCheckboxState(const std::string& name,
++                                      bool& selected) noexcept;
+   void SetPerUserInstallDirectory(const std::string& install_directory) noexcept;
+   void SetPerMachineInstallDirectory(const std::string& install_directory) noexcept;
+   void ResetEvent() noexcept;
+diff --git a/plugin/nsis-duilib-ui.def b/plugin/nsis-duilib-ui.def
+index 9eec73a..5f2cf35 100644
+--- a/plugin/nsis-duilib-ui.def
++++ b/plugin/nsis-duilib-ui.def
+@@ -1,6 +1,7 @@
+ LIBRARY "nsis-duilib-ui"
+ EXPORTS
+   ConcealHost
++  GetCheckboxState
+   GetVersion=NsisDuiGetVersion
+   Hide
+   Init
+diff --git a/plugin/nsis_plugin.cpp b/plugin/nsis_plugin.cpp
+index a9d069a..c6500ae 100644
+--- a/plugin/nsis_plugin.cpp
++++ b/plugin/nsis_plugin.cpp
+@@ -381,10 +381,26 @@ NSIS_ENTRY(SetPage) {
+     stack.Error(g_window->error());
+     return;
+   }
++  (void)g_progress.ResetForNative(0);
++  g_last_progress = -1;
+   g_window->PumpMessages();
+   stack.Ok();
+ }
+ 
++NSIS_ENTRY(GetCheckboxState) {
++  Stack stack(string_size, stack_top);
++  std::wstring name;
++  if (!stack.Pop(name)) {
++    stack.Push(L"0");
++    return;
++  }
++  bool selected = false;
++  if (g_window) {
++    (void)g_window->GetCheckboxState(WideToUtf8(name), selected);
++  }
++  stack.Push(selected ? L"1" : L"0");
++}
++
+ NSIS_ENTRY(SetProgress) {
+   Stack stack(string_size, stack_top);
+   std::wstring progress;
+diff --git a/preview/main.cpp b/preview/main.cpp
+index 8b9c2c6..b749f00 100644
+--- a/preview/main.cpp
++++ b/preview/main.cpp
+@@ -20,6 +20,10 @@ struct Options {
+   std::string page = "installing";
+   std::string version = "6.5.2";
+   int progress = 42;
++  std::string status;
++  bool has_status = false;
++  std::string install_directory;
++  bool has_install_directory = false;
+   std::filesystem::path screenshot;
+   std::filesystem::path event_result;
+ };
+@@ -88,6 +92,12 @@ struct Options {
+       if (end != value.c_str() && *end == L'\0') {
+         options.progress = static_cast<int>(std::clamp(parsed, 0L, 100L));
+       }
++    } else if (name == L"--status") {
++      options.status = WideToUtf8(value);
++      options.has_status = true;
++    } else if (name == L"--install-dir") {
++      options.install_directory = WideToUtf8(value);
++      options.has_install_directory = true;
+     } else if (name == L"--screenshot") {
+       options.screenshot = value;
+     } else if (name == L"--event-result") {
+@@ -170,19 +180,26 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+   nsis_dui::ViewState state;
+   state.version = options.version;
+   state.progress = options.progress;
+-  state.install_directory = "C:\\Users\\You\\AppData\\Local\\Programs\\OneKey";
++  state.install_directory =
++      options.has_install_directory
++          ? options.install_directory
++          : "C:\\Users\\You\\AppData\\Local\\Programs\\LumbarLabel";
+   state.per_user_install_directory = state.install_directory;
+-  state.per_machine_install_directory = "C:\\Program Files\\OneKey";
++  state.per_machine_install_directory = "C:\\Program Files\\LumbarLabel";
+   const auto status = loaded.package->strings.find("install.status");
+   if (status != loaded.package->strings.end()) {
+     state.status = status->second;
+   }
++  if (options.has_status) {
++    state.status = options.status;
++  }
+ 
+   nsis_dui::InstallerWindow window;
+   if (!window.Create(nullptr, *loaded.package, options.page, state)) {
+     ShowError(window.error());
+     return 2;
+   }
++  window.SetProgress(options.progress);
+   window.Show(true);
+ 
+   if (!options.screenshot.empty()) {
+diff --git a/src/window.cpp b/src/window.cpp
+index 93c2ca2..18cd023 100644
+--- a/src/window.cpp
++++ b/src/window.cpp
+@@ -3,8 +3,10 @@
+ #include <algorithm>
+ #include <array>
+ #include <cmath>
++#include <filesystem>
+ #include <iterator>
+ #include <string_view>
++#include <unordered_map>
+ #include <utility>
+ 
+ #include <shellapi.h>
+@@ -801,9 +803,14 @@ class InstallerWindow::Impl final : public DuiLib::WindowImplBase {
+   [[nodiscard]] bool OpenHost(HWND owner) noexcept {
+     try {
+       DuiLib::CPaintManagerUI::SetInstance(CurrentModule());
++      const std::filesystem::path assets = package_.root / "assets";
++      const std::filesystem::path resource_root =
++          std::filesystem::is_directory(assets) ? assets : package_.root;
++      const std::wstring resource_path = Utf8ToWide(resource_root.u8string());
++      DuiLib::CPaintManagerUI::SetResourcePath(resource_path.c_str());
+       const ThreadDpiScope dpi_scope;
+       const HWND created = Create(
+-          owner, L"OneKey Setup",
++          owner, L"LumbarLabel Setup",
+           WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+           WS_EX_APPWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+           package_.window.width, package_.window.height);
+@@ -854,9 +861,25 @@ class InstallerWindow::Impl final : public DuiLib::WindowImplBase {
+     page_name_ = page_name;
+     suspended_page_name_.clear();
+     event_ = WindowEvent::none;
++    state_.progress = 0;
+     return AttachPage();
+   }
+ 
++  void UpdateProgressMarkers() noexcept {
++    const int lit = state_.progress <= 0
++                        ? 0
++                        : (std::min)(6, (state_.progress * 6 + 99) / 100);
++    for (int index = 1; index <= 6; ++index) {
++      wchar_t name[8] = {};
++      swprintf_s(name, L"m%d", index);
++      if (DuiLib::CControlUI* marker = m_pm.FindControl(name);
++          marker != nullptr) {
++        marker->SetBkImage(index <= lit ? L"marker_on.png"
++                                        : L"marker_off.png");
++      }
++    }
++  }
++
+   void SetProgressValue(int progress) noexcept {
+     state_.progress = (std::max)(state_.progress, std::clamp(progress, 0, 100));
+     if (DuiLib::CControlUI* control = m_pm.FindControl(L"progress");
+@@ -870,6 +893,7 @@ class InstallerWindow::Impl final : public DuiLib::WindowImplBase {
+       }
+     }
+     SetControlText(L"progress-value", std::to_string(state_.progress) + "%");
++    UpdateProgressMarkers();
+   }
+ 
+   void ResetProgressValue(int progress) noexcept {
+@@ -885,6 +909,28 @@ class InstallerWindow::Impl final : public DuiLib::WindowImplBase {
+       }
+     }
+     SetControlText(L"progress-value", std::to_string(state_.progress) + "%");
++    UpdateProgressMarkers();
++  }
++
++  [[nodiscard]] bool GetCheckboxStateValue(const std::string& name,
++                                           bool& selected) noexcept {
++    const std::wstring wide = Utf8ToWide(name);
++    if (!wide.empty()) {
++      if (auto* option = dynamic_cast<DuiLib::COptionUI*>(
++              m_pm.FindControl(wide.c_str()));
++          option != nullptr) {
++        selected = option->IsSelected();
++        checkbox_states_[wide] = selected;
++        return true;
++      }
++    }
++    const auto cached = checkbox_states_.find(wide);
++    if (cached != checkbox_states_.end()) {
++      selected = cached->second;
++      return true;
++    }
++    selected = false;
++    return false;
+   }
+ 
+   void SetStatusText(const std::string& status) noexcept {
+@@ -1046,8 +1092,7 @@ class InstallerWindow::Impl final : public DuiLib::WindowImplBase {
+                   WPARAM,
+                   LPARAM,
+                   BOOL& handled) override {
+-    if (ShouldConfirmExit()) {
+-      QueuePageTransition(kShowExitConfirmation);
++    if (IsOperationPage()) {
+       handled = TRUE;
+       return 0;
+     }
+@@ -1056,13 +1101,14 @@ class InstallerWindow::Impl final : public DuiLib::WindowImplBase {
+       handled = TRUE;
+       return 0;
+     }
+-    if (event_ == WindowEvent::none) {
+-      event_ = WindowEvent::closed;
+-    }
+-    if (IsOperationPage()) {
++    if (ShouldConfirmExit()) {
++      QueuePageTransition(kShowExitConfirmation);
+       handled = TRUE;
+       return 0;
+     }
++    if (event_ == WindowEvent::none) {
++      event_ = WindowEvent::closed;
++    }
+     handled = FALSE;
+     return 0;
+   }
+@@ -1137,36 +1183,54 @@ class InstallerWindow::Impl final : public DuiLib::WindowImplBase {
+       }
+       return;
+     }
++    const DuiLib::CDuiString name = message.pSender->GetName();
++    if (message.sType == DUI_MSGTYPE_SELECTCHANGED) {
++      if (auto* option = dynamic_cast<DuiLib::COptionUI*>(message.pSender);
++          option != nullptr) {
++        checkbox_states_[name.GetData()] = option->IsSelected();
++      }
++      return;
++    }
+     if (message.sType != DUI_MSGTYPE_CLICK) {
+       return;
+     }
+-    const DuiLib::CDuiString name = message.pSender->GetName();
+     if (name == L"closebtn") {
+-      if (ShouldConfirmExit()) {
+-        QueuePageTransition(kShowExitConfirmation);
+-      } else if (IsExitConfirmationPage()) {
++      if (IsOperationPage()) {
++        return;
++      }
++      if (IsExitConfirmationPage()) {
+         QueuePageTransition(kRestoreSuspendedPage);
+-      } else {
+-        event_ = WindowEvent::closed;
++        return;
+       }
+-      if (!IsOperationPage() && !IsExitConfirmationPage()) {
+-        Close();
++      if (ShouldConfirmExit()) {
++        QueuePageTransition(kShowExitConfirmation);
++        return;
+       }
++      event_ = WindowEvent::closed;
++      Close();
+     } else if (name == L"minbtn") {
+       SendMessage(WM_SYSCOMMAND, SC_MINIMIZE);
+     } else if (name == L"cancel") {
++      if (IsOperationPage()) {
++        return;
++      }
++      if (IsExitConfirmationPage()) {
++        QueuePageTransition(kRestoreSuspendedPage);
++        return;
++      }
+       if (ShouldConfirmExit()) {
+         QueuePageTransition(kShowExitConfirmation);
+-      } else {
+-        event_ = WindowEvent::cancel;
+-      }
+-      if (!IsOperationPage() && !IsExitConfirmationPage()) {
+-        Close(IDCANCEL);
++        return;
+       }
++      event_ = WindowEvent::cancel;
++      Close(IDCANCEL);
+     } else if (name == L"exit-stay") {
+       QueuePageTransition(kRestoreSuspendedPage);
+     } else if (name == L"exit-confirm") {
+-      event_ = WindowEvent::cancel;
++      if (IsExitConfirmationPage()) {
++        event_ = WindowEvent::cancel;
++        Close(IDCANCEL);
++      }
+     } else if (name == L"primary") {
+       if (page_name_ == "welcome") {
+         event_ = selected_scope_ == InstallScope::all
+@@ -1229,7 +1293,7 @@ class InstallerWindow::Impl final : public DuiLib::WindowImplBase {
+   }
+ 
+   [[nodiscard]] bool ShouldConfirmExit() const noexcept {
+-    return page_name_ == "installing";
++    return page_name_ == "welcome" || page_name_ == "uninstallWelcome";
+   }
+ 
+   [[nodiscard]] bool IsExitConfirmationPage() const noexcept {
+@@ -1297,10 +1361,30 @@ class InstallerWindow::Impl final : public DuiLib::WindowImplBase {
+     }
+     UpdateFeatureActionVisibility();
+     UpdateWelcomeControls();
++    UpdateTitlebar();
++    checkbox_states_.clear();
++    for (const wchar_t* name :
++         {L"chkRun", L"chkShortcut", L"chkDeleteConfig"}) {
++      if (auto* option =
++              dynamic_cast<DuiLib::COptionUI*>(m_pm.FindControl(name));
++          option != nullptr) {
++        checkbox_states_[name] = option->IsSelected();
++      }
++    }
++    UpdateProgressMarkers();
+     error_.clear();
+     return true;
+   }
+ 
++  void UpdateTitlebar() noexcept {
++    bool uninstall = page_name_.rfind("uninstall", 0) == 0;
++    if (page_name_ == "confirmExit" && !suspended_page_name_.empty()) {
++      uninstall = suspended_page_name_.rfind("uninstall", 0) == 0;
++    }
++    SetControlText(L"tbTitle", uninstall ? "LumbarLabel 卸载程序"
++                                         : "LumbarLabel 安装程序");
++  }
++
+   void SelectInstallScope(InstallScope scope) noexcept {
+     selected_scope_ = scope;
+     const std::string& directory =
+@@ -1399,6 +1483,7 @@ class InstallerWindow::Impl final : public DuiLib::WindowImplBase {
+   std::wstring rendered_xml_;
+   std::string error_;
+   WindowEvent event_ = WindowEvent::none;
++  std::unordered_map<std::wstring, bool> checkbox_states_;
+   InstallScope selected_scope_ = InstallScope::current;
+   bool advanced_options_visible_ = false;
+   bool advanced_options_ever_opened_ = false;
+@@ -1528,6 +1613,11 @@ void InstallerWindow::SetInstallDirectory(
+   }
+ }
+ 
++bool InstallerWindow::GetCheckboxState(const std::string& name,
++                                       bool& selected) noexcept {
++  return impl_ && impl_->GetCheckboxStateValue(name, selected);
++}
++
+ void InstallerWindow::SetPerUserInstallDirectory(
+     const std::string& install_directory) noexcept {
+   if (impl_) {
+diff --git a/third_party/duilib/Control/UIProgress.cpp b/third_party/duilib/Control/UIProgress.cpp
+index bb8d875..be400b0 100644
+--- a/third_party/duilib/Control/UIProgress.cpp
++++ b/third_party/duilib/Control/UIProgress.cpp
+@@ -134,12 +134,10 @@ namespace DuiLib
+ 
+ 		if( !m_sForeImage.IsEmpty() ) {
+ 			m_sForeImageModify.Empty();
+-			int sw = MulDiv(rc.right - rc.left, 100, GetManager()->GetDPIObj()->GetScale());
+-			int sh = MulDiv(rc.bottom - rc.top, 100, GetManager()->GetDPIObj()->GetScale());
+-			rc.left = MulDiv(rc.left, 100, GetManager()->GetDPIObj()->GetScale());
+-			rc.top = MulDiv(rc.top, 100, GetManager()->GetDPIObj()->GetScale());
+-			rc.right = rc.left + sw;
+-			rc.bottom = rc.top + sh;
++			// The control rectangle is already laid out in physical pixels; keep
++			// the fill rectangle proportional to the full control width without
++			// applying DPI scaling a second time (which made the fill look
++			// smaller than the displayed percentage on high-DPI monitors).
+ 			if (m_bStretchForeImage) {
+ 				m_sForeImageModify.SmallFormat(_T("dest='%d,%d,%d,%d'"), rc.left, rc.top, rc.right, rc.bottom);
+ 			}
