@@ -35,7 +35,7 @@ cleanup.
 - `backend/Cargo.toml`, `backend/crates/lumbarlabel-core`, `backend/crates/lumbarlabel-api`, `backend/crates/lumbarlabel-mcp` — Rust workspace (core geometry/store/agent, HTTP API, stdio MCP server)
 - `src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json`, `src-tauri/src/{main,lib}.rs`
 - `src-tauri/icons/` — application icons (32/128/256/512 PNG and multi-size ICO)
-- `src-tauri/nsis/` — custom NSIS template + MIT-licensed `nsis-duilib-ui` plugin + dark theme for the Windows installer (`installer.nsi`, `theme/lumbarlabel-dark/`, `plugins/x86-unicode/nsis-duilib-ui.dll`, `licenses/`)
+- `src-tauri/nsis/` — custom NSIS template + MIT-licensed `nsis-duilib-ui` plugin + original 960×680 dark X-ray theme for the Windows installer (`installer.nsi`, `theme/lumbarlabel-dark/` with `assets/` and `pages/`, `plugins/x86-unicode/nsis-duilib-ui.dll`, `licenses/`); regenerate theme images with `python scripts/build_installer_skin.py`
 - `run-tauri.ps1` / `run-tauri.sh` — Windows/Linux dev launch wrappers (build Rust API + MCP, then start Tauri dev)
 - `run-web.ps1` / `run-web.sh` — browser mode wrappers (build and launch the Rust API)
 - `scripts/build_rust_binaries.ps1` / `.sh` — build release `lumbarlabel-api` and `lumbarlabel-mcp` and copy them to `src-tauri/bin` for bundling
@@ -142,12 +142,13 @@ Artifacts:
 
 The Windows installer is a per-user NSIS install containing `lumbarlabel.exe`, `lumbarlabel-api.exe`,
 `lumbarlabel-mcp.exe`, and `uninstall.exe`. It uses the MIT-licensed
-`nsis-duilib-ui` plugin with the dark theme in `src-tauri/nsis/theme/lumbarlabel-dark/`
-(900×560 window, dark backdrop, blue primary action, animated progress). Plugin/DuiLib/
-nlohmann-json/NSIS notices and build provenance are in `src-tauri/nsis/licenses/`.
-After uninstall confirmation, a Yes/No prompt asks whether to also remove the user
-configuration and saved API key (default: keep); accepting removes
-`%APPDATA%\LumbarLabel` without touching the selected data root. Silent install/uninstall
+`nsis-duilib-ui` plugin with a compatibility layer and the original LumbarLabel
+960×680 dark X-ray theme in `src-tauri/nsis/theme/lumbarlabel-dark/` (glowing spine
+hero, card layout, original buttons/checkboxes/progress markers and pages). Plugin/DuiLib/
+nlohmann-json/NSIS notices, build provenance and local modification notes are in
+`src-tauri/nsis/licenses/`. The finish page keeps “运行 LumbarLabel” / “创建桌面快捷方式”
+checkboxes; the uninstall page keeps “同时删除用户配置和 API Key” (default unchecked, removes
+only `%APPDATA%\LumbarLabel` without touching the selected data root). Silent install/uninstall
 is supported (`/S`, and `/DELETEAPPDATA` for silent uninstall config removal). The installer
 is unsigned. Build the Rust binaries
 first; `src-tauri/bin/` is generated and git-ignored. Build each target on its native OS; the

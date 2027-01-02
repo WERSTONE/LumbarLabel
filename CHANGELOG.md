@@ -6,10 +6,10 @@
 - 配置目录迁移到平台规范路径：Windows `%APPDATA%\LumbarLabel`，Linux `$XDG_CONFIG_HOME/lumbarlabel` 或 `~/.config/lumbarlabel`。不再读取旧版 `~/.lumbarlabel`，也不自动迁移；升级后需重新配置 AI 助手（含 API Key）和数据目录，旧目录可手动删除。
 
 ### Windows 安装器
-- Windows 安装器改用 MIT 许可的开源 `nsis-duilib-ui` 插件与深色 `lumbarlabel-dark` 主题（900×560、暗色渐变背景、蓝色主操作、进度动画与自定义标题栏），覆盖欢迎/安装路径选择、安装中、完成、卸载确认、卸载中与卸载完成页面；使用当前用户安装模式，默认安装路径为 `%LOCALAPPDATA%\Programs\LumbarLabel`。
-- 随仓库附带插件及 DuiLib/nlohmann-json/NSIS 头文件的许可证与来源声明（`src-tauri/nsis/licenses/`）；移除许可不明的 `nsDuiSkin`/`nsProcess` 及旧 PNG skin 资源，运行中进程检测改用标准 NSIS `nsExec`。
-- 卸载确认后提供是否同时删除用户配置与 API Key 的确认（默认保留）；确认删除后仅移除 `%APPDATA%\LumbarLabel`（含 `agent.json` 和 API Key），不触碰用户选择的数据目录与标注文件。
-- 设置发布者/版权/描述元信息。
+- Windows 安装器改用 MIT 许可的开源 `nsis-duilib-ui` 插件，并通过兼容层与自定义资源完整保留原 960×680 暗色影像风界面：蓝色发光椎体主视觉、卡片布局、原按钮/复选框/进度条/椎体节点标记样式，以及欢迎、安装中、完成、退出确认、卸载确认、卸载中、卸载完成与错误页面；当前用户安装模式，默认路径 `%LOCALAPPDATA%\Programs\LumbarLabel`。
+- 随仓库附带插件及 DuiLib/nlohmann-json/NSIS 头文件的许可证与来源声明（`src-tauri/nsis/licenses/`），并记录对插件的本地修改（资源路径、进度节点标记、复选框状态读取、窗口标题）；移除许可不明的 `nsDuiSkin`/`nsProcess`，进程检测改用标准 NSIS `nsExec`。
+- 完成页保留“运行 LumbarLabel”“创建桌面快捷方式”选项；卸载页保留“同时删除用户配置和 API Key”复选框（默认不勾选，仅移除 `%APPDATA%\LumbarLabel`，不触碰数据目录与标注文件）。
+- 主题图片资产由 `scripts/build_installer_skin.py` 从应用图标派生并重新生成；设置发布者/版权/描述元信息。
 
 ## [0.2.1] - 2027-01-01
 

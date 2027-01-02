@@ -168,7 +168,6 @@ Function InstallPayload
   File /a "/oname=lumbarlabel-mcp.exe" "${TAURIDIR}\bin\lumbarlabel-mcp.exe"
 
   CreateShortCut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-  CreateShortCut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   WriteRegStr HKCU "${MANUPRODUCTKEY}" "" "$INSTDIR"
@@ -259,6 +258,8 @@ modern_start:
 
   Call EnsureWebView2
   ${If} $InstallError != ""
+    nsis-duilib-ui::SetStatus "$InstallError"
+    Pop $PluginResult
     nsis-duilib-ui::SetPage "error"
     Pop $PluginResult
     StrCmp $PluginResult "ok" 0 modern_cancel
@@ -287,7 +288,18 @@ modern_start:
   Goto modern_done
 
 modern_launch:
-  ExecShell "open" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\""
+  nsis-duilib-ui::GetCheckboxState "chkShortcut"
+  Pop $0
+  ${If} $0 == "1"
+    CreateShortCut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+  ${Else}
+    Delete "$DESKTOP\${PRODUCTNAME}.lnk"
+  ${EndIf}
+  nsis-duilib-ui::GetCheckboxState "chkRun"
+  Pop $0
+  ${If} $0 == "1"
+    ExecShell "open" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\""
+  ${EndIf}
   Goto modern_done
 
 modern_retry:
@@ -368,15 +380,13 @@ un_start:
     MessageBox MB_OK|MB_ICONEXCLAMATION "检测到 LumbarLabel 正在运行，请先关闭应用后再卸载。"
     Goto un_welcome_loop
   ${EndIf}
-  StrCpy $DeleteConfigOption "0"
-  MessageBox MB_YESNO|MB_ICONQUESTION "卸载时将移除应用文件。$\r$\n是否同时删除用户配置与 API Key？$\r$\n选择“否”将保留配置；数据目录与标注文件始终不会被删除。" IDYES un_delete_config IDNO un_keep_config
-
-un_delete_config:
-  StrCpy $DeleteConfigOption "1"
-  Goto un_begin
-
-un_keep_config:
-  StrCpy $DeleteConfigOption "0"
+  nsis-duilib-ui::GetCheckboxState "chkDeleteConfig"
+  Pop $0
+  ${If} $0 == "1"
+    StrCpy $DeleteConfigOption "1"
+  ${Else}
+    StrCpy $DeleteConfigOption "0"
+  ${EndIf}
 
 un_begin:
   nsis-duilib-ui::SetPage "uninstalling"
@@ -389,6 +399,13 @@ un_begin:
   StrCpy $UiPercent "100"
   StrCpy $UiStatus "卸载完成"
   Call un.PluginProgress
+  ${If} $DeleteConfigOption == "1"
+    StrCpy $UiStatus "程序已移除，用户配置与 API Key 已删除。"
+  ${Else}
+    StrCpy $UiStatus "程序已移除，用户配置与 API Key 已保留。"
+  ${EndIf}
+  nsis-duilib-ui::SetStatus "$UiStatus"
+  Pop $PluginResult
   nsis-duilib-ui::SetPage "uninstallFinish"
   Pop $PluginResult
   StrCmp $PluginResult "ok" 0 un_cancel

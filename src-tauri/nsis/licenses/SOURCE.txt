@@ -9,3 +9,10 @@ Bundled notices in this directory:
 - duilib-LICENSE.txt: DuiLib Ultimate (MIT)
 - nlohmann-json-LICENSE.MIT: nlohmann/json (MIT)
 - nsis-plugin-headers-LICENSE.txt: NSIS plug-in headers (zlib/libpng)
+
+Local modifications to nsis-duilib-ui (relative to upstream commit a35a32a6c4ec1737296b9e52eca77064492ffd00):
+- Resolve DuiLib image resources from the theme "assets" folder (falling back to theme root).
+- Update legacy progress marker controls m1..m6 when progress changes.
+- Capture selected state of chkRun/chkShortcut/chkDeleteConfig on primary click and expose GetCheckboxState.
+- Set installer window title to "LumbarLabel Setup".
+These modifications remain under the MIT license; see nsis-duilib-ui-LICENSE.txt.

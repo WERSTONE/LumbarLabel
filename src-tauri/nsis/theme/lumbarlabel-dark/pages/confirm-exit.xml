@@ -1,37 +1,23 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<Window size="{{window.width}},{{window.height}}" caption="0,0,0,64" roundcorner="{{window.radius}},{{window.radius}}" gdiplustext="true">
-  <Font id="0" name="{{font.family}}" size="{{font.bodySize}}" default="true" />
-  <Font id="1" name="Microsoft YaHei UI" size="24" />
-  <Font id="2" name="Microsoft YaHei UI" size="16" />
-  <Font id="3" name="Microsoft YaHei UI" size="13" />
-  <Container name="page-root">
-    <LightBackdrop float="0,0,1,1" canvascolor="{{color.canvas}}" bluecolor="{{color.blueTint}}" greencolor="{{color.greenTint}}" />
-    <VerticalLayout float="0,0,1,1">
-      <HorizontalLayout height="64" inset="24,15,22,15" childvalign="vcenter">
-        <BrandMark width="28" height="28" brandcolor="{{color.brand}}" />
-        <Label text="LumbarLabel" font="2" textcolor="{{color.textPrimary}}" width="160" height="28" padding="9,0,0,0" />
-        <Label name="version" text="{{runtime.version}}" textcolor="{{color.textSecondary}}" height="28" />
-        <CaptionButton name="minbtn" kind="minimize" iconcolor="{{color.textSecondary}}" hoticoncolor="{{color.textPrimary}}" hotbkcolor="{{color.surfaceMuted}}" pushedbkcolor="{{color.surfaceStrong}}" width="36" height="34" borderround="10,10" />
-        <Control width="6" />
-        <CaptionButton name="closebtn" kind="close" iconcolor="{{color.textSecondary}}" hoticoncolor="{{color.danger}}" hotbkcolor="{{color.surfaceMuted}}" pushedbkcolor="{{color.surfaceStrong}}" width="36" height="34" borderround="10,10" />
-      </HorizontalLayout>
-      <VerticalLayout inset="155,54,155,44">
-        <GlassPanel height="370" bkcolor="{{color.heroSurface}}" bordercolor="{{color.border}}" bordersize="1" borderround="18,18" inset="52,38,52,36">
-          <HorizontalLayout height="76"><Control /><Label text="!" font="1" textcolor="{{color.danger}}" bkcolor="{{color.dangerSoft}}" width="76" height="76" borderround="38,38" align="center" /><Control /></HorizontalLayout>
-          <Control height="24" />
-          <Label text="{{string.confirmExit.title}}" font="1" textcolor="{{color.textPrimary}}" height="44" align="center" />
-          <Label text="{{string.confirmExit.description}}" textcolor="{{color.textSecondary}}" height="56" align="center" />
-          <Control height="32" />
-          <HorizontalLayout height="48">
-            <Control />
-            <Button name="exit-stay" text="{{string.confirmExit.stay}}" textcolor="{{color.ink}}" bkcolor="{{color.brand}}" hotbkcolor="{{color.brandHover}}" pushedbkcolor="{{color.brandPressed}}" width="190" height="48" borderround="11,11" font="3" />
-            <Control width="14" />
-            <Button name="exit-confirm" text="{{string.confirmExit.confirm}}" textcolor="{{color.danger}}" hottextcolor="{{color.danger}}" bkcolor="{{color.surface}}" hotbkcolor="{{color.dangerSoft}}" pushedbkcolor="{{color.surfaceStrong}}" bordercolor="{{color.border}}" bordersize="1" width="150" height="48" borderround="11,11" font="3" />
-            <Control />
-          </HorizontalLayout>
-        </GlassPanel>
-        <Control />
-      </VerticalLayout>
-    </VerticalLayout>
-  </Container>
+<?xml version="1.0" encoding="utf-8"?>
+<Window size="960,680" sizebox="0,0,0,0" caption="0,0,0,50" roundcorner="16,16" gdiplustext="true">
+  <Font id="0" name="Microsoft YaHei UI" size="10" bold="false" default="true"/>
+  <Font id="1" name="Microsoft YaHei UI" size="10" bold="false"/>
+  <Font id="2" name="Microsoft YaHei UI" size="9" bold="false"/>
+  <Font id="3" name="Microsoft YaHei UI" size="18" bold="true"/>
+  <Font id="4" name="Microsoft YaHei UI" size="24" bold="false"/>
+  <Font id="5" name="Microsoft YaHei UI" size="10" bold="true"/>
+  <Font id="6" name="Microsoft YaHei UI" size="10" bold="false"/>
+  <Font id="7" name="Microsoft YaHei UI" size="10" bold="true"/>
+  <VerticalLayout width="960" height="680" bkimage="bg_installing.png">
+    <Label float="true" pos="368,215,378,225" bkimage="pulse.png" />
+    <Label float="true" pos="384,212,848,228" text="安装向导 · 退出确认" font="2" textcolor="0xFF9AA4B2" valign="center" />
+    <Label float="true" pos="368,236,848,270" text="退出 LumbarLabel 安装程序？" font="3" textcolor="0xFFF5F7FA" valign="center" />
+    <Text float="true" pos="368,278,848,318" text="安装仍在进行。现在退出可能会导致安装不完整。" font="1" textcolor="0xFF9AA4B2" valign="center" />
+    <Button name="exit-stay" float="true" pos="690,446,756,480" text="继续安装" font="6" textcolor="0xFFD6DEE9" normalimage="btn_ghost_normal.png" hotimage="btn_ghost_hot.png" pushedimage="btn_ghost_pushed.png" disabledimage="btn_ghost_disabled.png" />
+    <Button name="exit-confirm" float="true" pos="764,446,848,480" text="退出安装" font="5" textcolor="0xFFFFFFFF" normalimage="btn_primary_start_normal.png" hotimage="btn_primary_start_hot.png" pushedimage="btn_primary_start_pushed.png" disabledimage="btn_primary_start_disabled.png" />
+    <Label float="true" pos="20,13,44,37" bkimage="tb_icon.png" />
+    <Label name="tbTitle" float="true" pos="53,0,560,50" text="LumbarLabel 安装程序" font="0" textcolor="0xFFF5F7FA" valign="center" />
+    <Button name="minbtn" float="true" pos="834,0,896,50" normalimage="tbtn_min_normal.png" hotimage="tbtn_min_hot.png" pushedimage="tbtn_min_pushed.png" />
+    <Button name="closebtn" float="true" pos="896,0,960,50" normalimage="tbtn_close_normal.png" hotimage="tbtn_close_hot.png" pushedimage="tbtn_close_pushed.png" />
+  </VerticalLayout>
 </Window>

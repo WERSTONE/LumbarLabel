@@ -1,26 +1,31 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<Window size="{{window.width}},{{window.height}}" caption="0,0,0,64" roundcorner="{{window.radius}},{{window.radius}}" gdiplustext="true">
-  <Font id="0" name="{{font.family}}" size="{{font.bodySize}}" default="true" />
-  <Font id="1" name="Microsoft YaHei UI" size="24" />
-  <Font id="2" name="Microsoft YaHei UI" size="16" />
-  <Font id="3" name="Microsoft YaHei UI" size="13" />
-  <Container name="page-root">
-    <LightBackdrop float="0,0,1,1" canvascolor="{{color.canvas}}" bluecolor="{{color.blueTint}}" greencolor="{{color.greenTint}}" />
-    <VerticalLayout float="0,0,1,1">
-      <HorizontalLayout height="64" inset="24,15,22,15" childvalign="vcenter"><BrandMark width="28" height="28" brandcolor="{{color.brand}}" /><Label text="LumbarLabel" font="2" textcolor="{{color.textPrimary}}" width="160" height="28" padding="9,0,0,0" /><Label name="version" text="{{runtime.version}}" textcolor="{{color.textSecondary}}" height="28" /><CaptionButton name="minbtn" kind="minimize" iconcolor="{{color.textSecondary}}" hoticoncolor="{{color.textPrimary}}" hotbkcolor="{{color.surfaceMuted}}" pushedbkcolor="{{color.surfaceStrong}}" width="36" height="34" borderround="10,10" /><Control width="6" /><CaptionButton name="closebtn" kind="close" iconcolor="{{color.textSecondary}}" hoticoncolor="{{color.danger}}" hotbkcolor="{{color.surfaceMuted}}" pushedbkcolor="{{color.surfaceStrong}}" width="36" height="34" borderround="10,10" /></HorizontalLayout>
-      <VerticalLayout inset="125,48,125,28">
-        <HorizontalLayout height="82"><Control /><BrandMark width="82" height="82" brandcolor="{{color.brand}}" /><Control /></HorizontalLayout>
-        <Control height="18" />
-        <Label text="{{string.uninstall.title}}" font="1" textcolor="{{color.textPrimary}}" height="42" align="center" />
-        <Label text="{{string.uninstall.subtitle}}" textcolor="{{color.textSecondary}}" height="32" align="center" />
-        <Control height="46" />
-        <GlassPanel height="120" padding="20,0,20,0" bkcolor="{{color.heroSurface}}" bordercolor="{{color.border}}" bordersize="1" borderround="15,15" inset="24,20,24,8">
-          <HorizontalLayout height="26"><Label name="status" text="{{runtime.status}}" textcolor="{{color.textPrimary}}" padding="10,0,0,0" /><Label name="progress-value" text="{{runtime.progress}}%" font="3" textcolor="{{color.textPrimary}}" width="54" padding="0,0,10,0" align="right" /></HorizontalLayout>
-          <AnimatedProgress name="progress" height="28" value="{{runtime.progress}}" trackcolor="{{color.progressTrack}}" startcolor="{{color.progressStart}}" endcolor="{{color.brand}}" />
-          <Label text="{{string.uninstall.subtitle}}" textcolor="{{color.textSecondary}}" height="32" padding="10,0,0,0" />
-        </GlassPanel>
-        <Control />
-      </VerticalLayout>
-    </VerticalLayout>
-  </Container>
+<?xml version="1.0" encoding="utf-8"?>
+<Window size="960,680" sizebox="0,0,0,0" caption="0,0,0,50" roundcorner="16,16" gdiplustext="true">
+  <Font id="0" name="Microsoft YaHei UI" size="10" bold="false" default="true"/>
+  <Font id="1" name="Microsoft YaHei UI" size="10" bold="false"/>
+  <Font id="2" name="Microsoft YaHei UI" size="9" bold="false"/>
+  <Font id="3" name="Microsoft YaHei UI" size="18" bold="true"/>
+  <Font id="4" name="Microsoft YaHei UI" size="24" bold="false"/>
+  <Font id="5" name="Microsoft YaHei UI" size="10" bold="true"/>
+  <Font id="6" name="Microsoft YaHei UI" size="10" bold="false"/>
+  <Font id="7" name="Microsoft YaHei UI" size="10" bold="true"/>
+<VerticalLayout width="960" height="680" bkimage="bg_uninstalling.png">
+    <Label float="true" pos="368,193,378,203" bkimage="pulse.png" />
+    <Label float="true" pos="384,190,848,206" text="卸载程序 · 2/2" font="2" textcolor="0xFF9AA4B2" valign="center" />
+    <Label float="true" pos="368,214,848,248" text="正在卸载 LumbarLabel" font="3" textcolor="0xFFF5F7FA" valign="center" />
+    <Text float="true" pos="368,256,848,276" text="正在移除程序文件与快捷方式，请保持窗口打开。" font="1" textcolor="0xFF9AA4B2" valign="center" />
+    <Label name="status" float="true" pos="368,300,692,340" text="正在移除程序文件..." font="1" textcolor="0xFFC8D3E1" valign="bottom" />
+    <Label name="progress-value" float="true" pos="712,296,848,340" text="0%" font="4" textcolor="0xFFF5F7FA" align="right" valign="bottom" />
+    <Slider name="progress" float="true" pos="368,352,848,358" mouse="false" thumbsize="0,0" foreimage="progress_fill.png" bkimage="progress_bg.png" />
+    <Label float="true" pos="368,374,384,390" bkimage="step_done.png" />
+    <Text float="true" pos="392,372,848,392" text="读取卸载选项" font="2" textcolor="0xFFB6C0CE" valign="center" />
+    <Label float="true" pos="368,398,384,414" bkimage="step_active.png" />
+    <Text float="true" pos="392,396,848,416" text="移除程序文件与快捷方式" font="2" textcolor="0xFFF5F7FA" valign="center" />
+    <Label float="true" pos="368,422,384,438" bkimage="step_pending.png" />
+    <Text float="true" pos="392,420,848,440" text="清理注册表项" font="2" textcolor="0xFF7F8B9C" valign="center" />
+    <Button name="cancel" float="true" pos="792,462,848,496" text="取消" font="6" textcolor="0xFF687382" enabled="false" normalimage="btn_ghost_disabled.png" hotimage="btn_ghost_disabled.png" pushedimage="btn_ghost_disabled.png" disabledimage="btn_ghost_disabled.png" />
+      <Label float="true" pos="20,13,44,37" bkimage="tb_icon.png" />
+    <Label name="tbTitle" float="true" pos="53,0,560,50" text="LumbarLabel 卸载程序" font="0" textcolor="0xFFF5F7FA" valign="center" />
+    <Button name="minbtn" float="true" pos="834,0,896,50" normalimage="tbtn_min_normal.png" hotimage="tbtn_min_hot.png" pushedimage="tbtn_min_pushed.png" />
+    <Button name="closebtn" float="true" pos="896,0,960,50" normalimage="tbtn_close_normal.png" hotimage="tbtn_close_hot.png" pushedimage="tbtn_close_pushed.png" />
+</VerticalLayout>
 </Window>
