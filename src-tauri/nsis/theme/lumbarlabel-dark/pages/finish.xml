@@ -10,17 +10,17 @@
   <Font id="7" name="Microsoft YaHei UI" size="10" bold="true"/>
 <VerticalLayout width="960" height="680" bkimage="bg_finish.png">
     <Label float="true" pos="376,204,386,214" bkimage="success_dot.png" />
-    <Label float="true" pos="392,201,856,217" text="安装向导 · 3/3" font="2" textcolor="0xFF9AA4B2" valign="center" />
-    <Label float="true" pos="376,225,856,259" text="安装完成" font="3" textcolor="0xFFF5F7FA" valign="center" />
-    <Text float="true" pos="376,267,856,287" text="LumbarLabel 已成功安装，可以立即开始使用。" font="1" textcolor="0xFF9AA4B2" valign="center" />
-    <Text name="installed-path" float="true" pos="376,303,856,323" text="安装位置：{{runtime.installDirectory}}" font="2" textcolor="0xFF9AA4B2" valign="center" endellipsis="true" />
+    <Label float="true" pos="392,201,856,217" text="安装向导 · 3/3" font="2" textcolor="0xFF9AA4B2" valign="vcenter" />
+    <Label float="true" pos="376,225,856,259" text="安装完成" font="3" textcolor="0xFFF5F7FA" valign="vcenter" />
+    <Text float="true" pos="376,267,856,287" text="LumbarLabel 已成功安装，可以立即开始使用。" font="1" textcolor="0xFF9AA4B2" valign="vcenter" />
+    <Text name="installed-path" float="true" pos="376,303,856,323" text="安装位置：{{runtime.installDirectory}}" font="2" textcolor="0xFF9AA4B2" valign="vcenter" endellipsis="true" />
     <Label float="true" pos="376,339,856,379" bkimage="chkrow.png" />
-    <CheckBox name="chkRun" float="true" pos="376,339,856,379" text="运行 LumbarLabel" font="1" textcolor="0xFFF5F7FA" selected="true" align="left" valign="vcenter" textpadding="40,11,0,10" normalimage="file='checkbox.png' source='0,0,18,18' dest='12,11,30,29'" hotimage="file='checkbox.png' source='0,18,18,36' dest='12,11,30,29'" selectedimage="file='checkbox.png' source='0,36,18,54' dest='12,11,30,29'" selectedhotimage="file='checkbox.png' source='0,54,18,72' dest='12,11,30,29'" />
+    <CheckBox name="chkRun" float="true" pos="376,339,856,379" text="运行 LumbarLabel" font="1" textcolor="0xFFF5F7FA" selected="true" align="left" valign="vcenter" textpadding="40,0,0,0" normalimage="file='checkbox.png' source='0,0,18,18' dest='12,11,30,29'" hotimage="file='checkbox.png' source='0,18,18,36' dest='12,11,30,29'" selectedimage="file='checkbox.png' source='0,36,18,54' dest='12,11,30,29'" selectedhotimage="file='checkbox.png' source='0,54,18,72' dest='12,11,30,29'" />
     <Label float="true" pos="376,387,856,427" bkimage="chkrow.png" />
-    <CheckBox name="chkShortcut" float="true" pos="376,387,856,427" text="创建桌面快捷方式" font="1" textcolor="0xFFF5F7FA" selected="true" align="left" valign="vcenter" textpadding="40,11,0,10" normalimage="file='checkbox.png' source='0,0,18,18' dest='12,11,30,29'" hotimage="file='checkbox.png' source='0,18,18,36' dest='12,11,30,29'" selectedimage="file='checkbox.png' source='0,36,18,54' dest='12,11,30,29'" selectedhotimage="file='checkbox.png' source='0,54,18,72' dest='12,11,30,29'" />
+    <CheckBox name="chkShortcut" float="true" pos="376,387,856,427" text="创建桌面快捷方式" font="1" textcolor="0xFFF5F7FA" selected="true" align="left" valign="vcenter" textpadding="40,0,0,0" normalimage="file='checkbox.png' source='0,0,18,18' dest='12,11,30,29'" hotimage="file='checkbox.png' source='0,18,18,36' dest='12,11,30,29'" selectedimage="file='checkbox.png' source='0,36,18,54' dest='12,11,30,29'" selectedhotimage="file='checkbox.png' source='0,54,18,72' dest='12,11,30,29'" />
     <Button name="primary" float="true" pos="800,451,856,485" text="完成" font="5" textcolor="0xFFFFFFFF" normalimage="btn_primary_finish_normal.png" hotimage="btn_primary_finish_hot.png" pushedimage="btn_primary_finish_pushed.png" disabledimage="btn_primary_finish_disabled.png" />
       <Label float="true" pos="20,13,44,37" bkimage="tb_icon.png" />
-    <Label name="tbTitle" float="true" pos="53,0,560,50" text="LumbarLabel 安装程序" font="0" textcolor="0xFFF5F7FA" valign="center" />
+    <Label name="tbTitle" float="true" pos="53,0,560,50" text="LumbarLabel 安装程序" font="0" textcolor="0xFFF5F7FA" valign="vcenter" />
     <Button name="minbtn" float="true" pos="834,0,896,50" normalimage="tbtn_min_normal.png" hotimage="tbtn_min_hot.png" pushedimage="tbtn_min_pushed.png" />
     <Button name="closebtn" float="true" pos="896,0,960,50" normalimage="tbtn_close_normal.png" hotimage="tbtn_close_hot.png" pushedimage="tbtn_close_pushed.png" />
 </VerticalLayout>

@@ -8,7 +8,7 @@
 ### Windows 安装器
 - Windows 安装器继续使用 MIT 许可的开源 `nsis-duilib-ui` 插件，并保留原 960×680 暗色影像风界面（蓝色发光椎体主视觉、卡片布局、原按钮/复选框/进度条/椎体节点标记样式，以及欢迎、安装中、完成、退出确认、卸载确认、卸载中、卸载完成与错误页面）；当前用户安装模式，默认路径 `%LOCALAPPDATA%\Programs\LumbarLabel`。
 - 主题精修：左上角增加暗色标题栏渐变遮罩使标题/图标可读；9 个页面卡片内容整体居中到 `x 376..856`；欢迎页路径改为只读展示（无焦点框/光标，长路径中间省略）、统一中文省略号；完成页与卸载页复选框扩为整行热区且图标/文字保持原位；统一 `…` 文案并清理 locales 中无关旧键；`uninstall-finish`/错误页提供可靠默认状态文案，错误页标题修正为卸载程序；卸载确认说明明确配置删除范围与影响。
-- 插件本地修复（补丁保存于 `src-tauri/nsis/patches/nsis-duilib-ui-lumbarlabel.patch`，DLL SHA-256 记录于 `licenses/SOURCE.txt`）：修复高 DPI 下进度条填充比例与百分比不一致、同步 `m1..m6` 节点、资源从 `assets/` 加载、`GetCheckboxState` 读取复选框、窗口标题 `LumbarLabel Setup`、完整接线 `confirmExit` 页并在安装/卸载操作中禁用关闭。
+- 插件本地修复（补丁保存于 `src-tauri/nsis/patches/nsis-duilib-ui-lumbarlabel.patch`，DLL SHA-256 记录于 `licenses/SOURCE.txt`）：修复高 DPI 下进度条填充比例与百分比不一致、显式图片 `dest` 按 DPI 缩放（修复复选框图标与文字错行）、同步 `m1..m6` 节点、资源从 `assets/` 加载、`GetCheckboxState` 读取复选框、窗口标题 `LumbarLabel Setup`、完整接线 `confirmExit` 页并在安装/卸载操作中禁用关闭；所有页面 `<Text valign="vcenter">` 使文字与图标同一水平线居中。
 - 脚本流程修复：安装/卸载在 `SetPage` 后设置状态并可靠显示错误；卸载先删程序文件并校验主程序与两个 sidecar，失败保留注册表并进入可重试的卸载错误页；安装失败可重试；`/S` 静默模式无阻塞弹窗并使用非零错误码，静默前也检查运行中进程；语义化阶段进度到 100% 后再切换完成页；`EstimatedSize` 使用 Tauri 计算值。
 - 桌面快捷方式默认在安装时创建（含静默安装）；完成页取消勾选/关闭时删除；关闭完成页不启动应用。卸载清理配置范围为 `%APPDATA%\LumbarLabel`、`%APPDATA%\com.lumbarlabel.desktop` 与 `%LOCALAPPDATA%\com.lumbarlabel.desktop`，不触碰数据目录与标注文件；`/DELETEAPPDATA` 在交互与静默卸载中均强制删除配置。
 - 随仓库附带插件及 DuiLib/nlohmann-json/NSIS 头文件的许可证与来源声明（`src-tauri/nsis/licenses/`）；移除许可不明的 `nsDuiSkin`/`nsProcess`，进程检测改用标准 NSIS `nsExec`。

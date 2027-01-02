@@ -384,3 +384,27 @@ index bb8d875..be400b0 100644
  			if (m_bStretchForeImage) {
  				m_sForeImageModify.SmallFormat(_T("dest='%d,%d,%d,%d'"), rc.left, rc.top, rc.right, rc.bottom);
  			}
+diff --git a/third_party/duilib/Core/UIRender.cpp b/third_party/duilib/Core/UIRender.cpp
+index c8d6a2c..530d1a1 100644
+--- a/third_party/duilib/Core/UIRender.cpp
++++ b/third_party/duilib/Core/UIRender.cpp
+@@ -1130,11 +1130,15 @@ namespace DuiLib {
+ 		// 计算绘制目标区域
+ 		if( pDrawInfo->rcDest.left != 0 || pDrawInfo->rcDest.top != 0 ||
+ 			pDrawInfo->rcDest.right != 0 || pDrawInfo->rcDest.bottom != 0 ) {
+-				rcDest.left = rcItem.left + pDrawInfo->rcDest.left;
+-				rcDest.top = rcItem.top + pDrawInfo->rcDest.top;
+-				rcDest.right = rcItem.left + pDrawInfo->rcDest.right;
++				// Explicit image dest coordinates live in 96-DPI layout units, just
++				// like XML control positions; scale them with the rest of the UI.
++				RECT rcDestScaled = pDrawInfo->rcDest;
++				pManager->GetDPIObj()->Scale(&rcDestScaled);
++				rcDest.left = rcItem.left + rcDestScaled.left;
++				rcDest.top = rcItem.top + rcDestScaled.top;
++				rcDest.right = rcItem.left + rcDestScaled.right;
+ 				if( rcDest.right > rcItem.right ) rcDest.right = rcItem.right;
+-				rcDest.bottom = rcItem.top + pDrawInfo->rcDest.bottom;
++				rcDest.bottom = rcItem.top + rcDestScaled.bottom;
+ 				if( rcDest.bottom > rcItem.bottom ) rcDest.bottom = rcItem.bottom;
+ 		}
+ 		// 根据对齐方式计算目标区域

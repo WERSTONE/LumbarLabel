@@ -23,7 +23,7 @@ UI plugin, and the original LumbarLabel 960×680 dark X-ray theme.
     (locales keep only LumbarLabel keys; unused OneKey feature/scope/upgrade
     keys were removed).
 - `plugins/x86-unicode/nsis-duilib-ui.dll` — rebuilt Win32/x86 plugin
-  (SHA-256 `16b9841a6a112cb01b8bc487828bd64deac3bf95d943a78dc56ec79a5822efd7`).
+  (SHA-256 `bb87ebc2b745fdeb6bbdadff6aaa3fe4fe531f63daf9c56788abf7ce808c0c41`).
 - `patches/nsis-duilib-ui-lumbarlabel.patch` — full local patch against the
   upstream commit below (includes DuiLib progress fix and preview helper).
 - `licenses/` — MIT license and third-party notices for the plugin, bundled
@@ -46,7 +46,7 @@ The installer UI uses **nsis-duilib-ui** (MIT License):
   window title to `LumbarLabel Setup`, wire the shared `confirmExit` page
   (`exit-stay` / `exit-confirm`) and block closing on operation pages, update
   the `tbTitle` control for uninstall/confirm pages, and fix the DuiLib
-  progress fill DPI scaling so the fill width matches the displayed percent.
+  progress fill DPI scaling so the fill width matches the displayed percent, and scale explicit image `dest` rects by DPI so checkbox sprites align with their labels.
   The preview helper also accepts `--status` and `--install-dir`.
 - Third-party notices (MIT/zlib) are in `licenses/`.
 
