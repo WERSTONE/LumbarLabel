@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.2] - 2027-01-02
 
 ### 破坏性变更
 - 配置目录迁移到平台规范路径：Windows `%APPDATA%\LumbarLabel`，Linux `$XDG_CONFIG_HOME/lumbarlabel` 或 `~/.config/lumbarlabel`。不再读取旧版 `~/.lumbarlabel`，也不自动迁移；升级后需重新配置 AI 助手（含 API Key）和数据目录，旧目录可手动删除。
@@ -13,6 +13,9 @@
 - 桌面快捷方式默认在安装时创建（含静默安装）；完成页取消勾选/关闭时删除；关闭完成页不启动应用。卸载清理配置范围为 `%APPDATA%\LumbarLabel`、`%APPDATA%\com.lumbarlabel.desktop` 与 `%LOCALAPPDATA%\com.lumbarlabel.desktop`，不触碰数据目录与标注文件；`/DELETEAPPDATA` 在交互与静默卸载中均强制删除配置。
 - 随仓库附带插件及 DuiLib/nlohmann-json/NSIS 头文件的许可证与来源声明（`src-tauri/nsis/licenses/`）；移除许可不明的 `nsDuiSkin`/`nsProcess`，进程检测改用标准 NSIS `nsExec`。
 - 主题图片资产由 `scripts/build_installer_skin.py` 从应用图标派生并重新生成（49 个资产，移除未使用的 `icon.png` 输出）；重新构建 `lumbarlabel-api.exe`/`lumbarlabel-mcp.exe` sidecar 以包含 `%APPDATA%\LumbarLabel` 配置目录逻辑。
+
+### 文档与示例
+- README 刷新主演示 GIF 并新增 AI 助手定位/过程/批量/调整 2×2 动图展示；补充平台配置目录、AI 助手特性、安装器与卸载说明。
 
 ## [0.2.1] - 2027-01-01
 

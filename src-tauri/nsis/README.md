@@ -61,7 +61,7 @@ installer (from the plugin source checkout):
 ```powershell
 .\out\build\windows-x86-ninja\Release\ThemePreview.exe `
   --theme D:\lumberlabel\src-tauri\nsis\theme\lumbarlabel-dark `
-  --locale zh-CN --page welcome --version 0.2.1 --progress 42 --screenshot preview.png
+  --locale zh-CN --page welcome --version 0.2.2 --progress 42 --screenshot preview.png
 ```
 
 Pages: `welcome`, `installing`, `finish`, `confirmExit`, `error`,
